@@ -1,0 +1,180 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #11151c;
+  color: #dce3ec;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+  display: grid;
+  gap: 16px;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: 0.02em;
+}
+
+.subtitle {
+  margin: 4px 0 16px;
+  color: #8b98a9;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+button {
+  border: 1px solid #33404f;
+  background: #1b2330;
+  color: inherit;
+  padding: 8px 14px;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: #4d8bff;
+  background: #212c3c;
+}
+
+.status,
+.notice {
+  margin: 10px 0 0;
+  color: #8b98a9;
+  font-size: 14px;
+}
+
+.notice {
+  color: #e2b95a;
+}
+
+.panel {
+  border: 1px solid #232d3b;
+  border-radius: 8px;
+  background: #161d27;
+  padding: 16px 20px;
+}
+
+.panel h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 0 0 16px;
+}
+
+.facts dt {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #8b98a9;
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid #232d3b;
+  vertical-align: top;
+}
+
+th {
+  color: #8b98a9;
+  font-weight: 500;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.muted {
+  color: #8b98a9;
+  font-size: 12px;
+}
+
+.ok {
+  color: #5fd18a;
+}
+
+.error {
+  color: #f2777a;
+}
+
+.issues {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.issues li {
+  border-left: 3px solid #33404f;
+  padding: 6px 12px;
+  background: #131923;
+  border-radius: 0 6px 6px 0;
+}
+
+.issues code {
+  color: #e2b95a;
+}
+
+.issues .path {
+  color: #8b98a9;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.issues p {
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+
+.issues .hint {
+  color: #8b98a9;
+  font-size: 13px;
+}
+
+details summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+pre {
+  overflow: auto;
+  max-height: 460px;
+  padding: 12px;
+  background: #0d1219;
+  border-radius: 6px;
+  font-size: 12px;
+}
