@@ -156,9 +156,12 @@ export function parseProject(text: string): ParsedProject {
     !sourceKind ||
     ppq === null ||
     tempo === null ||
-    lengthTicks === null
+    lengthTicks === null ||
+    ppq <= 0 ||
+    tempo <= 0 ||
+    lengthTicks < 1
   ) {
-    return { project: null, error: "Project fields have unexpected types." };
+    return { project: null, error: "Project fields have unexpected types or ranges." };
   }
 
   const project: ProjectView = {

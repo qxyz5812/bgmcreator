@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
+import { Editor } from "./editor/Editor";
 import { barTicks, parseProject, stampUpdatedAt, type ProjectView, type Track } from "./project";
 import { isTauri, validateJson, type ValidationIssue, type ValidationReport } from "./tauri";
 
@@ -102,10 +103,9 @@ export function App() {
 
       <ValidationPanel report={report} desktop={desktop} />
 
-      <section className="panel">
-        <h2>Piano roll</h2>
-        <p className="muted">Piano roll arrives in T-03.</p>
-      </section>
+      {parsed.project && (
+        <Editor key={parsed.project.id || "project"} project={parsed.project} />
+      )}
 
       <details className="panel">
         <summary>Raw JSON</summary>

@@ -178,3 +178,123 @@ pre {
   border-radius: 6px;
   font-size: 12px;
 }
+
+.editor {
+  display: grid;
+  gap: 16px;
+}
+
+.transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.transport button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.toggle,
+.track-mix label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-grid {
+  display: grid;
+  gap: 16px;
+}
+
+.tracks,
+.roll {
+  min-width: 0;
+}
+
+.roll-scroll {
+  overflow: auto;
+  max-height: 560px;
+  border: 1px solid #232d3b;
+  border-radius: 6px;
+  background: #0d1219;
+}
+
+.track-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.track {
+  border: 1px solid #232d3b;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #131923;
+}
+
+.track.selected {
+  border-color: #4d8bff;
+  background: #182338;
+}
+
+.track-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+}
+
+.track-select:hover {
+  border: none;
+  background: none;
+}
+
+.track-name {
+  font-weight: 600;
+}
+
+.track-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 6px 0;
+  color: #8b98a9;
+  font-size: 12px;
+}
+
+.track-mix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.track-mix .volume input {
+  width: 90px;
+}
+
+.swatch {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.playhead {
+  stroke: #f2777a;
+  stroke-width: 1.5;
+}
+

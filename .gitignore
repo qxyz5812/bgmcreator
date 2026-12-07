@@ -21,3 +21,6 @@ src-tauri/target/
 build/
 coverage/
 *.tmp
+
+# Playwright MCP 截图/快照
+.playwright-mcp/
