@@ -6,14 +6,19 @@ import { MASTER_GAIN } from "./player";
 import { buildSchedule, trackMix } from "./schedule";
 import {
   MAX_EXPORT_SECONDS,
+  buildAdaptiveManifest,
   buildManifest,
   encodeProjectWav,
+  encodeStemWav,
   exportFileNames,
   exportFrameCount,
   exportProject,
+  exportStems,
   loopSamples,
   projectDurationSeconds,
   renderProject,
+  renderStem,
+  stemDefaultVolume,
 } from "./export";
 
 const demoProject = parseProject(JSON.stringify(demo)).project;
@@ -245,6 +250,10 @@ function stubOfflineAudio(): void {
 
 const byValue = (a: number, b: number) => a - b;
 
+function stemVolumes(project: ProjectView): number[] {
+  return buildAdaptiveManifest(project).stems.map((stem) => Number(stem.default_volume.toFixed(3)));
+}
+
 describe("renderProject", () => {
   beforeEach(stubOfflineAudio);
   afterEach(() => vi.unstubAllGlobals());
@@ -363,6 +372,267 @@ describe("exportProject", () => {
     await expect(exportProject(broken, {})).rejects.toThrow(
       /Invalid loop: start_tick\/end_tick must satisfy 0 <= start < end <= length_ticks\./,
     );
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+});
+
+describe("buildAdaptiveManifest", () => {
+  it("describes one stem per track in project order", () => {
+    const manifest = buildAdaptiveManifest(demoProject, { createdAt: "2026-12-08T12:00:00.000Z" });
+
+    expect(manifest).toMatchObject({
+      format: "bgm-tools-adaptive",
+      format_version: "1.0",
+      project_id: "prj_demo_001",
+      project_schema_version: "1.0",
+      title: "Village Theme (demo)",
+      tempo: 96,
+      ppq: 480,
+      time_signature: { numerator: 4, denominator: 4 },
+      key: { tonic: "C", mode: "major" },
+      length_seconds: 10,
+      frames: 441000,
+      sample_rate: 44100,
+      channels: 2,
+      bit_depth: 16,
+      loop: { start_seconds: 0, end_seconds: 10, start_sample: 0, end_sample: 441000 },
+      created_at: "2026-12-08T12:00:00.000Z",
+    });
+    expect(manifest.stems.map((stem) => stem.id)).toEqual(["t_lead", "t_pad", "t_bass"]);
+    expect(manifest.stems.map((stem) => stem.file)).toEqual([
+      "prj_demo_001.stem.t_lead.wav",
+      "prj_demo_001.stem.t_pad.wav",
+      "prj_demo_001.stem.t_bass.wav",
+    ]);
+    expect(manifest.stems.map((stem) => stem.track_ids)).toEqual([["t_lead"], ["t_pad"], ["t_bass"]]);
+    expect(manifest.stems.map((stem) => stem.name)).toEqual(["长笛", "弦乐铺底", "低音"]);
+    expect(manifest.stems.map((stem) => stem.role)).toEqual(["melody", "pad", "bass"]);
+  });
+
+  it("converts each mixer gain to a 0–1 default volume", () => {
+    const volumes = buildAdaptiveManifest(demoProject).stems.map((stem) => stem.default_volume);
+    expect(volumes[0]).toBeCloseTo(0.794, 3); // -2 dB
+    expect(volumes[1]).toBeCloseTo(0.398, 3); // -8 dB
+    expect(volumes[2]).toBeCloseTo(0.631, 3); // -4 dB
+  });
+
+  it("defaults to 0 dB and clamps boosts for tracks without a mixer gain", () => {
+    const [track] = demoProject.tracks;
+    expect(stemDefaultVolume({ ...track, mixer: undefined })).toBe(1);
+    expect(stemDefaultVolume({ ...track, mixer: { gain_db: 12 } })).toBe(1);
+  });
+
+  it("omits the loop when the project is linear", () => {
+    expect(buildAdaptiveManifest(withoutLoop(demoProject)).loop).toBeUndefined();
+  });
+
+  it("uses the project fallback for an empty id", () => {
+    const manifest = buildAdaptiveManifest({ ...demoProject, id: "" });
+    expect(manifest.project_id).toBe("project");
+    expect(manifest.stems[0].file).toBe("project.stem.t_lead.wav");
+  });
+
+  it("rejects a track id that does not fit a stem file name", () => {
+    const broken: ProjectView = {
+      ...demoProject,
+      tracks: demoProject.tracks.map((track, index) =>
+        index === 0 ? { ...track, id: "lead/长笛" } : track,
+      ),
+    };
+    expect(() => buildAdaptiveManifest(broken)).toThrow(/Invalid track id/);
+  });
+});
+
+describe("encodeStemWav", () => {
+  it("writes the standard RIFF header, frames and smpl for a demo-sized stem", () => {
+    const bytes = encodeStemWav(fakeBuffer(441000), demoProject);
+    const header = new DataView(bytes.buffer);
+    const smpl = 44 + header.getUint32(40, true);
+
+    expect(String.fromCharCode(...bytes.subarray(0, 4))).toBe("RIFF");
+    expect(header.getUint16(22, true)).toBe(2); // channels
+    expect(header.getUint32(24, true)).toBe(44100); // sample rate
+    expect(header.getUint16(34, true)).toBe(16); // bit depth
+    expect(header.getUint32(40, true)).toBe(441000 * 4);
+    expect(bytes.length).toBe(1764112); // 44 + data + 68 smpl
+    expect(String.fromCharCode(...bytes.subarray(smpl, smpl + 4))).toBe("smpl");
+    expect(header.getUint32(smpl + 8 + 44, true)).toBe(0); // inclusive start
+    expect(header.getUint32(smpl + 8 + 48, true)).toBe(440999); // inclusive end
+  });
+
+  it("omits smpl for a linear project", () => {
+    const bytes = encodeStemWav(fakeBuffer(441000), withoutLoop(demoProject));
+    expect(bytes.length).toBe(1764044);
+    expect(bytes.length).toBe(44 + new DataView(bytes.buffer).getUint32(40, true));
+  });
+});
+
+describe("exportStems", () => {
+  beforeEach(stubOfflineAudio);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("renders one 441000-frame stem per track in project order", async () => {
+    const progress: Array<[number, number]> = [];
+    const result = await exportStems(demoProject, {
+      onProgress: (done, total) => progress.push([done, total]),
+    });
+
+    expect(result.manifestFile).toBe("prj_demo_001.adaptive.json");
+    expect(result.stems.map((stem) => stem.file)).toEqual([
+      "prj_demo_001.stem.t_lead.wav",
+      "prj_demo_001.stem.t_pad.wav",
+      "prj_demo_001.stem.t_bass.wav",
+    ]);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(3);
+    for (const context of FakeOfflineAudioContext.instances) {
+      expect(context.length).toBe(441000);
+      expect(context.numberOfChannels).toBe(2);
+      expect(context.sampleRate).toBe(44100);
+    }
+    expect(result.manifest.stems.map((stem) => stem.id)).toEqual(["t_lead", "t_pad", "t_bass"]);
+    expect(result.manifest.frames).toBe(441000);
+    expect(JSON.parse(result.manifestJson)).toEqual(result.manifest);
+    expect(progress).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+  });
+
+  it("renders stems at unit track gain with only the shared master gain", async () => {
+    await exportStems(demoProject, {});
+    // mixer.gain_db must not be baked into the PCM; it travels in default_volume.
+    const trackGainValues = FakeOfflineAudioContext.instances.map(
+      (context) => trackGains(context)[0].gain.value,
+    );
+    expect(trackGainValues).toEqual([1, 1, 1]);
+    for (const context of FakeOfflineAudioContext.instances) {
+      expect(context.gains[0].gain.value).toBe(MASTER_GAIN);
+    }
+    expect(stemVolumes(demoProject)).toEqual([0.794, 0.398, 0.631]);
+  });
+
+  it("keeps unit track gain and master gain identical whatever the mixer gain_db", async () => {
+    // -2 dB vs -8 dB projects: gain lives in default_volume, never in the graph.
+    const quiet = demoProject.tracks[1]; // -8 dB
+    await renderStem(demoProject, demoProject.tracks[0]); // -2 dB
+    await renderStem(demoProject, quiet);
+
+    const gains = FakeOfflineAudioContext.instances.map((context) => trackGains(context)[0].gain.value);
+    expect(gains).toEqual([1, 1]);
+    for (const context of FakeOfflineAudioContext.instances) {
+      expect(context.gains[0].gain.value).toBe(MASTER_GAIN);
+    }
+    expect(stemDefaultVolume(demoProject.tracks[0])).toBeCloseTo(0.794, 3);
+    expect(stemDefaultVolume(quiet)).toBeCloseTo(0.398, 3);
+  });
+
+  it("writes the half-open manifest loop and the inclusive smpl loop to every stem", async () => {
+    const result = await exportStems(demoProject, {});
+
+    expect(result.manifest.loop).toEqual({
+      start_seconds: 0,
+      end_seconds: 10,
+      start_sample: 0,
+      end_sample: 441000,
+    });
+    for (const stem of result.stems) {
+      const header = new DataView(stem.wav.buffer);
+      const smpl = 44 + header.getUint32(40, true);
+      expect(String.fromCharCode(...stem.wav.subarray(smpl, smpl + 4))).toBe("smpl");
+      expect(header.getUint32(smpl + 8 + 44, true)).toBe(0);
+      expect(header.getUint32(smpl + 8 + 48, true)).toBe(440999);
+      expect(stem.wav.length).toBe(1764112);
+    }
+  });
+
+  it("ignores mute and solo: a muted track still gets a full stem", async () => {
+    const mixed: ProjectView = {
+      ...demoProject,
+      tracks: demoProject.tracks.map((track) =>
+        track.id === "t_lead"
+          ? { ...track, mixer: { ...track.mixer, mute: true } }
+          : track.id === "t_pad"
+            ? { ...track, mixer: { ...track.mixer, solo: true } }
+            : track,
+      ),
+    };
+    const result = await exportStems(mixed, {});
+
+    expect(result.stems).toHaveLength(3);
+    expect(FakeOfflineAudioContext.instances.map((context) => context.oscillators.length)).toEqual([
+      5, 4, 5,
+    ]);
+    expect(result.manifest.stems[0].default_volume).toBeCloseTo(0.794, 3);
+  });
+
+  it("omits smpl and the manifest loop for a linear project", async () => {
+    const result = await exportStems(withoutLoop(demoProject), {});
+
+    expect(result.manifest.loop).toBeUndefined();
+    for (const stem of result.stems) expect(stem.wav.length).toBe(1764044);
+  });
+
+  it.each([
+    ["a reversed window", { start_tick: 3840, end_tick: 1920 }],
+    ["a past-the-end window", { start_tick: 1920, end_tick: 9600 }],
+    ["a negative start", { start_tick: -480, end_tick: 1920 }],
+    ["an empty window", { start_tick: 1920, end_tick: 1920 }],
+  ])("fails on %s without rendering", async (_label, loop) => {
+    await expect(exportStems({ ...demoProject, loop }, {})).rejects.toThrow(/Invalid loop/);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it.each([
+    ["a spaced id", "t lead"],
+    ["a path separator", "t/lead"],
+    ["an empty id", ""],
+    ["an over-long id", "t".repeat(65)],
+  ])("fails on %s without rendering", async (_label, id) => {
+    const broken: ProjectView = {
+      ...demoProject,
+      tracks: demoProject.tracks.map((track) => (track.id === "t_lead" ? { ...track, id } : track)),
+    };
+    await expect(exportStems(broken, {})).rejects.toThrow(/Invalid track id/);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("fails on duplicate track ids without rendering", async () => {
+    const duplicated: ProjectView = {
+      ...demoProject,
+      tracks: demoProject.tracks.map((track) =>
+        track.id === "t_pad" ? { ...track, id: "t_lead" } : track,
+      ),
+    };
+    await expect(exportStems(duplicated, {})).rejects.toThrow(/Duplicate track id/);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it.each([
+    ["a path separator", "bad/id"],
+    ["a space", "bad id"],
+    ["an over-long id", "p".repeat(65)],
+  ])("fails on project id %s without rendering", async (_label, id) => {
+    await expect(exportStems({ ...demoProject, id }, {})).rejects.toThrow(/Invalid project id/);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("accepts a legal non-empty project id", async () => {
+    const result = await exportStems({ ...demoProject, id: "prj_OK-2.1" }, {});
+    expect(result.manifestFile).toBe("prj_OK-2.1.adaptive.json");
+    expect(result.manifest.project_id).toBe("prj_OK-2.1");
+  });
+
+  it("fails on a project with no tracks without rendering", async () => {
+    await expect(exportStems({ ...demoProject, tracks: [] }, {})).rejects.toThrow(
+      /Project has no tracks; nothing to export as stems\./,
+    );
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("fails on projects longer than the export cap without rendering", async () => {
+    const long: ProjectView = { ...demoProject, tempo: 20, length_ticks: 192000 }; // 1200 s
+    await expect(exportStems(long, {})).rejects.toThrow(/capped/);
     expect(FakeOfflineAudioContext.instances).toHaveLength(0);
   });
 });

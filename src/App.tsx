@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { AiCreatePanel } from "./ai/AiCreatePanel";
-import { exportProject } from "./audio/export";
+import { exportProject, exportStems } from "./audio/export";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
 import {
@@ -37,6 +37,7 @@ export function App() {
   const [dirty, setDirty] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [manifestFile, setManifestFile] = useState<{ name: string; json: string } | null>(null);
+  const [stemFiles, setStemFiles] = useState<Array<{ name: string; blob: Blob }> | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<EditorHandle>(null);
   const parsed = useMemo(() => parseProject(jsonText), [jsonText]);
@@ -54,6 +55,7 @@ export function App() {
     setLoadNonce((nonce) => nonce + 1);
     setDirty(false);
     setManifestFile(null);
+    setStemFiles(null);
   }
 
   async function openFile(file: File | undefined) {
@@ -65,6 +67,7 @@ export function App() {
       setLoadNonce((nonce) => nonce + 1);
       setDirty(false);
       setManifestFile(null);
+      setStemFiles(null);
     } catch (error) {
       setStatus(`Could not read file: ${String(error)}`);
     }
@@ -78,6 +81,7 @@ export function App() {
     setLoadNonce((nonce) => nonce + 1);
     setDirty(false);
     setManifestFile(null);
+    setStemFiles(null);
   }
 
   function applyEdit(patch: NotePatch) {
@@ -153,6 +157,44 @@ export function App() {
     }
   }
 
+  async function exportStemPackage() {
+    const project = parsed.project;
+    if (!project || exporting) return;
+    setExporting(true);
+    setStemFiles(null);
+    setStatus(`Rendering stems 0/${project.tracks.length}…`);
+    // Let the disabled buttons and status paint before the offline render blocks.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    editorRef.current?.stop();
+    try {
+      const result = await exportStems(project, {
+        onProgress: (done, total) => setStatus(`Rendering stems ${done}/${total}…`),
+      });
+      const files = [
+        {
+          name: result.manifestFile,
+          blob: new Blob([result.manifestJson], { type: "application/json" }),
+        },
+        ...result.stems.map((stem) => ({
+          name: stem.file,
+          blob: new Blob([stem.wav], { type: "audio/wav" }),
+        })),
+      ];
+      // Browsers may allow only one automatic download; keep every file as a
+      // manual button below so nothing is lost when the rest are blocked.
+      for (const file of files) {
+        downloadBlob(file.blob, file.name);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      setStemFiles(files);
+      setStatus(`Exported ${result.manifestFile} + ${result.stems.length} stem(s).`);
+    } catch (error) {
+      setStatus(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <main className="app">
       <header>
@@ -173,6 +215,13 @@ export function App() {
             title="WAV export uses current mute/solo/volume; pan is not applied in v1."
           >
             {exporting ? "Rendering…" : "Export WAV"}
+          </button>
+          <button
+            onClick={() => void exportStemPackage()}
+            disabled={exporting || !parsed.project}
+            title="Stems keep unit track gain; mixer gain is in the manifest default_volume (apply once). Stems ignore mute/solo and the current session mix. Import the adaptive manifest in Godot."
+          >
+            {exporting ? "Rendering…" : "Export Stems"}
           </button>
           <input
             ref={fileInput}
@@ -202,6 +251,16 @@ export function App() {
             >
               Download {manifestFile.name}
             </button>
+          </p>
+        )}
+        {stemFiles && (
+          <p className="status">
+            Stems:{" "}
+            {stemFiles.map((file) => (
+              <button key={file.name} onClick={() => downloadBlob(file.blob, file.name)}>
+                Download {file.name}
+              </button>
+            ))}
           </p>
         )}
         {!desktop && (

@@ -1,7 +1,8 @@
-import type { ProjectView } from "../project";
+import type { ProjectView, Track } from "../project";
 import { MASTER_GAIN, scheduleNote } from "./player";
 import {
   buildSchedule,
+  gainDbToVolume,
   ticksToSeconds,
   trackMix,
   type TrackSetting,
@@ -46,6 +47,44 @@ export type ProjectExport = {
   manifest: ExportManifest;
   manifestFile: string;
   manifestJson: string;
+};
+
+/** v1: one track = one stem; `track_ids` has a single entry and stays an array for future grouping. */
+export type AdaptiveStem = {
+  id: string;
+  name: string;
+  role: string;
+  file: string;
+  track_ids: string[];
+  default_volume: number;
+};
+
+export type AdaptiveManifest = {
+  format: "bgm-tools-adaptive";
+  format_version: "1.0";
+  project_id: string;
+  project_schema_version: string;
+  title: string;
+  tempo: number;
+  ppq: number;
+  time_signature: { numerator: number; denominator: number };
+  key: { tonic: string; mode: string };
+  length_seconds: number;
+  frames: number;
+  sample_rate: number;
+  channels: number;
+  bit_depth: number;
+  loop?: ExportLoop;
+  stems: AdaptiveStem[];
+  created_at: string;
+};
+
+export type AdaptiveExport = {
+  manifest: AdaptiveManifest;
+  manifestFile: string;
+  manifestJson: string;
+  /** In `project.tracks` order. */
+  stems: Array<{ file: string; wav: Uint8Array<ArrayBuffer> }>;
 };
 
 export function projectDurationSeconds(project: ProjectView): number {
@@ -135,16 +174,20 @@ export function buildManifest(
     files: { wav: exportFileNames(project).wav },
     created_at: options.createdAt ?? new Date().toISOString(),
   };
-  const loop = loopSamples(project, sampleRate);
-  if (loop && project.loop) {
-    manifest.loop = {
-      start_seconds: ticksToSeconds(project.loop.start_tick, project.ppq, project.tempo),
-      end_seconds: ticksToSeconds(project.loop.end_tick, project.ppq, project.tempo),
-      start_sample: loop.startSample,
-      end_sample: loop.endSample,
-    };
-  }
+  const loop = loopMetadata(project, sampleRate);
+  if (loop) manifest.loop = loop;
   return manifest;
+}
+
+function loopMetadata(project: ProjectView, sampleRate: number): ExportLoop | undefined {
+  const loop = loopSamples(project, sampleRate);
+  if (!loop || !project.loop) return undefined;
+  return {
+    start_seconds: ticksToSeconds(project.loop.start_tick, project.ppq, project.tempo),
+    end_seconds: ticksToSeconds(project.loop.end_tick, project.ppq, project.tempo),
+    start_sample: loop.startSample,
+    end_sample: loop.endSample,
+  };
 }
 
 /** Renders `[0, length_ticks)` with the current session mix, exactly like the preview. */
@@ -217,5 +260,151 @@ export async function exportProject(
     manifest,
     manifestFile: names.manifest,
     manifestJson: JSON.stringify(manifest, null, 2),
+  };
+}
+
+export function adaptiveManifestFile(project: ProjectView): string {
+  return `${project.id || "project"}.adaptive.json`;
+}
+
+export function stemFileName(project: ProjectView, trackId: string): string {
+  return `${project.id || "project"}.stem.${trackId}.wav`;
+}
+
+/** Mixer gain as a 0–1 default; session mute/solo/volume never reach a stem. */
+export function stemDefaultVolume(track: Track): number {
+  return Math.min(1, Math.max(0, gainDbToVolume(track.mixer?.gain_db)));
+}
+
+const SAFE_ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** Enumeration order matters: the first failure aborts the export before any render. */
+export function validateStems(project: ProjectView): void {
+  validateLoop(project);
+  if (project.id !== "" && !SAFE_ID_PATTERN.test(project.id)) {
+    throw new Error(
+      `Invalid project id "${project.id}": must be 1-64 characters of A-Z a-z 0-9 _ . - (empty falls back to "project")`,
+    );
+  }
+  if (project.tracks.length === 0) {
+    throw new Error("Project has no tracks; nothing to export as stems.");
+  }
+  validateStemTrackIds(project);
+}
+
+/** Stem file names embed track ids: ids must be safe and unique, no substitution. */
+export function validateStemTrackIds(project: ProjectView): void {
+  const seen = new Set<string>();
+  for (const track of project.tracks) {
+    if (!SAFE_ID_PATTERN.test(track.id)) {
+      throw new Error(
+        `Invalid track id "${track.id}": stem file names need 1-64 characters of A-Z a-z 0-9 _ . -`,
+      );
+    }
+    if (seen.has(track.id)) {
+      throw new Error(`Duplicate track id "${track.id}": stem track ids must be unique.`);
+    }
+    seen.add(track.id);
+  }
+}
+
+export function buildAdaptiveManifest(
+  project: ProjectView,
+  options: { sampleRate?: number; frames?: number; createdAt?: string } = {},
+): AdaptiveManifest {
+  const sampleRate = options.sampleRate ?? EXPORT_SAMPLE_RATE;
+  validateStems(project);
+  const manifest: AdaptiveManifest = {
+    format: "bgm-tools-adaptive",
+    format_version: "1.0",
+    project_id: project.id || "project",
+    project_schema_version: project.schema_version,
+    title: project.title,
+    tempo: project.tempo,
+    ppq: project.ppq,
+    time_signature: { ...project.time_signature },
+    key: { ...project.key },
+    length_seconds: projectDurationSeconds(project),
+    frames: options.frames ?? exportFrameCount(project, sampleRate),
+    sample_rate: sampleRate,
+    channels: EXPORT_CHANNELS,
+    bit_depth: EXPORT_BIT_DEPTH,
+    stems: project.tracks.map((track) => ({
+      id: track.id,
+      name: track.name,
+      role: track.role,
+      file: stemFileName(project, track.id),
+      track_ids: [track.id],
+      default_volume: stemDefaultVolume(track),
+    })),
+    created_at: options.createdAt ?? new Date().toISOString(),
+  };
+  const loop = loopMetadata(project, sampleRate);
+  if (loop) manifest.loop = loop;
+  return manifest;
+}
+
+/**
+ * Renders one track over `[0, length_ticks)` at unit track gain, keeping only the
+ * shared master gain. `mixer.gain_db` goes to the manifest `default_volume`, so
+ * the consumer applies it once instead of the gain being baked in twice.
+ * Mute/solo state is ignored on purpose so the game can layer stems itself.
+ */
+export async function renderStem(project: ProjectView, track: Track): Promise<AudioBuffer> {
+  const frames = exportFrameCount(project);
+  if (typeof OfflineAudioContext === "undefined") {
+    throw new Error("Offline audio rendering is not available in this environment.");
+  }
+  const context = new OfflineAudioContext(EXPORT_CHANNELS, frames, EXPORT_SAMPLE_RATE);
+  const master = context.createGain();
+  master.gain.value = MASTER_GAIN;
+  master.connect(context.destination);
+
+  const gain = context.createGain();
+  gain.gain.value = 1;
+  gain.connect(master);
+
+  const allAudible = Object.fromEntries(
+    project.tracks.map((item) => [item.id, { volume: 1, mute: false, solo: false }]),
+  );
+  const schedule = buildSchedule(project, { loop: false, trackSettings: allAudible });
+  for (const note of schedule.first.notes) {
+    if (note.trackId === track.id) scheduleNote(context, gain, note, note.start, note.end);
+  }
+  return context.startRendering();
+}
+
+/** Stem WAVs use the full-song WAV layout, including the optional `smpl` chunk. */
+export function encodeStemWav(
+  buffer: AudioBuffer,
+  project: ProjectView,
+): Uint8Array<ArrayBuffer> {
+  return encodeProjectWav(buffer, project);
+}
+
+/** Adaptive package: one stem WAV per track plus the manifest that layers them. */
+export async function exportStems(
+  project: ProjectView,
+  options: { onProgress?: (done: number, total: number) => void } = {},
+): Promise<AdaptiveExport> {
+  validateStems(project); // fail before rendering and before any download
+  if (typeof OfflineAudioContext === "undefined") {
+    throw new Error("Offline audio rendering is not available in this environment.");
+  }
+  const total = project.tracks.length;
+  const stems: AdaptiveExport["stems"] = [];
+  let frames: number | undefined;
+  for (const [index, track] of project.tracks.entries()) {
+    const buffer = await renderStem(project, track);
+    frames = buffer.length;
+    stems.push({ file: stemFileName(project, track.id), wav: encodeStemWav(buffer, project) });
+    options.onProgress?.(index + 1, total);
+  }
+  const manifest = buildAdaptiveManifest(project, { frames });
+  return {
+    manifest,
+    manifestFile: adaptiveManifestFile(project),
+    manifestJson: JSON.stringify(manifest, null, 2),
+    stems,
   };
 }
