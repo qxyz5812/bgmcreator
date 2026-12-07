@@ -1,0 +1,73 @@
+# AGENTS.md
+
+本文件是项目入口。所有 agent 先读这里，再按需读 `rules/`、`docs/contracts/` 和目标代码。
+
+## 项目是什么
+
+面向独立游戏开发者的 AI 辅助 BGM 创作桌面软件。用户用自然语言描述音乐需求，AI 输出符合 **Music Project Schema** 的结构化音乐工程；软件负责校验、载入、播放和编辑。目标不是生成不可修改的 MP3，而是可持续编辑、可复用、可导出的工程。
+
+核心原则：
+
+- 音乐工程数据是唯一可信源，音频与乐谱视图都由它生成。
+- AI 负责创作与修改建议，程序负责校验、执行、播放和保存。
+- AI 不直接操作音频引擎，也不直接修改工程文件；所有变更经过工程层校验和版本管理。
+- 局部修改必须明确目标范围，默认保留未指定的轨道和内容。
+- 音源必须记录来源、许可证和商业使用限制。
+
+完整背景见根目录 `AI游戏BGM制作软件_项目计划与技术框架.md`（按需读取，不自动加载）。
+
+## 当前阶段
+
+阶段 0：协作框架（AGENTS.md、rules、agents、contracts）。
+下一步：阶段 1，定义 Music Project Schema 并搭 Tauri 2 + React + TypeScript + Rust 骨架。进度以 `docs/roadmap.md` 为准。
+
+## 文档地图
+
+| 文档 | 用途 | 维护者 |
+| --- | --- | --- |
+| `rules/agent-rules.md` | 固定行为规则，防幻觉与越权 | 用户批准后由 PM 修改 |
+| `rules/project-conventions.md` | 可演进的项目约定 | PM |
+| `docs/roadmap.md` | 阶段计划与当前任务板 | PM |
+| `docs/decisions.md` | 重大决策记录（轻量 ADR） | PM |
+| `docs/contracts/` | 模块/角色之间的接口契约 | architect 起草，PM 批准 |
+| `.opencode/agents/` | agent 编制与权限 | 用户批准后修改 |
+
+## 角色
+
+| Agent | 模式 | 职责 | 不做什么 |
+| --- | --- | --- | --- |
+| `pm` | primary | 用户唯一入口；需求、设计、拆任务、文档、Git、契约批准 | 不写产品代码，不绕过 reviewer |
+| `architect` | subagent | 起草 Schema、模块边界、接口契约 | 不写产品代码，不改契约以外文件 |
+| `programmer` | subagent | 按任务单实现、测试、验证 | 不改 rules/契约，不提交 Git |
+| `reviewer` | subagent | 只读审查正确性、契约一致性、测试 | 不编辑文件，不提交 Git |
+
+子代理不直接和用户对话；有问题写进报告，由 PM 决定。
+
+## 工作流
+
+```text
+你 ↔ PM（需求/设计）
+      ├─ 涉及接口/Schema → architect 起草 → PM 批准
+      ├─ PM 写任务单 → programmer 实现
+      ├─ reviewer 审查
+      └─ PM commit → 更新 roadmap / 约定 / 决策
+```
+
+- 任务单、实现报告、审查报告的格式见 `docs/contracts/agent-handoff.md`。
+- 小改动可跳过任务单和 architect，但 reviewer 审查与验证不可省。
+- 契约先行：接口或数据形状变化，先改契约，再改实现。
+- 一个任务一个分支；reviewer 通过后 PM 提交；push 前必须得到用户同意。
+
+## 硬性要求
+
+1. 先读后写；不确定就查或停下来问，不猜。
+2. 禁止编造文件、API、命令、依赖版本、许可证和测试结果。
+3. 能运行验证就必须运行；没验证的事写“未验证”，不说“已完成”。
+4. 最小改动，不做任务范围外的重构、格式化或删除。
+5. 子代理不得扩大任务范围；发现额外问题只报告。
+6. 不读取或提交密钥、token、`.env`；不执行破坏性 git 命令。
+7. 详细规则见 `rules/agent-rules.md`，项目约定见 `rules/project-conventions.md`。
+
+## 常用命令
+
+项目脚手架尚未建立，命令待阶段 1 补充。届时由 PM 在此维护构建、测试、lint 的准确命令。

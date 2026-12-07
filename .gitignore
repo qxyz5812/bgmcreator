@@ -1,0 +1,23 @@
+# OS / 编辑器
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+
+# 密钥与本地环境
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+dist/
+*.log
+
+# Rust / Tauri
+target/
+src-tauri/target/
+
+# 构建与覆盖率
+build/
+coverage/
+*.tmp
