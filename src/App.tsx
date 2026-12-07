@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
+import { AiCreatePanel } from "./ai/AiCreatePanel";
 import { exportProject } from "./audio/export";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
@@ -46,6 +47,7 @@ export function App() {
   const desktop = isTauri();
 
   function loadDemo() {
+    if (exporting) return;
     setJsonText(demoJson);
     setReport(null);
     setStatus("Demo project loaded.");
@@ -55,7 +57,7 @@ export function App() {
   }
 
   async function openFile(file: File | undefined) {
-    if (!file) return;
+    if (!file || exporting) return;
     try {
       setJsonText(await file.text());
       setReport(null);
@@ -66,6 +68,16 @@ export function App() {
     } catch (error) {
       setStatus(`Could not read file: ${String(error)}`);
     }
+  }
+
+  function loadAiProject(text: string) {
+    if (exporting) return;
+    setJsonText(text);
+    setReport(null);
+    setStatus("AI project loaded.");
+    setLoadNonce((nonce) => nonce + 1);
+    setDirty(false);
+    setManifestFile(null);
   }
 
   function applyEdit(patch: NotePatch) {
@@ -147,8 +159,12 @@ export function App() {
         <h1>BGM Tools</h1>
         <p className="subtitle">Phase 1 · Project Shell</p>
         <div className="toolbar">
-          <button onClick={loadDemo}>Load demo</button>
-          <button onClick={() => fileInput.current?.click()}>Open JSON</button>
+          <button onClick={loadDemo} disabled={exporting}>
+            Load demo
+          </button>
+          <button onClick={() => fileInput.current?.click()} disabled={exporting}>
+            Open JSON
+          </button>
           <button onClick={validate}>Validate</button>
           <button onClick={save}>Save JSON</button>
           <button
@@ -194,6 +210,8 @@ export function App() {
           </p>
         )}
       </header>
+
+      <AiCreatePanel onLoad={loadAiProject} disabled={exporting} />
 
       {parsed.project ? (
         <ProjectPanel project={parsed.project} />

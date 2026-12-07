@@ -342,3 +342,82 @@ select {
   font: inherit;
 }
 
+.ai-create summary {
+  margin-bottom: 12px;
+}
+
+.ai-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px 16px;
+  margin-bottom: 12px;
+}
+
+.ai-form label,
+.ai-paste label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: #8b98a9;
+}
+
+.ai-form input,
+.ai-form textarea,
+.ai-paste textarea,
+.ai-preview {
+  border: 1px solid #33404f;
+  background: #0d1219;
+  color: inherit;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font: inherit;
+  width: 100%;
+}
+
+.ai-form textarea,
+.ai-paste textarea,
+.ai-preview {
+  resize: vertical;
+}
+
+.ai-form .ai-wide {
+  grid-column: 1 / -1;
+}
+
+.ai-checkbox {
+  display: flex !important;
+  align-items: center;
+  align-self: end;
+}
+
+.ai-checkbox input {
+  width: auto;
+}
+
+.ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.ai-paste {
+  margin-bottom: 8px;
+}
+
+.ai-error {
+  white-space: pre-wrap;
+}
+
+.ai-preview {
+  margin: 4px 0 8px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.ai-preview-details summary {
+  color: #8b98a9;
+  font-size: 13px;
+}
+
+
