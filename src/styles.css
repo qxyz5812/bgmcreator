@@ -298,3 +298,47 @@ pre {
   stroke-width: 1.5;
 }
 
+.dirty {
+  color: #e2b95a;
+}
+
+.inspector {
+  margin-top: 12px;
+}
+
+.inspector h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: #8b98a9;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.inspector-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.inspector-fields label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inspector-fields input {
+  width: 72px;
+}
+
+.inspector-fields input,
+select {
+  border: 1px solid #33404f;
+  background: #0d1219;
+  color: inherit;
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: inherit;
+}
+

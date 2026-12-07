@@ -2,7 +2,16 @@ import { useMemo, useRef, useState } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { Editor } from "./editor/Editor";
-import { barTicks, parseProject, stampUpdatedAt, type ProjectView, type Track } from "./project";
+import {
+  applyProjectToJson,
+  barTicks,
+  findUnparsedNoteTracks,
+  parseProject,
+  stampUpdatedAt,
+  type NotePatch,
+  type ProjectView,
+  type Track,
+} from "./project";
 import { isTauri, validateJson, type ValidationIssue, type ValidationReport } from "./tauri";
 
 const demoJson = JSON.stringify(demo, null, 2);
@@ -11,14 +20,22 @@ export function App() {
   const [jsonText, setJsonText] = useState(demoJson);
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [status, setStatus] = useState("Demo project loaded.");
+  const [loadNonce, setLoadNonce] = useState(0);
+  const [dirty, setDirty] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const parsed = useMemo(() => parseProject(jsonText), [jsonText]);
+  const invalidNoteTracks = useMemo(
+    () => (parsed.project ? findUnparsedNoteTracks(jsonText, parsed.project) : []),
+    [jsonText, parsed],
+  );
   const desktop = isTauri();
 
   function loadDemo() {
     setJsonText(demoJson);
     setReport(null);
     setStatus("Demo project loaded.");
+    setLoadNonce((nonce) => nonce + 1);
+    setDirty(false);
   }
 
   async function openFile(file: File | undefined) {
@@ -27,9 +44,24 @@ export function App() {
       setJsonText(await file.text());
       setReport(null);
       setStatus(`Loaded ${file.name}.`);
+      setLoadNonce((nonce) => nonce + 1);
+      setDirty(false);
     } catch (error) {
       setStatus(`Could not read file: ${String(error)}`);
     }
+  }
+
+  function applyEdit(patch: NotePatch) {
+    const next = applyProjectToJson(jsonText, patch);
+    if (next === null) {
+      setStatus("Cannot apply edit: project JSON must be an object.");
+      return;
+    }
+    if (next === jsonText) return; // no-op edit: keep the project clean
+    setJsonText(next);
+    setReport(null);
+    setStatus("Project edited.");
+    setDirty(true);
   }
 
   async function validate() {
@@ -61,6 +93,7 @@ export function App() {
     anchor.click();
     URL.revokeObjectURL(url);
     setStatus("Download started.");
+    setDirty(false);
   }
 
   return (
@@ -84,7 +117,10 @@ export function App() {
             }}
           />
         </div>
-        <p className="status">{status}</p>
+        <p className="status">
+          {status}
+          {dirty && <span className="dirty"> · Unsaved changes</span>}
+        </p>
         {!desktop && (
           <p className="notice">
             Browser preview: validation runs in the desktop app.
@@ -104,7 +140,13 @@ export function App() {
       <ValidationPanel report={report} desktop={desktop} />
 
       {parsed.project && (
-        <Editor key={parsed.project.id || "project"} project={parsed.project} />
+        <Editor
+          key={parsed.project.id || "project"}
+          project={parsed.project}
+          resetKey={loadNonce}
+          editable={invalidNoteTracks.length === 0}
+          onEdit={applyEdit}
+        />
       )}
 
       <details className="panel">

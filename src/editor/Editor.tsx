@@ -10,18 +10,34 @@ import {
   trackMix,
   type TrackSetting,
 } from "../audio/schedule";
-import { barTicks, type ProjectView } from "../project";
+import { barTicks, type NotePatch, type ProjectView } from "../project";
+import { Inspector } from "./Inspector";
 import { PianoRoll } from "./PianoRoll";
 import { TrackPanel } from "./TrackPanel";
 import { barBeat } from "./view";
 
-export function Editor({ project }: { project: ProjectView }) {
+type Selection = { trackId: string; index: number };
+
+type Props = {
+  project: ProjectView;
+  /** Incremented by the shell on Load demo / Open JSON; resets session state, not edits. */
+  resetKey: number;
+  /** False when the raw JSON has notes the view could not parse. */
+  editable: boolean;
+  onEdit: (patch: NotePatch) => void;
+};
+
+const SNAP_OPTIONS = [4, 8, 16];
+
+export function Editor({ project, resetKey, editable, onEdit }: Props) {
   const [settings, setSettings] = useState<Record<string, TrackSetting>>(() =>
     defaultTrackSettings(project),
   );
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(
     project.tracks[0]?.id ?? null,
   );
+  const [selectedNote, setSelectedNote] = useState<Selection | null>(null);
+  const [snap, setSnap] = useState(16);
   const [loopOn, setLoopOn] = useState(project.loop !== undefined);
   const [playing, setPlaying] = useState(false);
   const [playhead, setPlayhead] = useState(0);
@@ -36,15 +52,18 @@ export function Editor({ project }: { project: ProjectView }) {
   // Unmount: drop oscillators, timer, RAF and the AudioContext.
   useEffect(() => () => playerRef.current?.dispose(), []);
 
-  // New project (even with the same id): reset playback, mixer and selection.
+  // Load demo / Open JSON: reset playback, mixer, selection. Edits keep resetKey stable.
   useEffect(() => {
     playerRef.current?.stop();
     setPlaying(false);
     setPlayhead(0);
     setSettings(defaultTrackSettings(project));
     setSelectedTrackId(project.tracks[0]?.id ?? null);
+    setSelectedNote(null);
     setLoopOn(project.loop !== undefined);
-  }, [project]);
+    // Only a fresh load resets; project edits must not touch session state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey]);
 
   // Mute/solo/volume/loop changes reach a running player immediately.
   useEffect(() => {
@@ -72,6 +91,49 @@ export function Editor({ project }: { project: ProjectView }) {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [playing]);
+
+  // Editing while audio runs would keep scheduling stale notes; stop and rewind instead.
+  function applyPatch(patch: NotePatch) {
+    if (playing) {
+      playerRef.current?.stop();
+      setPlaying(false);
+      setPlayhead(0);
+    }
+    onEdit(patch);
+  }
+
+  function selectTrack(trackId: string) {
+    setSelectedTrackId(trackId);
+    setSelectedNote(null);
+  }
+
+  function deleteSelectedNote() {
+    if (!selectedNote) return;
+    applyPatch({
+      kind: "delete",
+      trackId: selectedNote.trackId,
+      noteIndex: selectedNote.index,
+    });
+    setSelectedNote(null);
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!editable || !selectedNote) return;
+      event.preventDefault();
+      deleteSelectedNote();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedNote, editable, project, playing, onEdit]);
 
   function play() {
     const player = getPlayer();
@@ -108,6 +170,7 @@ export function Editor({ project }: { project: ProjectView }) {
     });
   }
 
+  const snapTicks = Math.max(1, Math.round((project.ppq * 4) / snap));
   const beat = barBeat(
     Math.max(0, secondsToTicks(playhead, project.ppq, project.tempo)),
     barTicks(project),
@@ -133,6 +196,20 @@ export function Editor({ project }: { project: ProjectView }) {
           />
           Loop
         </label>
+        <label className="toggle">
+          Snap
+          <select
+            aria-label="Snap"
+            value={snap}
+            onChange={(event) => setSnap(Number(event.target.value))}
+          >
+            {SNAP_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                1/{option}
+              </option>
+            ))}
+          </select>
+        </label>
         <span>{project.tempo} BPM</span>
         <span>
           Bar {beat.bar} · Beat {beat.beat}
@@ -147,17 +224,36 @@ export function Editor({ project }: { project: ProjectView }) {
           project={project}
           settings={settings}
           selectedTrackId={selectedTrackId}
-          onSelect={setSelectedTrackId}
+          onSelect={selectTrack}
           onChange={updateTrack}
         />
         <section className="roll">
           <h2>Piano roll</h2>
+          {!editable && (
+            <p className="error">
+              Project contains invalid notes; fix or validate before editing.
+            </p>
+          )}
           <PianoRoll
             project={project}
             selectedTrackId={selectedTrackId}
-            onSelectTrack={setSelectedTrackId}
+            selectedNote={selectedNote}
+            snap={snapTicks}
+            editable={editable}
+            onSelectTrack={selectTrack}
+            onSelectNote={setSelectedNote}
+            onEdit={applyPatch}
             playheadSeconds={playhead}
           />
+          {editable && (
+            <Inspector
+              project={project}
+              selection={selectedNote}
+              snap={snapTicks}
+              onChange={applyPatch}
+              onDelete={deleteSelectedNote}
+            />
+          )}
         </section>
       </div>
     </section>

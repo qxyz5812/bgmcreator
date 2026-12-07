@@ -43,6 +43,12 @@ export type ProjectView = {
 
 export type ParsedProject = { project: ProjectView | null; error: string | null };
 
+/** One note-level write against the raw project JSON. */
+export type NotePatch =
+  | { kind: "add"; trackId: string; note: Note }
+  | { kind: "update"; trackId: string; noteIndex: number; note: Note }
+  | { kind: "delete"; trackId: string; noteIndex: number };
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -98,6 +104,7 @@ function parseNote(value: unknown): Note | null {
   const velocity = numberField(value, "velocity");
   if (pitch === null || start === null || duration === null || velocity === null) return null;
   const note: Note = {
+    id: stringField(value, "id") ?? undefined,
     pitch,
     start_tick: start,
     duration_ticks: duration,
@@ -192,6 +199,69 @@ export function barTicks(project: ProjectView): number | null {
   const scaled = project.ppq * project.time_signature.numerator * 4;
   const ticks = scaled / project.time_signature.denominator;
   return Number.isInteger(ticks) && ticks > 0 ? ticks : null;
+}
+
+/** Drop undefined fields so a patch never erases raw values it does not carry. */
+function definedNoteFields(note: Note): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(note).filter(([, value]) => value !== undefined));
+}
+
+/**
+ * Apply one note-level patch to the raw project JSON. Only the addressed track's
+ * `notes` array is touched, so unparsed notes and unknown fields survive verbatim.
+ * Returns null when the text or target track/note cannot be used.
+ */
+export function applyProjectToJson(text: string, patch: NotePatch): string | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || !Array.isArray(value["tracks"])) return null;
+  const rawTrack = value["tracks"].find(
+    (raw): raw is Record<string, unknown> => isRecord(raw) && raw["id"] === patch.trackId,
+  );
+  if (!rawTrack || !Array.isArray(rawTrack["notes"])) return null;
+  const notes = rawTrack["notes"] as unknown[];
+
+  if (patch.kind === "add") {
+    notes.push(definedNoteFields(patch.note));
+  } else if (patch.kind === "update") {
+    const raw = notes[patch.noteIndex];
+    if (!isRecord(raw)) return null;
+    notes[patch.noteIndex] = { ...raw, ...definedNoteFields(patch.note) };
+  } else {
+    if (patch.noteIndex < 0 || patch.noteIndex >= notes.length) return null;
+    notes.splice(patch.noteIndex, 1);
+  }
+  return JSON.stringify(value, null, 2);
+}
+
+/**
+ * Track ids whose raw `notes` count differs from the parsed view, i.e. the view
+ * dropped at least one invalid note. Editing must be blocked for those tracks.
+ */
+export function findUnparsedNoteTracks(text: string, project: ProjectView): string[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    return ["*"];
+  }
+  if (!isRecord(value) || !Array.isArray(value["tracks"])) return ["*"];
+  const invalid: string[] = [];
+  for (const raw of value["tracks"]) {
+    if (!isRecord(raw)) continue;
+    const id = stringField(raw, "id");
+    const track = project.tracks.find((item) => item.id === id);
+    if (!track) continue;
+    const rawNotes = raw["notes"];
+    if (!Array.isArray(rawNotes) || rawNotes.length !== track.notes.length) {
+      invalid.push(track.id);
+    }
+  }
+  return invalid;
 }
 
 /**
