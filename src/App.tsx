@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
-import { Editor } from "./editor/Editor";
+import { exportProject } from "./audio/export";
+import { defaultTrackSettings } from "./audio/schedule";
+import { Editor, type EditorHandle } from "./editor/Editor";
 import {
   applyProjectToJson,
   barTicks,
@@ -16,13 +18,26 @@ import { isTauri, validateJson, type ValidationIssue, type ValidationReport } fr
 
 const demoJson = JSON.stringify(demo, null, 2);
 
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  // WebKitGTK/WebView2 may still read the blob after click() returns; revoke later.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function App() {
   const [jsonText, setJsonText] = useState(demoJson);
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [status, setStatus] = useState("Demo project loaded.");
   const [loadNonce, setLoadNonce] = useState(0);
   const [dirty, setDirty] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [manifestFile, setManifestFile] = useState<{ name: string; json: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<EditorHandle>(null);
   const parsed = useMemo(() => parseProject(jsonText), [jsonText]);
   const invalidNoteTracks = useMemo(
     () => (parsed.project ? findUnparsedNoteTracks(jsonText, parsed.project) : []),
@@ -36,6 +51,7 @@ export function App() {
     setStatus("Demo project loaded.");
     setLoadNonce((nonce) => nonce + 1);
     setDirty(false);
+    setManifestFile(null);
   }
 
   async function openFile(file: File | undefined) {
@@ -46,6 +62,7 @@ export function App() {
       setStatus(`Loaded ${file.name}.`);
       setLoadNonce((nonce) => nonce + 1);
       setDirty(false);
+      setManifestFile(null);
     } catch (error) {
       setStatus(`Could not read file: ${String(error)}`);
     }
@@ -96,6 +113,34 @@ export function App() {
     setDirty(false);
   }
 
+  async function exportWav() {
+    const project = parsed.project;
+    if (!project || exporting) return;
+    setExporting(true);
+    setStatus("Rendering…");
+    // Let the disabled button and status paint before the offline render blocks.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    editorRef.current?.stop();
+    const settings = editorRef.current?.trackSettings() ?? defaultTrackSettings(project);
+    try {
+      const result = await exportProject(project, settings);
+      downloadBlob(new Blob([result.wav], { type: "audio/wav" }), result.wavFile);
+      // Browsers may allow only one automatic download; give the WAV a head start
+      // and keep the manifest reachable as a manual button below.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      downloadBlob(
+        new Blob([result.manifestJson], { type: "application/json" }),
+        result.manifestFile,
+      );
+      setManifestFile({ name: result.manifestFile, json: result.manifestJson });
+      setStatus(`Exported ${result.wavFile} + ${result.manifestFile}.`);
+    } catch (error) {
+      setStatus(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <main className="app">
       <header>
@@ -106,6 +151,13 @@ export function App() {
           <button onClick={() => fileInput.current?.click()}>Open JSON</button>
           <button onClick={validate}>Validate</button>
           <button onClick={save}>Save JSON</button>
+          <button
+            onClick={() => void exportWav()}
+            disabled={exporting || !parsed.project}
+            title="WAV export uses current mute/solo/volume; pan is not applied in v1."
+          >
+            {exporting ? "Rendering…" : "Export WAV"}
+          </button>
           <input
             ref={fileInput}
             type="file"
@@ -121,6 +173,21 @@ export function App() {
           {status}
           {dirty && <span className="dirty"> · Unsaved changes</span>}
         </p>
+        {manifestFile && (
+          <p className="status">
+            Manifest:{" "}
+            <button
+              onClick={() =>
+                downloadBlob(
+                  new Blob([manifestFile.json], { type: "application/json" }),
+                  manifestFile.name,
+                )
+              }
+            >
+              Download {manifestFile.name}
+            </button>
+          </p>
+        )}
         {!desktop && (
           <p className="notice">
             Browser preview: validation runs in the desktop app.
@@ -142,6 +209,7 @@ export function App() {
       {parsed.project && (
         <Editor
           key={parsed.project.id || "project"}
+          ref={editorRef}
           project={parsed.project}
           resetKey={loadNonce}
           editable={invalidNoteTracks.length === 0}

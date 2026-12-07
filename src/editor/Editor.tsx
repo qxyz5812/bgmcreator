@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
 import { AudioPlayer } from "../audio/player";
 import {
@@ -18,6 +18,12 @@ import { barBeat } from "./view";
 
 type Selection = { trackId: string; index: number };
 
+/** Session playback/mixer state the shell needs for an export. */
+export type EditorHandle = {
+  stop: () => void;
+  trackSettings: () => Record<string, TrackSetting>;
+};
+
 type Props = {
   project: ProjectView;
   /** Incremented by the shell on Load demo / Open JSON; resets session state, not edits. */
@@ -25,11 +31,12 @@ type Props = {
   /** False when the raw JSON has notes the view could not parse. */
   editable: boolean;
   onEdit: (patch: NotePatch) => void;
+  ref?: Ref<EditorHandle>;
 };
 
 const SNAP_OPTIONS = [4, 8, 16];
 
-export function Editor({ project, resetKey, editable, onEdit }: Props) {
+export function Editor({ project, resetKey, editable, onEdit, ref }: Props) {
   const [settings, setSettings] = useState<Record<string, TrackSetting>>(() =>
     defaultTrackSettings(project),
   );
@@ -48,6 +55,8 @@ export function Editor({ project, resetKey, editable, onEdit }: Props) {
     if (!playerRef.current) playerRef.current = new AudioPlayer();
     return playerRef.current;
   }
+
+  useImperativeHandle(ref, () => ({ stop, trackSettings: () => settings }), [settings]);
 
   // Unmount: drop oscillators, timer, RAF and the AudioContext.
   useEffect(() => () => playerRef.current?.dispose(), []);

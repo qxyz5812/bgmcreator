@@ -12,7 +12,43 @@ const ATTACK_SECONDS = 0.01;
 const RELEASE_SECONDS = 0.08;
 const STOP_GRACE_SECONDS = 0.1;
 
+export const MASTER_GAIN = 0.9;
+
 type Voice = { osc: OscillatorNode; gain: GainNode };
+
+/**
+ * Builds one voice graph. Shared by the live player and the offline WAV render so
+ * the export sounds like the preview.
+ */
+export function scheduleNote(
+  context: BaseAudioContext,
+  destination: AudioNode,
+  note: Pick<ScheduleNote, "role" | "frequency" | "velocity">,
+  start: number,
+  end: number,
+): Voice {
+  const osc = context.createOscillator();
+  const gain = context.createGain();
+  osc.type = waveformForRole(note.role);
+  osc.frequency.value = note.frequency;
+
+  const peak = Math.max(0.0001, (note.velocity / 127) * VOICE_GAIN);
+  const t0 = Math.max(start, context.currentTime);
+  const noteEnd = Math.max(end, t0 + 0.05);
+  const attackEnd = Math.min(t0 + ATTACK_SECONDS, noteEnd);
+  const releaseStart = Math.max(attackEnd, noteEnd - RELEASE_SECONDS);
+  const releaseEnd = Math.max(releaseStart + 0.02, noteEnd);
+  gain.gain.setValueAtTime(0, t0);
+  gain.gain.linearRampToValueAtTime(peak, attackEnd);
+  gain.gain.setValueAtTime(peak, releaseStart);
+  gain.gain.linearRampToValueAtTime(0, releaseEnd);
+
+  osc.connect(gain);
+  gain.connect(destination);
+  osc.start(t0);
+  osc.stop(releaseEnd + 0.01);
+  return { osc, gain };
+}
 
 /**
  * Lookahead Web Audio player.
@@ -120,7 +156,7 @@ export class AudioPlayer {
     if (!this.context) {
       const context = new AudioContext();
       const master = context.createGain();
-      master.gain.value = 0.9;
+      master.gain.value = MASTER_GAIN;
       master.connect(context.destination);
       this.context = context;
       this.master = master;
@@ -201,33 +237,13 @@ export class AudioPlayer {
   private startVoice(note: ScheduleNote, start: number, end: number): void {
     const context = this.context;
     if (!context) return;
-    const osc = context.createOscillator();
-    const gain = context.createGain();
-    osc.type = waveformForRole(note.role);
-    osc.frequency.value = note.frequency;
-
-    const peak = Math.max(0.0001, (note.velocity / 127) * VOICE_GAIN);
-    const t0 = Math.max(start, context.currentTime);
-    const noteEnd = Math.max(end, t0 + 0.05);
-    const attackEnd = Math.min(t0 + ATTACK_SECONDS, noteEnd);
-    const releaseStart = Math.max(attackEnd, noteEnd - RELEASE_SECONDS);
-    const releaseEnd = Math.max(releaseStart + 0.02, noteEnd);
-    gain.gain.setValueAtTime(0, t0);
-    gain.gain.linearRampToValueAtTime(peak, attackEnd);
-    gain.gain.setValueAtTime(peak, releaseStart);
-    gain.gain.linearRampToValueAtTime(0, releaseEnd);
-
-    osc.connect(gain);
-    gain.connect(this.trackGain(note.trackId));
-    const voice: Voice = { osc, gain };
+    const voice = scheduleNote(context, this.trackGain(note.trackId), note, start, end);
     this.voices.add(voice);
-    osc.onended = () => {
+    voice.osc.onended = () => {
       this.voices.delete(voice);
-      osc.disconnect();
-      gain.disconnect();
+      voice.osc.disconnect();
+      voice.gain.disconnect();
     };
-    osc.start(t0);
-    osc.stop(releaseEnd + 0.01);
   }
 
   private trackGain(trackId: string): GainNode {
