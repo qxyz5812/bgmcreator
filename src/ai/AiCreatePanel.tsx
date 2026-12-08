@@ -1,9 +1,16 @@
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { parseProject } from "../project";
 import { isTauri, validateJson } from "../tauri";
 import { parseAiProject } from "./parse";
 import { DEFAULT_BRIEF, buildPrompt, type AiBrief } from "./prompt";
+import {
+  loadProviderSettings,
+  requestAiProject,
+  saveProviderSettings,
+  type AiProviderSettings,
+} from "./provider";
 
 type Props = {
   /** Called only after the pasted JSON passed the available checks. */
@@ -18,8 +25,13 @@ export function AiCreatePanel({ onLoad, disabled = false }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [provider, setProvider] = useState<AiProviderSettings>(() => loadProviderSettings());
+  const [generating, setGenerating] = useState(false);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const prompt = useMemo(() => buildPrompt(brief), [brief]);
+  const desktop = isTauri();
+  const providerReady =
+    provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
 
   useEffect(() => {
     if (!copyFailed) return;
@@ -29,6 +41,15 @@ export function AiCreatePanel({ onLoad, disabled = false }: Props) {
 
   function update<K extends keyof AiBrief>(key: K, value: AiBrief[K]) {
     setBrief((previous) => ({ ...previous, [key]: value }));
+  }
+
+  function updateProvider<K extends keyof AiProviderSettings>(
+    key: K,
+    value: AiProviderSettings[K],
+  ) {
+    const next = { ...provider, [key]: value };
+    setProvider(next);
+    saveProviderSettings(next);
   }
 
   async function copyPrompt() {
@@ -44,8 +65,8 @@ export function AiCreatePanel({ onLoad, disabled = false }: Props) {
     }
   }
 
-  async function load() {
-    const parsed = parseAiProject(paste);
+  async function loadFromText(text: string) {
+    const parsed = parseAiProject(text);
     if (!parsed.ok) {
       setError(parsed.error);
       setMessage(null);
@@ -53,7 +74,7 @@ export function AiCreatePanel({ onLoad, disabled = false }: Props) {
     }
     const json = JSON.stringify(parsed.value, null, 2);
 
-    if (isTauri()) {
+    if (desktop) {
       try {
         const report = await validateJson(json);
         if (report.errors.length > 0) {
@@ -93,6 +114,22 @@ export function AiCreatePanel({ onLoad, disabled = false }: Props) {
     setError(null);
     onLoad(json);
     setMessage("AI project loaded (browser preview; not schema-validated).");
+  }
+
+  async function generate() {
+    setGenerating(true);
+    setError(null);
+    setMessage("Requesting AI provider…");
+    try {
+      const text = await requestAiProject(provider, prompt, (url, init) => tauriFetch(url, init));
+      setPaste(text);
+      await loadFromText(text);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+      setMessage(null);
+    } finally {
+      setGenerating(false);
+    }
   }
 
   return (
@@ -179,8 +216,49 @@ export function AiCreatePanel({ onLoad, disabled = false }: Props) {
         </label>
       </div>
 
+      {desktop && (
+        <div className="ai-provider">
+          <div className="ai-form">
+            <label>
+              Base URL
+              <input
+                value={provider.baseUrl}
+                onChange={(event) => updateProvider("baseUrl", event.target.value)}
+                placeholder="https://api.openai.com/v1"
+              />
+            </label>
+            <label>
+              Model
+              <input
+                value={provider.model}
+                onChange={(event) => updateProvider("model", event.target.value)}
+                placeholder="gpt-4o-mini"
+              />
+            </label>
+            <label>
+              API Key
+              <input
+                type="password"
+                autoComplete="off"
+                value={provider.apiKey}
+                onChange={(event) => updateProvider("apiKey", event.target.value)}
+              />
+            </label>
+          </div>
+          <p className="ai-provider-note">Stored locally on this device. Desktop only.</p>
+        </div>
+      )}
+
       <div className="ai-actions">
         <button onClick={() => void copyPrompt()}>Copy prompt</button>
+        {desktop && (
+          <button
+            onClick={() => void generate()}
+            disabled={disabled || generating || !providerReady}
+          >
+            Generate with provider
+          </button>
+        )}
       </div>
       {copyFailed && (
         <textarea
@@ -204,7 +282,7 @@ export function AiCreatePanel({ onLoad, disabled = false }: Props) {
           />
         </label>
         <div className="ai-actions">
-          <button onClick={() => void load()} disabled={disabled || !paste.trim()}>
+          <button onClick={() => void loadFromText(paste)} disabled={disabled || !paste.trim()}>
             Load AI project
           </button>
         </div>

@@ -42,7 +42,7 @@ export function extractJsonObject(text: string): string | null {
 export function parseAiProject(text: string): AiParseResult {
   const json = extractJsonObject(text);
   if (json === null) {
-    return { ok: false, error: "No complete JSON object found in the pasted text." };
+    return { ok: false, error: "No complete JSON object found in the text." };
   }
   try {
     return { ok: true, value: JSON.parse(json) as unknown };

@@ -384,6 +384,16 @@ select {
   grid-column: 1 / -1;
 }
 
+.ai-provider {
+  margin-bottom: 12px;
+}
+
+.ai-provider-note {
+  margin: 0 0 8px;
+  color: #8b98a9;
+  font-size: 12px;
+}
+
 .ai-checkbox {
   display: flex !important;
   align-items: center;
