@@ -2,6 +2,10 @@
 .DS_Store
 Thumbs.db
 *:Zone.Identifier
+.vscode/
+.idea/
+*.swp
+*~
 
 # 密钥与本地环境
 .env
@@ -11,16 +15,52 @@ Thumbs.db
 # Node
 node_modules/
 dist/
-*.log
+coverage/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
 # Rust / Tauri
 target/
 src-tauri/target/
+*.pdb
 
-# 构建与覆盖率
+# 构建与安装包
 build/
-coverage/
-*.tmp
+out/
+release/
+*.msi
+*.exe
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+*.pck
+*.snap
 
-# Playwright MCP 截图/快照
+# 测试 / 临时产物
+*.tmp
+*.log
+test-results/
+playwright-report/
 .playwright-mcp/
+tmp/
+tmp-fixtures/
+screenshots/
+exports/
+
+# Godot 导入与导出包
+godot/.godot/
+godot/demo/package/*
+!godot/demo/package/README.md
+
+# 本地文档 / agent 配置（远程只保留 AGENTS.md）
+docs/
+rules/
+opencode.jsonc
+.opencode/
+
+# 根目录旧计划书（本地副本在 docs/product-plan.md）
+AI游戏BGM制作软件_项目计划与技术框架.md

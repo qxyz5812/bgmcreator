@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The approved schema, embedded so the validator can never drift from the contract.
-pub const SCHEMA_JSON: &str = include_str!("../../../docs/contracts/music-project.schema.json");
+pub const SCHEMA_JSON: &str = include_str!("../../../schemas/music-project.schema.json");
 
 /// One error or warning surfaced to the UI, AI and logs (contract §7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

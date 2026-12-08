@@ -2,6 +2,8 @@
 
 本文件是项目入口。所有 agent 先读这里，再按需读 `rules/`、`docs/contracts/` 和目标代码。
 
+> 远程仓库只保留代码、构建配置和本文件；`docs/`、`rules/`、`opencode.jsonc`、`.opencode/` 是本地维护，默认不提交。`schemas/` 是构建/测试依赖，随代码提交。
+
 ## 项目是什么
 
 面向独立游戏开发者的 AI 辅助 BGM 创作桌面软件。用户用自然语言描述音乐需求，AI 输出符合 **Music Project Schema** 的结构化音乐工程；软件负责校验、载入、播放和编辑。目标不是生成不可修改的 MP3，而是可持续编辑、可复用、可导出的工程。
@@ -14,12 +16,11 @@
 - 局部修改必须明确目标范围，默认保留未指定的轨道和内容。
 - 音源必须记录来源、许可证和商业使用限制。
 
-完整背景见根目录 `AI游戏BGM制作软件_项目计划与技术框架.md`（按需读取，不自动加载）。
+完整背景见本地 `docs/product-plan.md`（默认不提交，按需读取）。
 
 ## 当前阶段
 
-阶段 0：协作框架（AGENTS.md、rules、agents、contracts）。
-下一步：阶段 1，定义 Music Project Schema 并搭 Tauri 2 + React + TypeScript + Rust 骨架。进度以 `docs/roadmap.md` 为准。
+阶段 1 基础编辑、播放、WAV/Stems 导出、AI 创作入口、Godot 4 adaptive 包和桌面壳已完成；当前在做桌面/Godot 实机验收与安装包构建。进度以本地 `docs/roadmap.md` 为准。
 
 ## 文档地图
 

@@ -3,7 +3,7 @@ import addFormats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 
 import demo from "../../crates/music-core/tests/fixtures/demo.json";
-import schema from "../../docs/contracts/music-project.schema.json";
+import schema from "../../schemas/music-project.schema.json";
 import { extractJsonObject } from "./parse";
 import { DEFAULT_BRIEF, buildPrompt, type AiBrief } from "./prompt";
 

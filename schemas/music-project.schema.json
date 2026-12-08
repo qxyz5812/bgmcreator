@@ -1,0 +1,634 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bgm-tools.local/contracts/music-project.schema.json",
+  "title": "Music Project",
+  "description": "Music Project Schema v1.0. Normative shape for schema_version 1.0; cross-object invariants are enforced by the Rust validator (see music-project-schema.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "ppq",
+    "tempo",
+    "time_signature",
+    "key",
+    "length_ticks",
+    "metadata",
+    "tracks",
+    "created_at",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.0$"
+    },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "ppq": {
+      "const": 480
+    },
+    "tempo": {
+      "type": "number",
+      "minimum": 20,
+      "maximum": 400
+    },
+    "time_signature": {
+      "$ref": "#/$defs/timeSignature"
+    },
+    "key": {
+      "$ref": "#/$defs/key"
+    },
+    "length_ticks": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "loop": {
+      "$ref": "#/$defs/loop"
+    },
+    "metadata": {
+      "$ref": "#/$defs/metadata"
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/section"
+      }
+    },
+    "harmony": {
+      "$ref": "#/$defs/harmony"
+    },
+    "tracks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/track"
+      }
+    },
+    "adaptive": {
+      "$ref": "#/$defs/adaptive"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+    },
+    "timeSignature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["numerator", "denominator"],
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "denominator": {
+          "type": "integer",
+          "enum": [1, 2, 4, 8, 16, 32]
+        }
+      }
+    },
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tonic", "mode"],
+      "properties": {
+        "tonic": {
+          "type": "string",
+          "enum": [
+            "C", "C#", "Db", "D", "D#", "Eb", "E", "F",
+            "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "major", "minor", "dorian", "phrygian",
+            "lydian", "mixolydian", "locrian"
+          ]
+        }
+      }
+    },
+    "loop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_tick", "end_tick"],
+      "properties": {
+        "start_tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_tick": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "source"],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "source": {
+          "$ref": "#/$defs/metadataSource"
+        },
+        "style": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mood": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      }
+    },
+    "metadataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["human", "ai", "import"]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "start_tick", "end_tick"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "start_tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_tick": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "intensity": {
+          "$ref": "#/$defs/intensity"
+        }
+      }
+    },
+    "intensity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["points"],
+      "properties": {
+        "points": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/intensityPoint"
+          }
+        }
+      }
+    },
+    "intensityPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tick", "value"],
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "harmony": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chords": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/chord"
+          }
+        },
+        "progressions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/progression"
+          }
+        }
+      }
+    },
+    "chord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "symbol", "start_tick", "duration_ticks"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "start_tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ticks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "section_id": {
+          "$ref": "#/$defs/id"
+        },
+        "voicing": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127
+          }
+        }
+      }
+    },
+    "progression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "chord_ids"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "chord_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      }
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "instrument_ref", "role", "notes"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "instrument_ref": {
+          "$ref": "#/$defs/instrumentRef"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["melody", "harmony", "bass", "rhythm", "pad", "percussion", "other"]
+        },
+        "role_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "range": {
+          "$ref": "#/$defs/pitchRange"
+        },
+        "mixer": {
+          "$ref": "#/$defs/mixer"
+        },
+        "stem_id": {
+          "$ref": "#/$defs/id"
+        },
+        "layer_id": {
+          "$ref": "#/$defs/id"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        }
+      }
+    },
+    "instrumentRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_id", "preset"],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "preset": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "pitchRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_pitch", "max_pitch"],
+      "properties": {
+        "min_pitch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "max_pitch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        }
+      }
+    },
+    "mixer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gain_db": {
+          "type": "number",
+          "minimum": -60,
+          "maximum": 12,
+          "default": 0
+        },
+        "pan": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1,
+          "default": 0
+        },
+        "mute": {
+          "type": "boolean",
+          "default": false
+        },
+        "solo": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pitch", "start_tick", "duration_ticks", "velocity"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "pitch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "start_tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ticks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "velocity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 127
+        },
+        "articulation": {
+          "type": "string",
+          "enum": ["normal", "staccato", "legato", "accent", "marcato", "tenuto"]
+        },
+        "slide": {
+          "$ref": "#/$defs/slide"
+        }
+      }
+    },
+    "slide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["to_pitch", "duration_ticks"],
+      "properties": {
+        "to_pitch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "duration_ticks": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "adaptive": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stem"
+          }
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/layer"
+          }
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/segment"
+          }
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/transition"
+          }
+        }
+      }
+    },
+    "stem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      }
+    },
+    "layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      }
+    },
+    "segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "start_tick", "end_tick"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "start_tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_tick": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "section_id": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "min", "max", "default"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "default": {
+          "type": "number"
+        }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from_segment_id", "to_segment_id", "kind", "duration_ticks"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "from_segment_id": {
+          "$ref": "#/$defs/id"
+        },
+        "to_segment_id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "duration_ticks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

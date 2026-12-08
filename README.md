@@ -91,7 +91,7 @@ Tauri 建议在目标操作系统上构建安装包。WSL 里只能在装好上�
    - 浏览器版：自动下载，并为每个文件保留手动下载按钮。
 5. Godot 4.3+：把 `godot/addons/bgm_adaptive/` 复制进项目并启用插件，或参考 `godot/` demo 场景，把 adaptive 包放进 `res://` 后用 `BgmAdaptive` 播放。详见 `godot/README.md`。
 
-导出文件命名与内容由 `src/audio/export.ts` 决定，契约见 `docs/contracts/export-format.md` 与 `docs/contracts/adaptive-package.md`。
+导出文件命名与内容由 `src/audio/export.ts` 决定，契约在本地 `docs/contracts/`（默认不提交）。
 
 ## 测试
 
