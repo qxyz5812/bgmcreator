@@ -15,9 +15,24 @@ import {
   type ProjectView,
   type Track,
 } from "./project";
-import { isTauri, validateJson, type ValidationIssue, type ValidationReport } from "./tauri";
+import {
+  isTauri,
+  openProjectFile,
+  pickExportDirectory,
+  saveProjectFile,
+  validateJson,
+  writeExportFiles,
+  type ExportFile,
+  type ValidationIssue,
+  type ValidationReport,
+} from "./tauri";
 
 const demoJson = JSON.stringify(demo, null, 2);
+const textEncoder = new TextEncoder();
+
+function exportFile(name: string, text: string): ExportFile {
+  return { name, data: textEncoder.encode(text) };
+}
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -40,6 +55,8 @@ export function App() {
   const [stemFiles, setStemFiles] = useState<Array<{ name: string; blob: Blob }> | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<EditorHandle>(null);
+  const dialogBusy = useRef(false);
+  const [busy, setBusy] = useState(false);
   const parsed = useMemo(() => parseProject(jsonText), [jsonText]);
   const invalidNoteTracks = useMemo(
     () => (parsed.project ? findUnparsedNoteTracks(jsonText, parsed.project) : []),
@@ -47,41 +64,53 @@ export function App() {
   );
   const desktop = isTauri();
 
-  function loadDemo() {
-    if (exporting) return;
-    setJsonText(demoJson);
+  function loadProjectText(text: string, nextStatus: string) {
+    if (exporting || dialogBusy.current) return;
+    setJsonText(text);
     setReport(null);
-    setStatus("Demo project loaded.");
+    setStatus(nextStatus);
     setLoadNonce((nonce) => nonce + 1);
     setDirty(false);
     setManifestFile(null);
     setStemFiles(null);
   }
 
+  function loadDemo() {
+    loadProjectText(demoJson, "Demo project loaded.");
+  }
+
   async function openFile(file: File | undefined) {
-    if (!file || exporting) return;
+    if (!file || exporting || dialogBusy.current) return;
     try {
-      setJsonText(await file.text());
-      setReport(null);
-      setStatus(`Loaded ${file.name}.`);
-      setLoadNonce((nonce) => nonce + 1);
-      setDirty(false);
-      setManifestFile(null);
-      setStemFiles(null);
+      loadProjectText(await file.text(), `Loaded ${file.name}.`);
     } catch (error) {
       setStatus(`Could not read file: ${String(error)}`);
     }
   }
 
+  async function openNative() {
+    if (exporting || dialogBusy.current) return;
+    dialogBusy.current = true;
+    setBusy(true);
+    try {
+      const opened = await openProjectFile();
+      if (opened === null) {
+        setStatus("Open canceled.");
+        return;
+      }
+      dialogBusy.current = false;
+      setBusy(false);
+      loadProjectText(opened.text, `Loaded ${opened.name}.`);
+    } catch (error) {
+      setStatus(`Could not open file: ${String(error)}`);
+    } finally {
+      dialogBusy.current = false;
+      setBusy(false);
+    }
+  }
+
   function loadAiProject(text: string) {
-    if (exporting) return;
-    setJsonText(text);
-    setReport(null);
-    setStatus("AI project loaded.");
-    setLoadNonce((nonce) => nonce + 1);
-    setDirty(false);
-    setManifestFile(null);
-    setStemFiles(null);
+    loadProjectText(text, "AI project loaded.");
   }
 
   function applyEdit(patch: NotePatch) {
@@ -111,45 +140,88 @@ export function App() {
     }
   }
 
-  function save() {
+  async function save() {
+    if (exporting || dialogBusy.current) return;
     const stamped = stampUpdatedAt(jsonText);
     if (stamped === null) {
       setStatus("Cannot save: project JSON must be a JSON object.");
       return;
     }
-    setJsonText(stamped);
-    const blob = new Blob([stamped], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${parsed.project?.id || "project"}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    setStatus("Download started.");
-    setDirty(false);
+    if (!desktop) {
+      const blob = new Blob([stamped], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${parsed.project?.id || "project"}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setJsonText(stamped);
+      setStatus("Download started.");
+      setDirty(false);
+      return;
+    }
+    dialogBusy.current = true;
+    setBusy(true);
+    try {
+      const saved = await saveProjectFile(stamped, `${parsed.project?.id || "project"}.json`);
+      if (saved === null) {
+        setStatus("Save canceled.");
+        return;
+      }
+      setReport(saved.report);
+      if (saved.report.errors.length > 0) {
+        setStatus("Project has errors; nothing was saved.");
+        return;
+      }
+      setJsonText(stamped);
+      setDirty(false);
+      setStatus(`Saved ${saved.path}.`);
+    } catch (error) {
+      setStatus(`Save failed: ${String(error)}`);
+    } finally {
+      dialogBusy.current = false;
+      setBusy(false);
+    }
   }
 
   async function exportWav() {
     const project = parsed.project;
-    if (!project || exporting) return;
+    if (!project || exporting || dialogBusy.current) return;
     setExporting(true);
-    setStatus("Rendering…");
-    // Let the disabled button and status paint before the offline render blocks.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    editorRef.current?.stop();
-    const settings = editorRef.current?.trackSettings() ?? defaultTrackSettings(project);
     try {
+      let dir: string | null = null;
+      if (desktop) {
+        setStatus("Choose an export folder…");
+        dir = await pickExportDirectory();
+        if (dir === null) {
+          setStatus("Export canceled.");
+          return;
+        }
+      }
+      setStatus("Rendering…");
+      // Let the disabled button and status paint before the offline render blocks.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      editorRef.current?.stop();
+      const settings = editorRef.current?.trackSettings() ?? defaultTrackSettings(project);
       const result = await exportProject(project, settings);
-      downloadBlob(new Blob([result.wav], { type: "audio/wav" }), result.wavFile);
-      // Browsers may allow only one automatic download; give the WAV a head start
-      // and keep the manifest reachable as a manual button below.
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      downloadBlob(
-        new Blob([result.manifestJson], { type: "application/json" }),
-        result.manifestFile,
-      );
-      setManifestFile({ name: result.manifestFile, json: result.manifestJson });
-      setStatus(`Exported ${result.wavFile} + ${result.manifestFile}.`);
+      if (dir !== null) {
+        await writeExportFiles(dir, [
+          { name: result.wavFile, data: result.wav },
+          exportFile(result.manifestFile, result.manifestJson),
+        ]);
+        setStatus(`Exported ${result.wavFile} + ${result.manifestFile} to ${dir}.`);
+      } else {
+        downloadBlob(new Blob([result.wav], { type: "audio/wav" }), result.wavFile);
+        // Browsers may allow only one automatic download; give the WAV a head start
+        // and keep the manifest reachable as a manual button below.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        downloadBlob(
+          new Blob([result.manifestJson], { type: "application/json" }),
+          result.manifestFile,
+        );
+        setManifestFile({ name: result.manifestFile, json: result.manifestJson });
+        setStatus(`Exported ${result.wavFile} + ${result.manifestFile}.`);
+      }
     } catch (error) {
       setStatus(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -159,35 +231,54 @@ export function App() {
 
   async function exportStemPackage() {
     const project = parsed.project;
-    if (!project || exporting) return;
+    if (!project || exporting || dialogBusy.current) return;
     setExporting(true);
     setStemFiles(null);
-    setStatus(`Rendering stems 0/${project.tracks.length}…`);
-    // Let the disabled buttons and status paint before the offline render blocks.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    editorRef.current?.stop();
     try {
+      let dir: string | null = null;
+      if (desktop) {
+        setStatus("Choose an export folder…");
+        dir = await pickExportDirectory();
+        if (dir === null) {
+          setStatus("Export canceled.");
+          return;
+        }
+      }
+      setStatus(`Rendering stems 0/${project.tracks.length}…`);
+      // Let the disabled buttons and status paint before the offline render blocks.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      editorRef.current?.stop();
       const result = await exportStems(project, {
         onProgress: (done, total) => setStatus(`Rendering stems ${done}/${total}…`),
       });
-      const files = [
-        {
-          name: result.manifestFile,
-          blob: new Blob([result.manifestJson], { type: "application/json" }),
-        },
-        ...result.stems.map((stem) => ({
-          name: stem.file,
-          blob: new Blob([stem.wav], { type: "audio/wav" }),
-        })),
-      ];
-      // Browsers may allow only one automatic download; keep every file as a
-      // manual button below so nothing is lost when the rest are blocked.
-      for (const file of files) {
-        downloadBlob(file.blob, file.name);
-        await new Promise((resolve) => setTimeout(resolve, 100));
+      if (dir !== null) {
+        await writeExportFiles(dir, [
+          ...result.stems.map((stem) => ({ name: stem.file, data: stem.wav })),
+          exportFile(result.manifestFile, result.manifestJson),
+        ]);
+        setStatus(
+          `Exported ${result.manifestFile} + ${result.stems.length} stem(s) to ${dir}.`,
+        );
+      } else {
+        const files = [
+          {
+            name: result.manifestFile,
+            blob: new Blob([result.manifestJson], { type: "application/json" }),
+          },
+          ...result.stems.map((stem) => ({
+            name: stem.file,
+            blob: new Blob([stem.wav], { type: "audio/wav" }),
+          })),
+        ];
+        // Browsers may allow only one automatic download; keep every file as a
+        // manual button below so nothing is lost when the rest are blocked.
+        for (const file of files) {
+          downloadBlob(file.blob, file.name);
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        setStemFiles(files);
+        setStatus(`Exported ${result.manifestFile} + ${result.stems.length} stem(s).`);
       }
-      setStemFiles(files);
-      setStatus(`Exported ${result.manifestFile} + ${result.stems.length} stem(s).`);
     } catch (error) {
       setStatus(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -201,27 +292,34 @@ export function App() {
         <h1>BGM Tools</h1>
         <p className="subtitle">Phase 1 · Project Shell</p>
         <div className="toolbar">
-          <button onClick={loadDemo} disabled={exporting}>
+          <button onClick={loadDemo} disabled={exporting || busy}>
             Load demo
           </button>
-          <button onClick={() => fileInput.current?.click()} disabled={exporting}>
+          <button
+            onClick={() => (desktop ? void openNative() : fileInput.current?.click())}
+            disabled={exporting || busy}
+          >
             Open JSON
           </button>
-          <button onClick={validate}>Validate</button>
-          <button onClick={save}>Save JSON</button>
+          <button onClick={validate} disabled={busy}>
+            Validate
+          </button>
+          <button onClick={() => void save()} disabled={exporting || busy}>
+            Save JSON
+          </button>
           <button
             onClick={() => void exportWav()}
-            disabled={exporting || !parsed.project}
+            disabled={exporting || busy || !parsed.project}
             title="WAV export uses current mute/solo/volume; pan is not applied in v1."
           >
-            {exporting ? "Rendering…" : "Export WAV"}
+            {exporting ? "Exporting…" : "Export WAV"}
           </button>
           <button
             onClick={() => void exportStemPackage()}
-            disabled={exporting || !parsed.project}
+            disabled={exporting || busy || !parsed.project}
             title="Stems keep unit track gain; mixer gain is in the manifest default_volume (apply once). Stems ignore mute/solo and the current session mix. Import the adaptive manifest in Godot."
           >
-            {exporting ? "Rendering…" : "Export Stems"}
+            {exporting ? "Exporting…" : "Export Stems"}
           </button>
           <input
             ref={fileInput}
@@ -270,7 +368,7 @@ export function App() {
         )}
       </header>
 
-      <AiCreatePanel onLoad={loadAiProject} disabled={exporting} />
+      <AiCreatePanel onLoad={loadAiProject} disabled={exporting || busy} />
 
       {parsed.project ? (
         <ProjectPanel project={parsed.project} />

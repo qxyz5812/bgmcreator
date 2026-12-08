@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { join } from "@tauri-apps/api/path";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { writeFile } from "@tauri-apps/plugin-fs";
 
 export type ValidationIssue = {
   code: string;
@@ -20,4 +23,75 @@ export function isTauri(): boolean {
 
 export function validateJson(json: string): Promise<ValidationReport> {
   return invoke<ValidationReport>("validate_project_json", { json });
+}
+
+const PROJECT_FILTER = { name: "Project", extensions: ["json"] };
+
+export type OpenedProject = { path: string; name: string; text: string };
+
+/** Native Open dialog plus the existing Rust read command; null when canceled. */
+export async function openProjectFile(): Promise<OpenedProject | null> {
+  const path = await open({ multiple: false, directory: false, filters: [PROJECT_FILTER] });
+  if (path === null) return null;
+  const text = await invoke<string>("load_project_file", { path });
+  return { path, name: fileName(path), text };
+}
+
+export type SavedProject = { path: string; report: ValidationReport };
+
+/** Native Save dialog writes through the validating Rust command; null when canceled. */
+export async function saveProjectFile(
+  json: string,
+  defaultName: string,
+): Promise<SavedProject | null> {
+  const picked = await save({ defaultPath: defaultName, filters: [PROJECT_FILTER] });
+  if (picked === null) return null;
+  const path = withJsonExtension(picked);
+  const report = await invoke<ValidationReport>("save_project_file", { path, json });
+  return { path, report };
+}
+
+/** Add `.json` only when the picked name has no extension of its own. */
+export function withJsonExtension(path: string): string {
+  const name = fileName(path);
+  return name === "" || name.includes(".") ? path : `${path}.json`;
+}
+
+export type ExportFile = { name: string; data: Uint8Array };
+
+// Export names come from the project id and track ids; both are contract-safe ids.
+// This guard stops a hand-written project id from escaping the picked directory.
+const SAFE_EXPORT_NAME = /^[A-Za-z0-9_.-]{1,200}$/;
+
+export function isSafeExportName(name: string): boolean {
+  return name !== "." && name !== ".." && SAFE_EXPORT_NAME.test(name);
+}
+
+/** Native directory picker; the chosen folder is added to the fs runtime scope. */
+export async function pickExportDirectory(): Promise<string | null> {
+  return open({ directory: true, multiple: false, recursive: true });
+}
+
+/** Write already-rendered export files into the picked directory, keeping their names. */
+export async function writeExportFiles(dir: string, files: ExportFile[]): Promise<void> {
+  for (const file of files) {
+    if (!isSafeExportName(file.name)) {
+      throw new Error(`Refusing to write unsafe file name "${file.name}".`);
+    }
+  }
+  for (const file of files) {
+    try {
+      await writeFile(await join(dir, file.name), file.data);
+    } catch (error) {
+      throw new Error(
+        `Could not write ${file.name} to ${dir}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+}
+
+/** Last path segment for both `/` and `\` separators; trailing separators are ignored. */
+export function fileName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  return trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1);
 }
