@@ -52,7 +52,7 @@ artifact 默认保留 **3 天**（完整安装包）/ **1 天**（portable 快�
 
 小改动不想每次装 MSI 时，用轻量 workflow：
 
-1. **Actions** → **Desktop Portable (Windows)** → **Run workflow**。
+1. **Actions** → **Desktop Portable (Windows)** → **Run workflow**；代码 push 到 `main` 时也会自动跑（只改文档/README 不触发）。
 2. 下载 `bgm-tools-windows-portable` artifact，解压得到 `bgm-tools.exe`。
 3. 直接双击运行；**不需要安装**，但仍需要系统 WebView2（Win10/11 通常自带）。
 

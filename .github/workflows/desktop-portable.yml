@@ -2,6 +2,25 @@ name: Desktop Portable (Windows)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'crates/**'
+      - 'schemas/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'index.html'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - '.github/workflows/desktop-portable.yml'
+
+concurrency:
+  group: desktop-portable-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
