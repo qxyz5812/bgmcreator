@@ -1,0 +1,4 @@
+# Godot 本地状态与用户导出的素材
+.godot/
+demo/package/*
+!demo/package/README.md
