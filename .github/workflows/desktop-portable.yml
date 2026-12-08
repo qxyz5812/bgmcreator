@@ -1,0 +1,34 @@
+name: Desktop Portable (Windows)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      # Skip installers; this only needs the portable .exe for quick testing.
+      - run: npm run tauri build -- --no-bundle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bgm-tools-windows-portable
+          if-no-files-found: error
+          retention-days: 1
+          path: target/release/bgm-tools.exe

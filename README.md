@@ -41,10 +41,22 @@ npm run tauri build   # 会先执行 npm run build（TypeScript 检查 + Vite �
 
 仓库内置 `.github/workflows/desktop-build.yml`，在 GitHub Actions 上构建三个平台的安装包，无需本地工具链：
 
-1. 把仓库推到 GitHub（当前仓库没有 remote，Actions 只有推送后才会运行）。
+1. 把仓库推到 GitHub。
 2. 打开仓库的 **Actions** → **Desktop Build** → **Run workflow**。
-3. 构建完成后在该次运行页面底部下载 artifact：`bgm-tools-windows-latest`、`bgm-tools-macos-latest`、`bgm-tools-ubuntu-22.04`。
+3. 构建完成后在该次运行页面底部下载 artifact：`bgm-tools-windows-latest`、`bgm-tools-macos-latest`、`bgm-tools-ubuntu-22.04`。Windows artifact 里也包含 `bgm-tools.exe`，可直接运行，不需要安装。
 4. 推送 `v*` 标签（如 `v0.1.0`）也会自动触发同一构建。
+
+artifact 默认保留 **3 天**（完整安装包）/ **1 天**（portable 快速构建），过期自动删除；最终版本再调长。想提前清理可在 Actions 页面手动删除旧 artifact。
+
+### 快速测试（Windows portable）
+
+小改动不想每次装 MSI 时，用轻量 workflow：
+
+1. **Actions** → **Desktop Portable (Windows)** → **Run workflow**。
+2. 下载 `bgm-tools-windows-portable` artifact，解压得到 `bgm-tools.exe`。
+3. 直接双击运行；**不需要安装**，但仍需要系统 WebView2（Win10/11 通常自带）。
+
+它只跑 `tauri build --no-bundle`，不生成 MSI/NSIS，比完整构建快很多；不做测试门禁，适合快速验证 UI/功能。
 
 CI 在打包前会先跑 `cargo fmt --check`、`cargo test -p music-core`、`npm run test:web`；测试失败不会产出 artifact。
 
