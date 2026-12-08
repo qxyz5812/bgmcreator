@@ -254,6 +254,15 @@ function stemVolumes(project: ProjectView): number[] {
   return buildAdaptiveManifest(project).stems.map((stem) => Number(stem.default_volume.toFixed(3)));
 }
 
+// Arrow consts (unlike hoisted function declarations) keep the demoProject narrowing.
+const projectWithTrackCount = (count: number): ProjectView => {
+  const [track] = demoProject.tracks;
+  return {
+    ...demoProject,
+    tracks: Array.from({ length: count }, (_, index) => ({ ...track, id: `t_${index}` })),
+  };
+};
+
 describe("renderProject", () => {
   beforeEach(stubOfflineAudio);
   afterEach(() => vi.unstubAllGlobals());
@@ -626,6 +635,19 @@ describe("exportStems", () => {
   it("fails on a project with no tracks without rendering", async () => {
     await expect(exportStems({ ...demoProject, tracks: [] }, {})).rejects.toThrow(
       /Project has no tracks; nothing to export as stems\./,
+    );
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("accepts exactly 32 stems", () => {
+    const project = projectWithTrackCount(32);
+    expect(() => buildAdaptiveManifest(project)).not.toThrow();
+    expect(buildAdaptiveManifest(project).stems).toHaveLength(32);
+  });
+
+  it("rejects 33 stems without rendering", async () => {
+    await expect(exportStems(projectWithTrackCount(33), {})).rejects.toThrow(
+      "Too many stems: 32 is the Godot AudioStreamSynchronized limit.",
     );
     expect(FakeOfflineAudioContext.instances).toHaveLength(0);
   });

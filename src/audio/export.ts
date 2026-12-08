@@ -289,6 +289,10 @@ export function validateStems(project: ProjectView): void {
   if (project.tracks.length === 0) {
     throw new Error("Project has no tracks; nothing to export as stems.");
   }
+  // Godot AudioStreamSynchronized takes at most 32 streams.
+  if (project.tracks.length > 32) {
+    throw new Error("Too many stems: 32 is the Godot AudioStreamSynchronized limit.");
+  }
   validateStemTrackIds(project);
 }
 

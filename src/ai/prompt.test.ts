@@ -68,6 +68,9 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("{id, name, start_tick, end_tick}");
     expect(prompt).toContain("升序");
     expect(prompt).toContain("互不重叠");
+    expect(prompt).toContain('{ "points": [{ "tick": 0, "value": 0.35 }, { "tick": 1920, "value": 0.55 }] }');
+    expect(prompt).toContain("至少 2 个点");
+    expect(prompt).toContain("禁止把 intensity 写成数字");
     expect(prompt).toContain("harmony 可选");
     expect(prompt).toContain("chords: [{id, symbol, start_tick, duration_ticks}]");
     expect(prompt).toContain("progressions?");
@@ -155,5 +158,13 @@ describe("buildPrompt", () => {
       expectSchemaValid(exampleFrom(text));
     }
     expectSchemaValid(demo);
+  });
+
+  it("rejects a single-point intensity (the schema needs at least 2)", () => {
+    const example = exampleFrom(buildPrompt(brief)) as {
+      sections: { intensity: { points: { tick: number; value: number }[] } }[];
+    };
+    example.sections[0].intensity.points = [{ tick: 0, value: 0.5 }];
+    expect(validate(example)).toBe(false);
   });
 });

@@ -135,6 +135,23 @@ export function parseProject(text: string): ParsedProject {
   }
   if (!isRecord(value)) return { project: null, error: "Project JSON must be an object." };
 
+  // Exported manifests carry their own `format`; name the project file to open instead.
+  const format = stringField(value, "format");
+  if (format === "bgm-tools-adaptive") {
+    const id = stringField(value, "project_id") ?? "project";
+    return {
+      project: null,
+      error: `This is an adaptive package manifest, not a project. Open the project JSON that contains schema_version, not ${id}.adaptive.json.`,
+    };
+  }
+  if (format === "bgm-tools-wav") {
+    const id = stringField(value, "project_id") ?? "project";
+    return {
+      project: null,
+      error: `This is a WAV export manifest, not a project. Open the project JSON that contains schema_version, not ${id}.manifest.json.`,
+    };
+  }
+
   const signature = value["time_signature"];
   const key = value["key"];
   const metadata = value["metadata"];

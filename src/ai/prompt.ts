@@ -73,7 +73,8 @@ export function buildPrompt(brief: AiBrief): string {
   - note 的 start_tick + duration_ticks 不能超过 length_ticks。
 - metadata：version（例如 "1"）、source {kind, detail}；style/mood/description 是自由文本；tags 是 string[]（≤20 项，每项 1–40）。
 - metadata.source.kind 必须是 "ai"，detail 写 "external LLM"。
-- sections 可选，最小形状 {id, name, start_tick, end_tick}；边界必须小节对齐、按 start_tick 升序、互不重叠并落在 [0, length_ticks] 内；type 和 intensity 可选。
+- sections 可选，最小形状 {id, name, start_tick, end_tick}；边界必须小节对齐、按 start_tick 升序、互不重叠并落在 [0, length_ticks] 内；type 可选。
+- sections[].intensity 如果输出，必须是 { "points": [{ "tick": 0, "value": 0.35 }, { "tick": 1920, "value": 0.55 }] }：至少 2 个点，tick 升序、点落在 section 内，value 为 0–1；不确定就省略该字段，禁止把 intensity 写成数字（如 0.35）。
 - harmony 可选，形状 {chords: [{id, symbol, start_tick, duration_ticks}], progressions?: [{id, name, chord_ids}]}；chord 不得越过 length_ticks，所有 id 唯一。
 
 ## 创作指导
@@ -112,6 +113,21 @@ ${exampleLoop}  "metadata": {
   },
   "created_at": "2026-12-08T09:00:00Z",
   "updated_at": "2026-12-08T09:00:00Z",
+  "sections": [
+    {
+      "id": "sec_a",
+      "name": "Theme",
+      "start_tick": 0,
+      "end_tick": 3840,
+      "type": "theme",
+      "intensity": {
+        "points": [
+          { "tick": 0, "value": 0.35 },
+          { "tick": 1920, "value": 0.55 }
+        ]
+      }
+    }
+  ],
   "tracks": [
     {
       "id": "t_lead",
