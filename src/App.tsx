@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { AiCreatePanel } from "./ai/AiCreatePanel";
-import { exportProject, exportStems } from "./audio/export";
+import { exportMidi, exportProject, exportStems } from "./audio/export";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
 import {
@@ -286,6 +286,35 @@ export function App() {
     }
   }
 
+  async function exportMidiFile() {
+    const project = parsed.project;
+    if (!project || exporting || dialogBusy.current) return;
+    setExporting(true);
+    try {
+      let dir: string | null = null;
+      if (desktop) {
+        setStatus("Choose an export folder…");
+        dir = await pickExportDirectory();
+        if (dir === null) {
+          setStatus("Export canceled.");
+          return;
+        }
+      }
+      const result = exportMidi(project);
+      if (dir !== null) {
+        await writeExportFiles(dir, [{ name: result.file, data: result.midi }]);
+        setStatus(`Exported ${result.file} to ${dir}.`);
+      } else {
+        downloadBlob(new Blob([result.midi], { type: "audio/midi" }), result.file);
+        setStatus(`Exported ${result.file}.`);
+      }
+    } catch (error) {
+      setStatus(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <main className="app">
       <header>
@@ -320,6 +349,13 @@ export function App() {
             title="Stems keep unit track gain; mixer gain is in the manifest default_volume (apply once). Stems ignore mute/solo and the current session mix. Import the adaptive manifest in Godot."
           >
             {exporting ? "Exporting…" : "Export Stems"}
+          </button>
+          <button
+            onClick={() => void exportMidiFile()}
+            disabled={exporting || busy || !parsed.project}
+            title="MIDI writes the score only: all tracks, channel 0, loop and section markers. Mute/solo/volume and pan are not applied."
+          >
+            {exporting ? "Exporting…" : "Export MIDI"}
           </button>
           <input
             ref={fileInput}

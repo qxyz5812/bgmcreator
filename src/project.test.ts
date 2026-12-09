@@ -27,4 +27,35 @@ describe("parseProject", () => {
   it("still reports a missing schema_version", () => {
     expect(parseProject('{"id":"x"}').error).toBe("Missing schema_version.");
   });
+
+  it("parses the demo sections as name/start_tick pairs", () => {
+    const { project } = parseProject(JSON.stringify(demo));
+    expect(project?.sections).toEqual([
+      { name: "主题 A", start_tick: 0 },
+      { name: "主题 A'", start_tick: 3840 },
+    ]);
+  });
+
+  it("skips bad sections without failing or dropping other fields", () => {
+    const text = JSON.stringify({
+      ...demo,
+      sections: [
+        { id: "sec_a", name: "A", start_tick: 0 },
+        { name: 1, start_tick: 5 },
+        { name: "B" },
+        { name: "C", start_tick: "9" },
+        null,
+        "x",
+      ],
+    });
+    const { project, error } = parseProject(text);
+    expect(error).toBeNull();
+    expect(project?.sections).toEqual([{ name: "A", start_tick: 0 }]);
+    expect(project?.tracks).toHaveLength(3);
+  });
+
+  it("leaves sections undefined when the field is missing or not an array", () => {
+    expect(parseProject(JSON.stringify({ ...demo, sections: undefined })).project?.sections).toBeUndefined();
+    expect(parseProject(JSON.stringify({ ...demo, sections: "nope" })).project?.sections).toBeUndefined();
+  });
 });

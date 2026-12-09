@@ -27,6 +27,9 @@ export type Track = {
   notes: Note[];
 };
 
+/** Only what MIDI section markers need; other section fields stay in the raw JSON. */
+export type SectionView = { name: string; start_tick: number };
+
 export type ProjectView = {
   schema_version: string;
   id: string;
@@ -37,6 +40,7 @@ export type ProjectView = {
   key: { tonic: string; mode: string };
   length_ticks: number;
   loop?: { start_tick: number; end_tick: number };
+  sections?: SectionView[];
   metadata: { version: string; source: { kind: string }; style?: string };
   tracks: Track[];
 };
@@ -208,6 +212,17 @@ export function parseProject(text: string): ParsedProject {
   }
   const style = stringField(metadata, "style");
   if (style) project.metadata.style = style;
+  // Section markers only need name/start_tick; bad entries are skipped, not fatal.
+  const sections = value["sections"];
+  if (Array.isArray(sections)) {
+    project.sections = [];
+    for (const raw of sections) {
+      if (!isRecord(raw)) continue;
+      const name = stringField(raw, "name");
+      const start = numberField(raw, "start_tick");
+      if (name !== null && start !== null) project.sections.push({ name, start_tick: start });
+    }
+  }
   return { project, error: null };
 }
 

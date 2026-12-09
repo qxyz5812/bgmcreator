@@ -1,4 +1,5 @@
 import type { ProjectView, Track } from "../project";
+import { encodeMidi } from "./midi";
 import { MASTER_GAIN, scheduleNote } from "./player";
 import {
   buildSchedule,
@@ -411,4 +412,16 @@ export async function exportStems(
     manifestJson: JSON.stringify(manifest, null, 2),
     stems,
   };
+}
+
+export type MidiExport = { midi: Uint8Array<ArrayBuffer>; file: string };
+
+export function midiFileName(project: ProjectView): string {
+  return `${project.id || "project"}.mid`;
+}
+
+/** Score-only export: no render, no session mix, mute/solo/volume ignored. */
+export function exportMidi(project: ProjectView): MidiExport {
+  validateLoop(project); // fail before any bytes are produced
+  return { midi: encodeMidi(project), file: midiFileName(project) };
 }
