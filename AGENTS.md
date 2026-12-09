@@ -68,7 +68,16 @@
 5. 子代理不得扩大任务范围；发现额外问题只报告。
 6. 不读取或提交密钥、token、`.env`；不执行破坏性 git 命令。
 7. 详细规则见 `rules/agent-rules.md`，项目约定见 `rules/project-conventions.md`。
+8. 任务收尾前重读 `rules/project-conventions.md` 的「PM 收尾与下一步」，按其中格式给出本次结论、一个明确的下一步、是否开新会话（要则附提示词）。
 
 ## 常用命令
 
-项目脚手架尚未建立，命令待阶段 1 补充。届时由 PM 在此维护构建、测试、lint 的准确命令。
+```sh
+npm run test:web        # Vitest 前端测试
+npm run build           # tsc --noEmit + vite build
+npm run test:core       # cargo test -p music-core
+npm run check:core      # cargo check -p music-core
+npm run tauri dev       # 桌面应用（需要 GUI/系统库）
+```
+
+Tauri 壳依赖系统 WebKit 库；本机缺 `gio-2.0` 时 `cargo check -p bgm-tools` 无法编译，桌面行为由 CI/用户在 Windows 验证。
