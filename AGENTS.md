@@ -20,18 +20,19 @@
 
 ## 当前阶段
 
-阶段 1 基础编辑、播放、WAV/Stems 导出、AI 创作入口、Godot 4 adaptive 包和桌面壳已完成；当前在做桌面/Godot 实机验收与安装包构建。进度以本地 `docs/roadmap.md` 为准。
+进度、任务板和已知问题以本地 `docs/roadmap.md` 为准；本文件不记录进度。
 
 ## 文档地图
 
 | 文档 | 用途 | 维护者 |
 | --- | --- | --- |
-| `rules/agent-rules.md` | 固定行为规则，防幻觉与越权 | 用户批准后由 PM 修改 |
+| `AGENTS.md` | 项目入口与稳定上下文 | 用户（agent 只读） |
+| `rules/agent-rules.md` | 固定行为规则，防幻觉与越权 | 用户（agent 只读） |
 | `rules/project-conventions.md` | 可演进的项目约定 | PM |
 | `docs/roadmap.md` | 阶段计划与当前任务板 | PM |
 | `docs/decisions.md` | 重大决策记录（轻量 ADR） | PM |
 | `docs/contracts/` | 模块/角色之间的接口契约 | architect 起草，PM 批准 |
-| `.opencode/agents/` | agent 编制与权限 | 用户批准后修改 |
+| `.opencode/agents/` | agent 编制与权限 | 用户（agent 只读） |
 
 ## 角色
 
@@ -69,6 +70,7 @@
 6. 不读取或提交密钥、token、`.env`；不执行破坏性 git 命令。
 7. 详细规则见 `rules/agent-rules.md`，项目约定见 `rules/project-conventions.md`。
 8. 任务收尾前重读 `rules/project-conventions.md` 的「PM 收尾与下一步」，按其中格式给出本次结论、一个明确的下一步、是否开新会话（要则附提示词）。
+9. `AGENTS.md`、`rules/agent-rules.md`、`opencode.jsonc`、`.opencode/agents/` 对 agent 只读；需要改动时写进报告交给用户，不尝试绕过。
 
 ## 常用命令
 
