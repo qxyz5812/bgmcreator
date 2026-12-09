@@ -7,7 +7,7 @@ export const DEFAULT_PROVIDER: AiProviderSettings = {
 };
 
 const STORAGE_KEY = "bgm-tools.ai.provider";
-const REQUEST_TIMEOUT_MS = 180_000;
+const REQUEST_TIMEOUT_MS = 300_000;
 const MAX_ERROR_SNIPPET = 300;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -72,12 +72,13 @@ export function buildChatRequest(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Accept: "application/json",
+        Accept: "text/event-stream, application/json",
         Authorization: `Bearer ${settings.apiKey}`,
       },
       body: JSON.stringify({
         model: settings.model,
         messages: [{ role: "user", content: prompt }],
+        stream: true,
       }),
     },
   };
@@ -105,6 +106,93 @@ export function extractMessageContent(body: unknown): string {
     return text;
   }
   missingContent();
+}
+
+/**
+ * Concatenate `choices[0].delta.content` from an OpenAI-compatible SSE stream.
+ * Only `data:` lines are read; `[DONE]` ends the stream early. Malformed chunks,
+ * in-stream error events and read failures all throw with a provider-prefixed message.
+ */
+export async function readSseContent(body: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let content = "";
+  let buffer = "";
+
+  /** Handle one complete line; returns true when the `[DONE]` sentinel is seen. */
+  function consume(line: string): boolean {
+    if (!line.startsWith("data:")) return false;
+    const data = line.slice(5).trim();
+    if (data === "") return false;
+    if (data === "[DONE]") return true;
+    let chunk: unknown;
+    try {
+      chunk = JSON.parse(data);
+    } catch {
+      throw new Error("Provider returned malformed stream chunk.");
+    }
+    if (isRecord(chunk) && chunk.error !== undefined) {
+      const message =
+        typeof chunk.error === "string"
+          ? chunk.error
+          : isRecord(chunk.error) && typeof chunk.error.message === "string"
+            ? chunk.error.message
+            : "unknown";
+      throw new Error(`Provider stream error: ${message}`);
+    }
+    const choice = isRecord(chunk) && Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
+    const delta = isRecord(choice) ? choice.delta : undefined;
+    if (isRecord(delta)) {
+      const piece = delta.content;
+      if (typeof piece === "string") {
+        content += piece;
+      } else if (Array.isArray(piece)) {
+        for (const part of piece) {
+          if (isRecord(part) && part.type === "text" && typeof part.text === "string") {
+            content += part.text;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  let done = false;
+  try {
+    while (!done) {
+      let result: ReadableStreamReadResult<Uint8Array>;
+      try {
+        result = await reader.read();
+      } catch (error) {
+        throw new Error(`Provider stream interrupted: ${messageOf(error)}`);
+      }
+      if (result.done) break;
+      buffer += decoder.decode(result.value, { stream: true });
+      let newline = buffer.indexOf("\n");
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, "");
+        buffer = buffer.slice(newline + 1);
+        if (consume(line)) {
+          done = true;
+          break;
+        }
+        newline = buffer.indexOf("\n");
+      }
+    }
+    if (!done) {
+      buffer += decoder.decode();
+      const line = buffer.replace(/\r$/, "");
+      if (line !== "") consume(line);
+    }
+  } finally {
+    // Cancel releases the underlying response body (plugin-http waits on Rust) even
+    // when we stopped early on [DONE]; a closed stream makes this a harmless no-op.
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+
+  if (content.trim() === "") missingContent();
+  return content;
 }
 
 /**
@@ -137,6 +225,12 @@ export async function requestAiProject(
     const snippet = (await response.text()).slice(0, MAX_ERROR_SNIPPET);
     const statusText = response.statusText ? ` ${response.statusText}` : "";
     throw new Error(`Provider returned HTTP ${response.status}${statusText}: ${snippet}`);
+  }
+
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("text/event-stream")) {
+    if (!response.body) throw new Error("Provider returned no stream body.");
+    return readSseContent(response.body);
   }
 
   let body: unknown;
