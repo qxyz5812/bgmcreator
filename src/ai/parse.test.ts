@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import demo from "../../crates/music-core/tests/fixtures/demo.json";
-import { extractJsonObject, parseAiProject } from "./parse";
+import { extractJsonObject, parseAiProject, parseAiPatch } from "./parse";
 
 describe("extractJsonObject", () => {
   it("returns bare JSON", () => {
@@ -63,5 +63,51 @@ describe("parseAiProject", () => {
     const result = parseAiProject("the model refused");
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("No complete JSON object");
+  });
+});
+
+describe("parseAiPatch", () => {
+  const patch = {
+    op: "replace_range",
+    target: { track_ids: ["t_lead"], from_bar: 2, to_bar: 3 },
+    payload: {
+      notes: [{ pitch: 76, start_tick: 1920, duration_ticks: 480, velocity: 100 }],
+    },
+  };
+
+  it("parses a bare replace_range patch", () => {
+    const result = parseAiPatch(JSON.stringify(patch));
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value).toEqual(patch);
+  });
+
+  it("parses a patch inside ```json fences", () => {
+    const result = parseAiPatch(`\`\`\`json\n${JSON.stringify(patch, null, 2)}\n\`\`\``);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value).toEqual(patch);
+  });
+
+  it("parses a patch with prose before and after", () => {
+    const result = parseAiPatch(`Here is the patch:\n${JSON.stringify(patch)}\nDone.`);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value).toEqual(patch);
+  });
+
+  it("rejects a JSON array with no object", () => {
+    const result = parseAiPatch("[1, 2, 3]");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("No complete JSON object");
+  });
+
+  it("rejects non-JSON text", () => {
+    const result = parseAiPatch("the model refused");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("No complete JSON object");
+  });
+
+  it("rejects an object whose op is not replace_range", () => {
+    const result = parseAiPatch('{"op":"replace_all","target":{}}');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("replace_range");
   });
 });

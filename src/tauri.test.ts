@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/path", () => pathApi);
 vi.mock("@tauri-apps/api/core", () => core);
 
 import {
+  applyProjectPatch,
   fileName,
   isSafeExportName,
   openProjectFile,
@@ -56,6 +57,40 @@ describe("isSafeExportName", () => {
     expect(isSafeExportName("")).toBe(false);
     expect(isSafeExportName(".")).toBe(false);
     expect(isSafeExportName("..")).toBe(false);
+  });
+});
+
+describe("applyProjectPatch", () => {
+  it("invokes the patch command with the project and patch text", async () => {
+    const outcome = {
+      ok: true,
+      json: '{"id":"prj"}',
+      report: { valid: true, errors: [], warnings: [] },
+    };
+    core.invoke.mockResolvedValue(outcome);
+
+    await expect(applyProjectPatch('{"id":"prj"}', '{"op":"replace_range"}')).resolves.toEqual(
+      outcome,
+    );
+    expect(core.invoke).toHaveBeenCalledWith("apply_project_patch", {
+      json: '{"id":"prj"}',
+      patch: '{"op":"replace_range"}',
+    });
+  });
+
+  it("passes a rejected outcome straight through", async () => {
+    const outcome = {
+      ok: false,
+      json: null,
+      report: {
+        valid: false,
+        errors: [{ code: "E_RANGE", path: "/payload/notes/0", message: "pitch 200" }],
+        warnings: [],
+      },
+    };
+    core.invoke.mockResolvedValue(outcome);
+
+    await expect(applyProjectPatch("{}", "{}")).resolves.toEqual(outcome);
   });
 });
 
