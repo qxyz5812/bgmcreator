@@ -65,13 +65,14 @@ export function App() {
   );
   const desktop = isTauri();
 
-  function loadProjectText(text: string, nextStatus: string) {
+  // dirty: AI-loaded projects are not on disk yet, so they start unsaved.
+  function loadProjectText(text: string, nextStatus: string, dirty = false) {
     if (exporting || dialogBusy.current) return;
     setJsonText(text);
     setReport(null);
     setStatus(nextStatus);
     setLoadNonce((nonce) => nonce + 1);
-    setDirty(false);
+    setDirty(dirty);
     setManifestFile(null);
     setStemFiles(null);
   }
@@ -111,11 +112,11 @@ export function App() {
   }
 
   function loadAiProject(text: string) {
-    loadProjectText(text, "AI project loaded.");
+    loadProjectText(text, "AI project loaded.", true);
   }
 
   function loadModifiedProject(text: string) {
-    loadProjectText(text, "AI modification applied.");
+    loadProjectText(text, "AI modification applied.", true);
   }
 
   function applyEdit(patch: NotePatch) {

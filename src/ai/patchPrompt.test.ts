@@ -32,6 +32,13 @@ describe("buildPatchPrompt", () => {
     expect(prompt).toContain("全部保留");
   });
 
+  it("explains bar to tick conversion and absolute ticks", () => {
+    expect(prompt).toContain("bar_ticks = ppq * numerator * 4 / denominator");
+    expect(prompt).toContain("(N-1) * bar_ticks");
+    expect(prompt).toContain("[(from_bar-1) * bar_ticks, (to_bar-1) * bar_ticks)");
+    expect(prompt).toContain("绝对 tick");
+  });
+
   it("asks for one bare JSON object", () => {
     expect(prompt).toContain("只输出一个 JSON 对象");
     expect(prompt.toLowerCase()).toContain("markdown");
