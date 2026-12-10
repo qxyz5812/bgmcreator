@@ -6,6 +6,7 @@ import { AiModifyPanel } from "./ai/AiModifyPanel";
 import { exportMidi, exportProject, exportStems } from "./audio/export";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
+import { createHistory, record, redo, undo } from "./history";
 import {
   applyProjectToJson,
   barTicks,
@@ -46,7 +47,7 @@ function downloadBlob(blob: Blob, filename: string): void {
 }
 
 export function App() {
-  const [jsonText, setJsonText] = useState(demoJson);
+  const [history, setHistory] = useState(() => createHistory(demoJson));
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [status, setStatus] = useState("Demo project loaded.");
   const [loadNonce, setLoadNonce] = useState(0);
@@ -58,6 +59,7 @@ export function App() {
   const editorRef = useRef<EditorHandle>(null);
   const dialogBusy = useRef(false);
   const [busy, setBusy] = useState(false);
+  const jsonText = history.present;
   const parsed = useMemo(() => parseProject(jsonText), [jsonText]);
   const invalidNoteTracks = useMemo(
     () => (parsed.project ? findUnparsedNoteTracks(jsonText, parsed.project) : []),
@@ -66,9 +68,15 @@ export function App() {
   const desktop = isTauri();
 
   // dirty: AI-loaded projects are not on disk yet, so they start unsaved.
-  function loadProjectText(text: string, nextStatus: string, dirty = false) {
+  // Reset history for a new project; AI loads stay undoable because they modify the open project.
+  function loadProjectText(
+    text: string,
+    nextStatus: string,
+    dirty = false,
+    historyAction: "reset" | "record" = "reset",
+  ) {
     if (exporting || dialogBusy.current) return;
-    setJsonText(text);
+    setHistory(historyAction === "record" ? record(history, text) : createHistory(text));
     setReport(null);
     setStatus(nextStatus);
     setLoadNonce((nonce) => nonce + 1);
@@ -112,11 +120,11 @@ export function App() {
   }
 
   function loadAiProject(text: string) {
-    loadProjectText(text, "AI project loaded.", true);
+    loadProjectText(text, "AI project loaded.", true, "record");
   }
 
   function loadModifiedProject(text: string) {
-    loadProjectText(text, "AI modification applied.", true);
+    loadProjectText(text, "AI modification applied.", true, "record");
   }
 
   function applyEdit(patch: NotePatch) {
@@ -126,9 +134,25 @@ export function App() {
       return;
     }
     if (next === jsonText) return; // no-op edit: keep the project clean
-    setJsonText(next);
+    setHistory(record(history, next));
     setReport(null);
     setStatus("Project edited.");
+    setDirty(true);
+  }
+
+  function undoEdit() {
+    if (exporting || busy || history.past.length === 0) return;
+    setHistory(undo(history));
+    setReport(null);
+    setStatus("Undid edit.");
+    setDirty(true);
+  }
+
+  function redoEdit() {
+    if (exporting || busy || history.future.length === 0) return;
+    setHistory(redo(history));
+    setReport(null);
+    setStatus("Redid edit.");
     setDirty(true);
   }
 
@@ -161,7 +185,8 @@ export function App() {
       anchor.download = `${parsed.project?.id || "project"}.json`;
       anchor.click();
       URL.revokeObjectURL(url);
-      setJsonText(stamped);
+      // Saving only refreshes updated_at; it is not an undoable edit.
+      setHistory({ ...history, present: stamped });
       setStatus("Download started.");
       setDirty(false);
       return;
@@ -179,7 +204,8 @@ export function App() {
         setStatus("Project has errors; nothing was saved.");
         return;
       }
-      setJsonText(stamped);
+      // Saving only refreshes updated_at; it is not an undoable edit.
+      setHistory({ ...history, present: stamped });
       setDirty(false);
       setStatus(`Saved ${saved.path}.`);
     } catch (error) {
@@ -335,6 +361,12 @@ export function App() {
             disabled={exporting || busy}
           >
             Open JSON
+          </button>
+          <button onClick={undoEdit} disabled={exporting || busy || history.past.length === 0}>
+            Undo
+          </button>
+          <button onClick={redoEdit} disabled={exporting || busy || history.future.length === 0}>
+            Redo
           </button>
           <button onClick={validate} disabled={busy}>
             Validate
