@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { AiCreatePanel } from "./ai/AiCreatePanel";
+import { AiModifyPanel } from "./ai/AiModifyPanel";
 import { exportMidi, exportProject, exportStems } from "./audio/export";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
@@ -111,6 +112,10 @@ export function App() {
 
   function loadAiProject(text: string) {
     loadProjectText(text, "AI project loaded.");
+  }
+
+  function loadModifiedProject(text: string) {
+    loadProjectText(text, "AI modification applied.");
   }
 
   function applyEdit(patch: NotePatch) {
@@ -405,6 +410,11 @@ export function App() {
       </header>
 
       <AiCreatePanel onLoad={loadAiProject} disabled={exporting || busy} />
+      <AiModifyPanel
+        projectJson={jsonText}
+        onLoad={loadModifiedProject}
+        disabled={exporting || busy}
+      />
 
       {parsed.project ? (
         <ProjectPanel project={parsed.project} />

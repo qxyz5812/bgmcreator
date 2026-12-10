@@ -25,6 +25,17 @@ export function validateJson(json: string): Promise<ValidationReport> {
   return invoke<ValidationReport>("validate_project_json", { json });
 }
 
+/** Result of applying one AI patch; `json` is the new project text on success. */
+export type PatchOutcome = {
+  ok: boolean;
+  json: string | null;
+  report: ValidationReport;
+};
+
+export function applyProjectPatch(json: string, patch: string): Promise<PatchOutcome> {
+  return invoke<PatchOutcome>("apply_project_patch", { json, patch });
+}
+
 const PROJECT_FILTER = { name: "Project", extensions: ["json"] };
 
 export type OpenedProject = { path: string; name: string; text: string };
