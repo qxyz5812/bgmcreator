@@ -6,6 +6,7 @@
 mod document;
 mod project;
 mod save;
+mod sound_source;
 mod validation;
 
 pub use document::{ProjectDocument, ProjectError};
@@ -14,4 +15,5 @@ pub use project::{
     Progression, Project, Section, Slide, TimeSignature, Track,
 };
 pub use save::{save_project_json, write_atomically, SaveError};
+pub use sound_source::{export_blocked_by_license, validate_sound_source};
 pub use validation::{validate_document, ValidationIssue, ValidationReport, SCHEMA_JSON};
