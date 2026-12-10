@@ -1,12 +1,14 @@
 use std::path::Path;
 
-use music_core::{save_project_json, validate_document, ValidationReport};
+use music_core::{
+    builtin_sound_sources, save_project_json, validate_project_with_sources, ValidationReport,
+};
 
 /// Validate project JSON text. Invalid JSON becomes an `E_PARSE` report, never a panic.
 #[tauri::command]
 fn validate_project_json(json: String) -> ValidationReport {
     match serde_json::from_str(&json) {
-        Ok(value) => validate_document(&value),
+        Ok(value) => validate_project_with_sources(&value, &builtin_sound_sources()),
         Err(error) => ValidationReport::parse_error(format!("invalid JSON: {error}")),
     }
 }

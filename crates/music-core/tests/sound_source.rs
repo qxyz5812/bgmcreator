@@ -1,6 +1,7 @@
 use music_core::{
-    export_blocked_by_license, unresolved_instrument_warnings, validate_sound_source, Project,
-    SoundSourceIndex, ValidationIssue, ValidationReport,
+    builtin_sound_sources, export_blocked_by_license, unresolved_instrument_warnings,
+    validate_document, validate_project_with_sources, validate_sound_source, Project,
+    SoundSourceIndex, ValidationIssue, ValidationReport, BUILTIN_SYNTH_MANIFEST,
 };
 use serde_json::{json, Value};
 
@@ -460,4 +461,118 @@ fn index_handles_non_object_and_empty_input() {
     let (empty, empty_issues) = SoundSourceIndex::from_manifests(&[]);
     assert!(empty_issues.is_empty());
     assert!(empty.resolve("sf2_gm_basic", "flute").is_err());
+}
+
+fn demo_value() -> Value {
+    serde_json::from_str(include_str!("fixtures/demo.json")).expect("demo fixture is valid JSON")
+}
+
+#[test]
+fn builtin_manifest_is_valid_and_exportable() {
+    let manifest: Value =
+        serde_json::from_str(BUILTIN_SYNTH_MANIFEST).expect("built-in manifest is valid JSON");
+    let report = validate_sound_source(&manifest);
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert!(!export_blocked_by_license(&manifest));
+}
+
+#[test]
+fn builtin_index_resolves_its_presets() {
+    let index = builtin_sound_sources();
+    for preset in ["square_lead", "triangle_bass", "noise_perc"] {
+        assert!(
+            index.resolve("synth_8bit", preset).is_ok(),
+            "preset {preset} should resolve"
+        );
+    }
+    assert!(index.resolve("synth_8bit", "ghost_preset").is_err());
+}
+
+#[test]
+fn validate_project_with_builtin_sources_warns_for_uninstalled_demo_sources() {
+    let index = builtin_sound_sources();
+    let report = validate_project_with_sources(&demo_value(), &index);
+
+    // Instrument resolution only adds warnings; validity and errors are unaffected.
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert!(report.errors.is_empty());
+
+    let unresolved: Vec<&ValidationIssue> = report
+        .warnings
+        .iter()
+        .filter(|warning| warning.code == "W_INSTRUMENT_UNRESOLVED")
+        .collect();
+    assert_eq!(unresolved.len(), 3, "got {:?}", report.warnings);
+    for (i, warning) in unresolved.iter().enumerate() {
+        assert_eq!(warning.path, format!("/tracks/{i}/instrument_ref"));
+        assert!(warning.message.contains("sf2_gm_basic"));
+        assert!(warning.hint.is_some());
+    }
+}
+
+#[test]
+fn validate_project_with_sources_keeps_existing_warnings() {
+    let mut value = demo_value();
+    value["tracks"][0]["notes"] = json!([]);
+    let base = validate_document(&value);
+    assert!(
+        base.warnings.iter().any(|w| w.code == "W_EMPTY_TRACK"),
+        "got {:?}",
+        base.warnings
+    );
+
+    let report = validate_project_with_sources(&value, &builtin_sound_sources());
+    assert!(
+        report.warnings.starts_with(&base.warnings),
+        "document warnings must be preserved in order, got {:?}",
+        report.warnings
+    );
+    assert_eq!(
+        report
+            .warnings
+            .iter()
+            .filter(|w| w.code == "W_INSTRUMENT_UNRESOLVED")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn validate_project_with_builtin_sources_resolves_synth_assignments() {
+    let mut value = demo_value();
+    for (i, preset) in ["square_lead", "triangle_bass", "noise_perc"]
+        .iter()
+        .enumerate()
+    {
+        value["tracks"][i]["instrument_ref"] =
+            json!({ "source_id": "synth_8bit", "preset": preset });
+    }
+
+    let report = validate_project_with_sources(&value, &builtin_sound_sources());
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.code == "W_INSTRUMENT_UNRESOLVED"),
+        "got {:?}",
+        report.warnings
+    );
+}
+
+#[test]
+fn validate_project_with_sources_does_not_panic_on_non_documents() {
+    let index = builtin_sound_sources();
+    for value in [json!([]), json!("demo"), json!(null), json!(3)] {
+        let report = validate_project_with_sources(&value, &index);
+        assert!(!report.valid);
+        assert!(
+            !report
+                .warnings
+                .iter()
+                .any(|w| w.code == "W_INSTRUMENT_UNRESOLVED"),
+            "unexpected warning for {value}: {:?}",
+            report.warnings
+        );
+    }
 }
