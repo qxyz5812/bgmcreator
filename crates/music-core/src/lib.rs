@@ -22,6 +22,7 @@ pub use provider::{Handle, PresetInfo, ProviderError, SoundSourceProvider};
 pub use save::{save_project_json, write_atomically, SaveError};
 pub use sound_source::{
     builtin_sound_sources, export_blocked_by_license, unresolved_instrument_warnings,
+    unresolved_instrument_warnings_with_providers, validate_project_with_available_sources,
     validate_project_with_sources, validate_sound_source, ResolvedInstrument, SoundSourceIndex,
     BUILTIN_SYNTH_MANIFEST,
 };

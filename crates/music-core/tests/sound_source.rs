@@ -1,9 +1,11 @@
 use music_core::{
     builtin_sound_sources, export_blocked_by_license, unresolved_instrument_warnings,
-    validate_document, validate_project_with_sources, validate_sound_source, Project,
-    SoundSourceIndex, ValidationIssue, ValidationReport, BUILTIN_SYNTH_MANIFEST,
+    unresolved_instrument_warnings_with_providers, validate_document,
+    validate_project_with_available_sources, validate_project_with_sources, validate_sound_source,
+    Project, SoundSourceIndex, ValidationIssue, ValidationReport, BUILTIN_SYNTH_MANIFEST,
 };
 use serde_json::{json, Value};
+use std::path::Path;
 
 fn sf2() -> Value {
     serde_json::from_str(include_str!("fixtures/sound-source/sf2.json"))
@@ -575,4 +577,271 @@ fn validate_project_with_sources_does_not_panic_on_non_documents() {
             report.warnings
         );
     }
+}
+
+fn write_source(dir: &Path, name: &str, manifest: &Value) {
+    let text = serde_json::to_string_pretty(manifest).expect("manifest serializes");
+    std::fs::write(dir.join(name), text).expect("write manifest");
+}
+
+#[test]
+fn from_directory_loads_valid_sources_and_ignores_the_rest() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path();
+
+    // Created in reverse name order; the loader must not depend on read_dir order.
+    write_source(path, "z-synth.source.json", &synth());
+    write_source(path, "a-sf2.source.json", &sf2());
+    // Non-`.source.json` files are ignored silently.
+    std::fs::write(path.join("readme.txt"), "hello").expect("write text");
+    std::fs::write(path.join("notes.json"), "{\"x\":1}").expect("write json");
+    // A subdirectory holding a valid manifest is ignored (no recursion).
+    std::fs::create_dir(path.join("nested")).expect("create dir");
+    write_source(&path.join("nested"), "inner.source.json", &sf2());
+    // A broken JSON file reports once.
+    std::fs::write(path.join("broken.source.json"), "{ not json").expect("write broken");
+    // An invalid manifest reports once.
+    write_source(
+        path,
+        "invalid.source.json",
+        &json!({ "id": "broken_manifest" }),
+    );
+
+    let (index, issues) = SoundSourceIndex::from_directory(path);
+
+    assert!(index.resolve("sf2_gm_basic", "flute").is_ok());
+    assert!(index.resolve("synth_8bit", "square_lead").is_ok());
+
+    // Exactly the bad JSON and the invalid manifest; non-matching files and the
+    // subdirectory add nothing, and the nested sf2 is not read as a duplicate.
+    assert_eq!(issues.len(), 2, "got {issues:?}");
+    assert!(issues
+        .iter()
+        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED"
+            && issue.message.contains("broken.source.json")));
+    assert!(issues
+        .iter()
+        .any(|issue| issue.message.contains("invalid.source.json")));
+    // File names only; no absolute path leaks into the messages.
+    let dir_text = path.to_string_lossy().into_owned();
+    for issue in &issues {
+        assert!(!issue.message.contains(&dir_text), "leaked path: {issue:?}");
+    }
+}
+
+#[test]
+fn from_directory_handles_missing_and_unreadable_paths() {
+    let dir = tempfile::tempdir().expect("temp dir");
+
+    // Missing directory is the normal first-run state: empty index, no issues.
+    let (index, issues) = SoundSourceIndex::from_directory(&dir.path().join("does_not_exist"));
+    assert!(issues.is_empty(), "got {issues:?}");
+    assert!(index.resolve("synth_8bit", "square_lead").is_err());
+
+    // Pointing at a regular file makes read_dir fail; one E_LOAD_FAILED, no panic.
+    let file = dir.path().join("not_a_dir");
+    std::fs::write(&file, "x").expect("write file");
+    let (index, issues) = SoundSourceIndex::from_directory(&file);
+    assert_eq!(issues.len(), 1, "got {issues:?}");
+    assert_eq!(issues[0].code, "E_LOAD_FAILED");
+    assert!(index.resolve("synth_8bit", "square_lead").is_err());
+}
+
+#[test]
+fn from_directory_keeps_first_duplicate_and_names_the_later_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path();
+
+    write_source(path, "a.source.json", &synth());
+
+    // Same id, different preset: proves the first (a) manifest was kept.
+    let mut later = synth();
+    later["presets"] = json!([{ "id": "other_lead", "name": "Other Lead" }]);
+    later["default_preset"] = json!("other_lead");
+    later["role_defaults"] = json!({ "melody": "other_lead" });
+    write_source(path, "b.source.json", &later);
+
+    let (index, issues) = SoundSourceIndex::from_directory(path);
+    assert_eq!(issues.len(), 1, "got {issues:?}");
+    assert_eq!(issues[0].code, "E_FORMAT_UNSUPPORTED");
+    assert!(
+        issues[0].message.contains("b.source.json"),
+        "got {:?}",
+        issues[0].message
+    );
+
+    assert!(index.resolve("synth_8bit", "square_lead").is_ok());
+    assert!(index.resolve("synth_8bit", "other_lead").is_err());
+}
+
+#[test]
+fn resolve_playable_gates_on_available_provider_types() {
+    let (index, issues) = SoundSourceIndex::from_manifests(&[sf2(), synth()]);
+    assert!(issues.is_empty(), "got {issues:?}");
+
+    assert!(index
+        .resolve_playable("synth_8bit", "square_lead", &["synth"])
+        .is_ok());
+
+    let sf2_error = index
+        .resolve_playable("sf2_gm_basic", "flute", &["synth"])
+        .unwrap_err();
+    assert_eq!(sf2_error.code, "E_LOAD_FAILED");
+    assert!(
+        sf2_error.message.contains("sf2"),
+        "got {:?}",
+        sf2_error.message
+    );
+    assert!(sf2_error.hint.is_some());
+
+    let none = index
+        .resolve_playable("synth_8bit", "square_lead", &[])
+        .unwrap_err();
+    assert_eq!(none.code, "E_LOAD_FAILED");
+
+    let missing_source = index
+        .resolve_playable("ghost_source", "flute", &["synth"])
+        .unwrap_err();
+    assert_eq!(missing_source.code, "E_SOURCE_NOT_FOUND");
+
+    let missing_preset = index
+        .resolve_playable("synth_8bit", "ghost_preset", &["synth"])
+        .unwrap_err();
+    assert_eq!(missing_preset.code, "E_PRESET_NOT_FOUND");
+}
+
+#[test]
+fn provider_aware_warnings_gate_unavailable_types() {
+    let project = demo_project();
+    let builtin = builtin_sound_sources();
+
+    // Demo tracks use sf2_gm_basic, which the builtin index does not contain.
+    let warnings = unresolved_instrument_warnings_with_providers(&project, &builtin, &["synth"]);
+    assert_eq!(warnings.len(), 3, "got {warnings:?}");
+    for (i, warning) in warnings.iter().enumerate() {
+        assert_eq!(warning.code, "W_INSTRUMENT_UNRESOLVED");
+        assert_eq!(warning.path, format!("/tracks/{i}/instrument_ref"));
+    }
+
+    // Re-point the demo at synth_8bit: all resolve with the synth provider.
+    let mut synth_project = demo_project();
+    for (i, preset) in ["square_lead", "triangle_bass", "noise_perc"]
+        .iter()
+        .enumerate()
+    {
+        synth_project.tracks[i].instrument_ref.source_id = "synth_8bit".to_owned();
+        synth_project.tracks[i].instrument_ref.preset = (*preset).to_owned();
+    }
+    assert!(
+        unresolved_instrument_warnings_with_providers(&synth_project, &builtin, &["synth"])
+            .is_empty()
+    );
+
+    // Adding the sf2 provider does not help: the builtin index has no sf2 source.
+    let still =
+        unresolved_instrument_warnings_with_providers(&project, &builtin, &["sf2", "synth"]);
+    assert_eq!(still.len(), 3, "got {still:?}");
+
+    // With an sf2 source present and its provider available, sf2 resolves.
+    let dir = tempfile::tempdir().expect("temp dir");
+    write_source(dir.path(), "sf2.source.json", &sf2());
+    let (dir_index, dir_issues) = SoundSourceIndex::from_directory(dir.path());
+    assert!(dir_issues.is_empty(), "got {dir_issues:?}");
+    let resolved =
+        unresolved_instrument_warnings_with_providers(&project, &dir_index, &["sf2", "synth"]);
+    assert!(resolved.is_empty(), "got {resolved:?}");
+}
+
+#[test]
+fn validate_project_with_available_sources_only_gates_provider_types() {
+    let demo = demo_value();
+    let builtin = builtin_sound_sources();
+
+    let report = validate_project_with_available_sources(&demo, &builtin, &["synth"]);
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert!(report.errors.is_empty());
+    let unresolved = report
+        .warnings
+        .iter()
+        .filter(|warning| warning.code == "W_INSTRUMENT_UNRESOLVED")
+        .count();
+    assert_eq!(unresolved, 3, "got {:?}", report.warnings);
+
+    // With an sf2 source and the sf2 provider available, the warnings disappear.
+    let dir = tempfile::tempdir().expect("temp dir");
+    write_source(dir.path(), "sf2.source.json", &sf2());
+    let (index, _) = SoundSourceIndex::from_directory(dir.path());
+    let report = validate_project_with_available_sources(&demo, &index, &["sf2", "synth"]);
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "W_INSTRUMENT_UNRESOLVED"),
+        "got {:?}",
+        report.warnings
+    );
+}
+
+#[test]
+fn provider_gate_is_isolated_from_source_presence() {
+    // A single-track demo referencing an sf2 source + a valid preset.
+    let mut value = demo_value();
+    let first_track = value["tracks"][0].clone();
+    value["tracks"] = json!([first_track]);
+    let project: Project = serde_json::from_value(value.clone()).expect("valid project");
+
+    // The sf2 source exists in the index and resolves its preset...
+    let dir = tempfile::tempdir().expect("temp dir");
+    write_source(dir.path(), "sf2.source.json", &sf2());
+    let (index, issues) = SoundSourceIndex::from_directory(dir.path());
+    assert!(issues.is_empty(), "got {issues:?}");
+
+    // ...so the provider-agnostic path reports nothing...
+    assert!(unresolved_instrument_warnings(&project, &index).is_empty());
+
+    // ...but the sf2 provider is unavailable, so the provider-aware path warns once.
+    let warnings = unresolved_instrument_warnings_with_providers(&project, &index, &["synth"]);
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert_eq!(warnings[0].code, "W_INSTRUMENT_UNRESOLVED");
+    assert_eq!(warnings[0].path, "/tracks/0/instrument_ref");
+
+    // Same split at the document level: ignoring `available_types` must break these.
+    let gated = validate_project_with_available_sources(&value, &index, &["synth"]);
+    assert!(gated.valid, "errors: {:?}", gated.errors);
+    assert!(gated
+        .warnings
+        .iter()
+        .any(|warning| warning.code == "W_INSTRUMENT_UNRESOLVED"));
+
+    let ungated = validate_project_with_sources(&value, &index);
+    assert!(!ungated
+        .warnings
+        .iter()
+        .any(|warning| warning.code == "W_INSTRUMENT_UNRESOLVED"));
+}
+
+#[test]
+fn from_directory_reports_the_primary_validation_code() {
+    // Valid shape, only the license is missing → E_LICENSE_MISSING, not a format error.
+    let dir = tempfile::tempdir().expect("temp dir");
+    write_source(
+        dir.path(),
+        "no-license.source.json",
+        &without(sf2(), "license"),
+    );
+
+    let (index, issues) = SoundSourceIndex::from_directory(dir.path());
+    assert_eq!(issues.len(), 1, "got {issues:?}");
+    assert_eq!(issues[0].code, "E_LICENSE_MISSING");
+    assert!(issues[0].message.contains("no-license.source.json"));
+    assert!(index.resolve("sf2_gm_basic", "flute").is_err());
+}
+
+#[test]
+fn from_directory_empty_directory_yields_empty_index() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (index, issues) = SoundSourceIndex::from_directory(dir.path());
+    assert!(issues.is_empty(), "got {issues:?}");
+    assert!(index.resolve("synth_8bit", "square_lead").is_err());
 }
