@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use music_core::{
-    apply_patch, builtin_sound_sources, save_project_json, validate_project_with_sources,
+    apply_patch, builtin_sound_sources, save_project_json, validate_project_with_available_sources,
     ValidationIssue, ValidationReport,
 };
 use serde::Serialize;
@@ -11,7 +11,12 @@ use serde_json::Value;
 #[tauri::command]
 fn validate_project_json(json: String) -> ValidationReport {
     match serde_json::from_str(&json) {
-        Ok(value) => validate_project_with_sources(&value, &builtin_sound_sources()),
+        Ok(value) => validate_project_with_available_sources(
+            &value,
+            &builtin_sound_sources(),
+            // Only the built-in synth provider is available today.
+            &["synth"],
+        ),
         Err(error) => ValidationReport::parse_error(format!("invalid JSON: {error}")),
     }
 }
@@ -72,7 +77,12 @@ fn apply_project_patch(json: String, patch: String) -> PatchOutcome {
     };
     match apply_patch(&document, &patch) {
         Ok(value) => {
-            let report = validate_project_with_sources(&value, &builtin_sound_sources());
+            let report = validate_project_with_available_sources(
+                &value,
+                &builtin_sound_sources(),
+                // Only the built-in synth provider is available today.
+                &["synth"],
+            );
             match serde_json::to_string_pretty(&value) {
                 Ok(text) => PatchOutcome {
                     ok: true,

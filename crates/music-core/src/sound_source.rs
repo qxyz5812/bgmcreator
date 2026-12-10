@@ -15,6 +15,8 @@
 //! `instrument_ref = {source_id, preset}` (contract §5) without any file IO.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use jsonschema::error::ValidationErrorKind;
@@ -164,6 +166,128 @@ impl SoundSourceIndex {
         (index, issues)
     }
 
+    /// Load every `*.source.json` manifest in `dir` and index the valid ones (contract §5).
+    ///
+    /// Only regular files whose name ends with `.source.json` are read, processed in file
+    /// name order for a deterministic index; subdirectories are ignored (no recursion). Each
+    /// unreadable, unparseable or invalid file adds exactly one issue carrying its file name
+    /// (never the absolute path). A missing directory is the normal first-run state and
+    /// yields an empty index with no issues.
+    pub fn from_directory(dir: &Path) -> (Self, Vec<ValidationIssue>) {
+        let mut index = Self {
+            sources: HashMap::new(),
+        };
+        let mut issues = Vec::new();
+
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            // No directory yet is expected before the first source is installed.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return (index, issues);
+            }
+            Err(error) => {
+                issues.push(issue(
+                    "E_LOAD_FAILED",
+                    "",
+                    format!("failed to read sound source directory: {error}"),
+                    "确认音源目录存在且可读；目录不可读时其下的音源全部不可用。",
+                ));
+                return (index, issues);
+            }
+        };
+
+        let mut files: Vec<(String, PathBuf)> = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    issues.push(issue(
+                        "E_LOAD_FAILED",
+                        "",
+                        format!("failed to read a directory entry: {error}"),
+                        "确认音源目录可读；读取失败的条目会被跳过。",
+                    ));
+                    continue;
+                }
+            };
+            let is_file = entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false);
+            if !is_file {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if name.ends_with(".source.json") {
+                files.push((name, entry.path()));
+            }
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (name, path) in files {
+            let text = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    issues.push(issue(
+                        "E_LOAD_FAILED",
+                        "",
+                        format!("failed to read sound source '{name}': {error}"),
+                        "确认文件存在且为 UTF-8 文本；读失败的音源不会进入索引。",
+                    ));
+                    continue;
+                }
+            };
+            let manifest: Value = match serde_json::from_str(&text) {
+                Ok(value) => value,
+                Err(error) => {
+                    issues.push(issue(
+                        "E_FORMAT_UNSUPPORTED",
+                        "",
+                        format!("sound source '{name}' is not valid JSON: {error}"),
+                        "修复 JSON 语法；损坏的 manifest 不会进入索引。",
+                    ));
+                    continue;
+                }
+            };
+            let report = validate_sound_source(&manifest);
+            if !report.valid {
+                // Keep the primary validation code (e.g. `E_LICENSE_MISSING`), one issue per file.
+                let first = report.errors.first();
+                let code = first
+                    .map(|error| error.code.as_str())
+                    .unwrap_or("E_FORMAT_UNSUPPORTED");
+                let detail = first
+                    .map(|error| error.message.as_str())
+                    .unwrap_or("invalid manifest");
+                issues.push(issue(
+                    code,
+                    "",
+                    format!("sound source '{name}' is invalid: {detail}"),
+                    "按 docs/contracts/sound-source.md §3 修复该 manifest；无效的音源不会进入索引。",
+                ));
+                continue;
+            }
+            let Some(id) = manifest.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if index.sources.contains_key(id) {
+                issues.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    "/id",
+                    format!("duplicate sound source id '{id}' (in '{name}')"),
+                    "source_id 必须全局唯一；保留第一个 manifest，重命名或移除重复项。",
+                ));
+                continue;
+            }
+            index
+                .sources
+                .insert(id.to_owned(), IndexedSource::new(&manifest));
+        }
+        (index, issues)
+    }
+
     /// Find `preset` inside `source_id` (contract §5). Does not mutate the index.
     ///
     /// `path` is empty on failure: the lookup is not tied to a document location.
@@ -200,10 +324,41 @@ impl SoundSourceIndex {
             commercial_use: source.commercial_use.clone(),
         })
     }
+
+    /// `resolve`, then reject a source whose `type` has no installed provider (contract §5, §7).
+    ///
+    /// A missing source or preset keeps its own code (`E_SOURCE_NOT_FOUND` /
+    /// `E_PRESET_NOT_FOUND`); an existing source whose `type` is not in `available_types`
+    /// maps to `E_LOAD_FAILED`, which the project layer turns into `W_INSTRUMENT_UNRESOLVED`.
+    pub fn resolve_playable(
+        &self,
+        source_id: &str,
+        preset: &str,
+        available_types: &[&str],
+    ) -> Result<ResolvedInstrument, ValidationIssue> {
+        let resolved = self.resolve(source_id, preset)?;
+        let source_type = self
+            .sources
+            .get(source_id)
+            .map(|source| source.source_type.as_str())
+            .unwrap_or_default();
+        if !available_types.contains(&source_type) {
+            return Err(issue(
+                "E_LOAD_FAILED",
+                "",
+                format!(
+                    "sound source '{source_id}' (type '{source_type}') has no available provider for preset '{preset}'"
+                ),
+                "该音源类型暂不可用；安装或启用对应 provider，或改用其他类型的音源。",
+            ));
+        }
+        Ok(resolved)
+    }
 }
 
 #[derive(Debug, Clone)]
 struct IndexedSource {
+    source_type: String,
     license_name: String,
     commercial_use: String,
     presets: HashMap<String, IndexedPreset>,
@@ -219,6 +374,11 @@ struct IndexedPreset {
 impl IndexedSource {
     /// Read a manifest that `validate_sound_source` already accepted.
     fn new(manifest: &Value) -> Self {
+        let source_type = manifest
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let license_name = manifest
             .get("license")
             .and_then(|license| license.get("name"))
@@ -256,6 +416,7 @@ impl IndexedSource {
             })
             .unwrap_or_default();
         Self {
+            source_type,
             license_name,
             commercial_use,
             presets,
@@ -277,10 +438,31 @@ pub fn unresolved_instrument_warnings(
     project: &Project,
     index: &SoundSourceIndex,
 ) -> Vec<ValidationIssue> {
+    instrument_warnings(project, |source_id, preset| {
+        index.resolve(source_id, preset)
+    })
+}
+
+/// Like [`unresolved_instrument_warnings`], but a source whose `type` has no installed
+/// provider also counts as unresolved (contract §5, §7).
+pub fn unresolved_instrument_warnings_with_providers(
+    project: &Project,
+    index: &SoundSourceIndex,
+    available_types: &[&str],
+) -> Vec<ValidationIssue> {
+    instrument_warnings(project, |source_id, preset| {
+        index.resolve_playable(source_id, preset, available_types)
+    })
+}
+
+fn instrument_warnings(
+    project: &Project,
+    resolve: impl Fn(&str, &str) -> Result<ResolvedInstrument, ValidationIssue>,
+) -> Vec<ValidationIssue> {
     let mut warnings = Vec::new();
     for (i, track) in project.tracks.iter().enumerate() {
         let instrument_ref = &track.instrument_ref;
-        let Err(error) = index.resolve(&instrument_ref.source_id, &instrument_ref.preset) else {
+        let Err(error) = resolve(&instrument_ref.source_id, &instrument_ref.preset) else {
             continue;
         };
         warnings.push(issue(
@@ -311,6 +493,26 @@ pub fn validate_project_with_sources(
         report
             .warnings
             .extend(unresolved_instrument_warnings(&project, sources));
+    }
+    report
+}
+
+/// `validate_project_with_sources`, but sources whose provider `type` is not in
+/// `available_types` also degrade to `W_INSTRUMENT_UNRESOLVED` (contract §5, §7).
+pub fn validate_project_with_available_sources(
+    document: &Value,
+    sources: &SoundSourceIndex,
+    available_types: &[&str],
+) -> ValidationReport {
+    let mut report = validate_document(document);
+    if let Ok(project) = ProjectDocument::from_value(document.clone()).project() {
+        report
+            .warnings
+            .extend(unresolved_instrument_warnings_with_providers(
+                &project,
+                sources,
+                available_types,
+            ));
     }
     report
 }
