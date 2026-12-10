@@ -4,6 +4,7 @@
 //! usable and testable without a desktop environment (ADR-007).
 
 mod document;
+mod patch;
 mod project;
 mod provider;
 mod save;
@@ -12,6 +13,7 @@ mod synth;
 mod validation;
 
 pub use document::{ProjectDocument, ProjectError};
+pub use patch::apply_patch;
 pub use project::{
     Harmony, InstrumentRef, Key, Loop, Metadata, MetadataSource, Mixer, Note, PitchRange,
     Progression, Project, Section, Slide, TimeSignature, Track,
