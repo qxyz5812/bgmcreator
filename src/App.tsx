@@ -76,7 +76,9 @@ export function App() {
     historyAction: "reset" | "record" = "reset",
   ) {
     if (exporting || dialogBusy.current) return;
-    setHistory(historyAction === "record" ? record(history, text) : createHistory(text));
+    setHistory((current) =>
+      historyAction === "record" ? record(current, text) : createHistory(text),
+    );
     setReport(null);
     setStatus(nextStatus);
     setLoadNonce((nonce) => nonce + 1);

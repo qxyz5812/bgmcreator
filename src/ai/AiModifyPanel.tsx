@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { applyProjectPatch, isTauri } from "../tauri";
 import { parseAiPatch } from "./parse";
-import { buildPatchPrompt } from "./patchPrompt";
+import { buildPatchPrompt, buildPatchRepairPrompt, formatPatchErrors } from "./patchPrompt";
 import { loadProviderSettings, requestAiProject } from "./provider";
 
 type Props = {
@@ -26,6 +26,30 @@ export function AiModifyPanel({ projectJson, onLoad, disabled = false }: Props) 
   const providerReady =
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
 
+  type Attempt =
+    | { ok: true; json: string; warnings: number }
+    | { ok: false; output: string; errors: string[] };
+
+  // One provider round-trip: parse + apply. Provider/network failures throw and are
+  // never retried; only parse or validation failures come back as `ok: false`.
+  async function attempt(prompt: string): Promise<Attempt> {
+    const text = await requestAiProject(provider, prompt, (url, init) => tauriFetch(url, init));
+    const parsed = parseAiPatch(text);
+    if (!parsed.ok) {
+      return { ok: false, output: text, errors: [parsed.error] };
+    }
+    const outcome = await applyProjectPatch(projectJson, JSON.stringify(parsed.value));
+    if (!outcome.ok || outcome.json === null) {
+      const lines = formatPatchErrors(outcome.report.errors);
+      return {
+        ok: false,
+        output: text,
+        errors: lines.length > 0 ? lines : ["The patch was rejected."],
+      };
+    }
+    return { ok: true, json: outcome.json, warnings: outcome.report.warnings.length };
+  }
+
   async function modify() {
     const request = instruction.trim();
     if (request === "") return;
@@ -38,30 +62,25 @@ export function AiModifyPanel({ projectJson, onLoad, disabled = false }: Props) 
     setError(null);
     setStatus("Requesting AI provider…");
     try {
-      const text = await requestAiProject(
-        provider,
-        buildPatchPrompt(projectJson, request),
-        (url, init) => tauriFetch(url, init),
-      );
-      const parsed = parseAiPatch(text);
-      if (!parsed.ok) {
-        setError(parsed.error);
-        setStatus(null);
+      const first = await attempt(buildPatchPrompt(projectJson, request));
+      if (first.ok) {
+        onLoad(first.json);
+        setError(null);
+        setStatus(`Modified. ${first.warnings} warning(s).`);
         return;
       }
-      const outcome = await applyProjectPatch(projectJson, JSON.stringify(parsed.value));
-      if (!outcome.ok || outcome.json === null) {
-        setError(
-          outcome.report.errors
-            .map((issue) => `${issue.code} ${issue.path || "/"} — ${issue.message}`)
-            .join("\n") || "The patch was rejected.",
-        );
-        setStatus(null);
+      // Parse or validation failed: retry exactly once with the concrete errors.
+      setStatus("Retrying with validation feedback…");
+      const repair = buildPatchRepairPrompt(projectJson, request, first.output, first.errors);
+      const second = await attempt(repair);
+      if (second.ok) {
+        onLoad(second.json);
+        setError(null);
+        setStatus(`Modified after retry. ${second.warnings} warning(s).`);
         return;
       }
-      onLoad(outcome.json);
-      setError(null);
-      setStatus(`Modified. ${outcome.report.warnings.length} warning(s).`);
+      setError(`${second.errors.join("\n")}\n(Retried once with validation feedback.)`);
+      setStatus(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
       setStatus(null);
