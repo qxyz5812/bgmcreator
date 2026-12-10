@@ -1,0 +1,32 @@
+{
+  "manifest_version": "1.0",
+  "id": "sf2_gm_basic",
+  "name": "Example GM SoundFont (placeholder)",
+  "version": "1.0.0",
+  "type": "sf2",
+  "license": {
+    "name": "CC0 1.0 (placeholder)",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": "Placeholder entry; verify before shipping"
+  },
+  "commercial_use": "unknown",
+  "path": "GM_Basic.sf2",
+  "presets": [
+    { "id": "flute", "name": "Flute", "program": 73, "bank": 0, "tags": ["melody"] },
+    { "id": "string_ensemble", "name": "String Ensemble 1", "program": 48, "bank": 0, "tags": ["pad"] },
+    { "id": "acoustic_bass", "name": "Acoustic Bass", "program": 32, "bank": 0, "tags": ["bass"] }
+  ],
+  "default_preset": "flute",
+  "role_defaults": {
+    "melody": "flute",
+    "pad": "string_ensemble",
+    "bass": "acoustic_bass"
+  },
+  "capabilities": {
+    "polyphony": 64,
+    "sample_rate": 44100,
+    "channels": 2,
+    "effects": ["reverb", "chorus"]
+  },
+  "description": "Placeholder manifest for contract review."
+}

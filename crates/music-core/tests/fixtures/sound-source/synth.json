@@ -1,0 +1,30 @@
+{
+  "manifest_version": "1.0",
+  "id": "synth_8bit",
+  "name": "Built-in 8-bit Synth",
+  "version": "0.1.0",
+  "type": "synth",
+  "license": {
+    "name": "Project license (TBD)"
+  },
+  "commercial_use": "allowed",
+  "path": "",
+  "presets": [
+    { "id": "square_lead", "name": "Square Lead", "tags": ["lead"] },
+    { "id": "triangle_bass", "name": "Triangle Bass", "tags": ["bass"] },
+    { "id": "noise_perc", "name": "Noise Percussion", "tags": ["percussion"] }
+  ],
+  "default_preset": "square_lead",
+  "role_defaults": {
+    "melody": "square_lead",
+    "bass": "triangle_bass",
+    "percussion": "noise_perc"
+  },
+  "capabilities": {
+    "polyphony": 16,
+    "sample_rate": 48000,
+    "channels": 2,
+    "effects": []
+  },
+  "description": "Square/triangle/noise voices implemented in Rust."
+}
