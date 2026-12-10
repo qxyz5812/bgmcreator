@@ -15,5 +15,8 @@ pub use project::{
     Progression, Project, Section, Slide, TimeSignature, Track,
 };
 pub use save::{save_project_json, write_atomically, SaveError};
-pub use sound_source::{export_blocked_by_license, validate_sound_source};
+pub use sound_source::{
+    export_blocked_by_license, unresolved_instrument_warnings, validate_sound_source,
+    ResolvedInstrument, SoundSourceIndex,
+};
 pub use validation::{validate_document, ValidationIssue, ValidationReport, SCHEMA_JSON};

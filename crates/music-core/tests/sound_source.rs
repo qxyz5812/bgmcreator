@@ -1,5 +1,6 @@
 use music_core::{
-    export_blocked_by_license, validate_sound_source, ValidationIssue, ValidationReport,
+    export_blocked_by_license, unresolved_instrument_warnings, validate_sound_source, Project,
+    SoundSourceIndex, ValidationIssue, ValidationReport,
 };
 use serde_json::{json, Value};
 
@@ -330,4 +331,133 @@ fn issues_carry_actionable_hints() {
         .errors
         .iter()
         .all(|issue| issue.hint.is_some() && !issue.message.is_empty()));
+}
+
+fn demo_project() -> Project {
+    serde_json::from_str(include_str!("fixtures/demo.json"))
+        .expect("demo fixture is a valid project")
+}
+
+#[test]
+fn fixtures_enter_the_index_and_resolve_to_presets() {
+    let (index, issues) = SoundSourceIndex::from_manifests(&[sf2(), synth()]);
+    assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+
+    let flute = index
+        .resolve("sf2_gm_basic", "flute")
+        .expect("flute resolves");
+    assert_eq!(flute.source_id, "sf2_gm_basic");
+    assert_eq!(flute.preset, "flute");
+    assert_eq!(flute.preset_name, "Flute");
+    assert_eq!(flute.program, Some(73));
+    assert_eq!(flute.bank, Some(0));
+    assert_eq!(flute.license_name, "CC0 1.0 (placeholder)");
+    assert_eq!(flute.commercial_use, "unknown");
+
+    let bass = index
+        .resolve("sf2_gm_basic", "acoustic_bass")
+        .expect("acoustic_bass resolves");
+    assert_eq!((bass.program, bass.bank), (Some(32), Some(0)));
+
+    let lead = index
+        .resolve("synth_8bit", "square_lead")
+        .expect("square_lead resolves");
+    assert_eq!(lead.preset_name, "Square Lead");
+    assert_eq!((lead.program, lead.bank), (None, None));
+    assert_eq!(lead.license_name, "Project license (TBD)");
+    assert_eq!(lead.commercial_use, "allowed");
+}
+
+#[test]
+fn resolve_reports_missing_source_and_missing_preset() {
+    let (index, _) = SoundSourceIndex::from_manifests(&[sf2()]);
+
+    let missing_source = index.resolve("ghost_source", "flute").unwrap_err();
+    assert_eq!(missing_source.code, "E_SOURCE_NOT_FOUND");
+    assert_eq!(missing_source.path, "");
+    assert!(missing_source.message.contains("ghost_source"));
+    assert!(missing_source.hint.is_some());
+
+    let missing_preset = index.resolve("sf2_gm_basic", "ghost_preset").unwrap_err();
+    assert_eq!(missing_preset.code, "E_PRESET_NOT_FOUND");
+    assert_eq!(missing_preset.path, "");
+    assert!(missing_preset.message.contains("sf2_gm_basic"));
+    assert!(missing_preset.message.contains("ghost_preset"));
+    assert!(missing_preset.hint.is_some());
+
+    // Failed lookups do not mutate the index.
+    assert!(index.resolve("sf2_gm_basic", "flute").is_ok());
+}
+
+#[test]
+fn invalid_manifest_is_not_indexed_and_is_reported() {
+    let (index, issues) = SoundSourceIndex::from_manifests(&[without(sf2(), "license")]);
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.code == "E_LICENSE_MISSING" && issue.path == "/license"),
+        "got {issues:?}"
+    );
+    let error = index.resolve("sf2_gm_basic", "flute").unwrap_err();
+    assert_eq!(error.code, "E_SOURCE_NOT_FOUND");
+}
+
+#[test]
+fn duplicate_source_id_keeps_the_first_and_reports_once() {
+    let mut duplicate = synth();
+    duplicate["id"] = json!("sf2_gm_basic");
+    let (index, issues) = SoundSourceIndex::from_manifests(&[sf2(), duplicate]);
+    assert_eq!(issues.len(), 1, "got {issues:?}");
+    assert_eq!(issues[0].code, "E_FORMAT_UNSUPPORTED");
+    assert_eq!(issues[0].path, "/id");
+    assert!(issues[0].message.contains("sf2_gm_basic"));
+
+    // The kept manifest is the first one: sf2 presets resolve, synth presets do not.
+    assert!(index.resolve("sf2_gm_basic", "flute").is_ok());
+    assert!(index.resolve("sf2_gm_basic", "square_lead").is_err());
+}
+
+#[test]
+fn demo_project_tracks_resolve_without_warnings() {
+    let (index, _) = SoundSourceIndex::from_manifests(&[sf2()]);
+    let warnings = unresolved_instrument_warnings(&demo_project(), &index);
+    // sf2_gm_basic is commercial_use = unknown, which blocks export only.
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+#[test]
+fn empty_index_warns_once_per_track_in_order() {
+    let (index, _) = SoundSourceIndex::from_manifests(&[]);
+    let warnings = unresolved_instrument_warnings(&demo_project(), &index);
+    assert_eq!(warnings.len(), 3, "got {warnings:?}");
+    for (i, warning) in warnings.iter().enumerate() {
+        assert_eq!(warning.code, "W_INSTRUMENT_UNRESOLVED");
+        assert_eq!(warning.path, format!("/tracks/{i}/instrument_ref"));
+        assert!(warning.message.contains("sf2_gm_basic"));
+        assert!(warning.hint.is_some());
+    }
+}
+
+#[test]
+fn broken_preset_warns_only_for_that_track() {
+    let (index, _) = SoundSourceIndex::from_manifests(&[sf2()]);
+    let mut project = demo_project();
+    project.tracks[1].instrument_ref.preset = "ghost_preset".to_owned();
+    let warnings = unresolved_instrument_warnings(&project, &index);
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert_eq!(warnings[0].code, "W_INSTRUMENT_UNRESOLVED");
+    assert_eq!(warnings[0].path, "/tracks/1/instrument_ref");
+    assert!(warnings[0].message.contains("ghost_preset"));
+}
+
+#[test]
+fn index_handles_non_object_and_empty_input() {
+    let (index, issues) =
+        SoundSourceIndex::from_manifests(&[json!([]), json!("sf2"), json!(null), json!(3)]);
+    assert!(!issues.is_empty());
+    assert!(index.resolve("sf2_gm_basic", "flute").is_err());
+
+    let (empty, empty_issues) = SoundSourceIndex::from_manifests(&[]);
+    assert!(empty_issues.is_empty());
+    assert!(empty.resolve("sf2_gm_basic", "flute").is_err());
 }

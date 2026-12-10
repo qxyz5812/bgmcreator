@@ -10,14 +10,18 @@
 //!
 //! The contract (§6) only defines `E_FORMAT_UNSUPPORTED` and `E_LICENSE_MISSING` for
 //! the manifest itself, so every structural problem maps to one of those two.
+//!
+//! `SoundSourceIndex` collects validated manifests and resolves
+//! `instrument_ref = {source_id, preset}` (contract §5) without any file IO.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::ValidationError;
 use serde_json::Value;
 
+use crate::project::Project;
 use crate::validation::{ValidationIssue, ValidationReport};
 
 /// The SoundSource schema, embedded so the validator can never drift from the contract.
@@ -54,6 +58,194 @@ pub fn export_blocked_by_license(value: &Value) -> bool {
         .is_some_and(|name| !name.is_empty());
     let allowed = value.get("commercial_use").and_then(Value::as_str) == Some("allowed");
     !licensed || !allowed
+}
+
+/// One preset resolved from the index, ready to be bound to a track (contract §5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedInstrument {
+    pub source_id: String,
+    pub preset: String,
+    pub preset_name: String,
+    pub program: Option<u8>,
+    pub bank: Option<u8>,
+    pub license_name: String,
+    /// `allowed` / `not_allowed` / `unknown`, exactly as written in the manifest.
+    pub commercial_use: String,
+}
+
+/// In-memory index of validated SoundSource manifests, keyed by `source_id` (contract §5).
+///
+/// Invalid manifests never enter the index; `resolve` only answers "what is installed",
+/// so license blocking stays an export-path concern.
+#[derive(Debug, Clone)]
+pub struct SoundSourceIndex {
+    sources: HashMap<String, IndexedSource>,
+}
+
+impl SoundSourceIndex {
+    /// Validate each manifest and index the valid ones; issues describe the rest.
+    ///
+    /// A duplicate `id` keeps the first manifest and reports each later one at `/id`.
+    pub fn from_manifests(manifests: &[Value]) -> (Self, Vec<ValidationIssue>) {
+        let mut index = Self {
+            sources: HashMap::new(),
+        };
+        let mut issues = Vec::new();
+        for manifest in manifests {
+            let report = validate_sound_source(manifest);
+            if !report.valid {
+                issues.extend(report.errors);
+                continue;
+            }
+            let Some(id) = manifest.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if index.sources.contains_key(id) {
+                issues.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    "/id",
+                    format!("duplicate sound source id '{id}'"),
+                    "source_id 必须全局唯一；保留第一个 manifest，重命名或移除重复项。",
+                ));
+                continue;
+            }
+            index
+                .sources
+                .insert(id.to_owned(), IndexedSource::new(manifest));
+        }
+        (index, issues)
+    }
+
+    /// Find `preset` inside `source_id` (contract §5). Does not mutate the index.
+    ///
+    /// `path` is empty on failure: the lookup is not tied to a document location.
+    pub fn resolve(
+        &self,
+        source_id: &str,
+        preset: &str,
+    ) -> Result<ResolvedInstrument, ValidationIssue> {
+        let Some(source) = self.sources.get(source_id) else {
+            return Err(issue(
+                "E_SOURCE_NOT_FOUND",
+                "",
+                format!(
+                    "source '{source_id}' not found in the sound source index (preset '{preset}')"
+                ),
+                "安装该音源，或把 instrument_ref.source_id 改成已安装的音源。",
+            ));
+        };
+        let Some(entry) = source.presets.get(preset) else {
+            return Err(issue(
+                "E_PRESET_NOT_FOUND",
+                "",
+                format!("preset '{preset}' not found in sound source '{source_id}'"),
+                "换一个该音源包含的音色，或安装包含该音色的音源。",
+            ));
+        };
+        Ok(ResolvedInstrument {
+            source_id: source_id.to_owned(),
+            preset: preset.to_owned(),
+            preset_name: entry.name.clone(),
+            program: entry.program,
+            bank: entry.bank,
+            license_name: source.license_name.clone(),
+            commercial_use: source.commercial_use.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct IndexedSource {
+    license_name: String,
+    commercial_use: String,
+    presets: HashMap<String, IndexedPreset>,
+}
+
+#[derive(Debug, Clone)]
+struct IndexedPreset {
+    name: String,
+    program: Option<u8>,
+    bank: Option<u8>,
+}
+
+impl IndexedSource {
+    /// Read a manifest that `validate_sound_source` already accepted.
+    fn new(manifest: &Value) -> Self {
+        let license_name = manifest
+            .get("license")
+            .and_then(|license| license.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let commercial_use = manifest
+            .get("commercial_use")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let presets = manifest
+            .get("presets")
+            .and_then(Value::as_array)
+            .map(|presets| {
+                presets
+                    .iter()
+                    .filter_map(|preset| {
+                        let id = preset.get("id")?.as_str()?.to_owned();
+                        let name = preset
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        Some((
+                            id,
+                            IndexedPreset {
+                                name,
+                                program: byte_field(preset, "program"),
+                                bank: byte_field(preset, "bank"),
+                            },
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            license_name,
+            commercial_use,
+            presets,
+        }
+    }
+}
+
+/// Read an integral 0–255 field; JSON Schema `integer` also accepts `73.0`.
+fn byte_field(value: &Value, key: &str) -> Option<u8> {
+    let number = value.get(key)?.as_f64()?;
+    (number.is_finite() && number.fract() == 0.0 && (0.0..=255.0).contains(&number))
+        .then_some(number as u8)
+}
+
+/// One `W_INSTRUMENT_UNRESOLVED` per track whose `instrument_ref` cannot resolve (contract §5).
+///
+/// License restrictions never warn here: they block export, not loading.
+pub fn unresolved_instrument_warnings(
+    project: &Project,
+    index: &SoundSourceIndex,
+) -> Vec<ValidationIssue> {
+    let mut warnings = Vec::new();
+    for (i, track) in project.tracks.iter().enumerate() {
+        let instrument_ref = &track.instrument_ref;
+        let Err(error) = index.resolve(&instrument_ref.source_id, &instrument_ref.preset) else {
+            continue;
+        };
+        warnings.push(issue(
+            "W_INSTRUMENT_UNRESOLVED",
+            format!("/tracks/{i}/instrument_ref"),
+            format!(
+                "instrument '{}:{}' unresolved: {}",
+                instrument_ref.source_id, instrument_ref.preset, error.message
+            ),
+            "安装该音源，或把 instrument_ref 改成已安装音源中的 preset；该轨会静音，工程仍可载入。",
+        ));
+    }
+    warnings
 }
 
 fn validator() -> &'static jsonschema::Validator {
