@@ -19,8 +19,9 @@ pub use project::{
 pub use provider::{Handle, PresetInfo, ProviderError, SoundSourceProvider};
 pub use save::{save_project_json, write_atomically, SaveError};
 pub use sound_source::{
-    export_blocked_by_license, unresolved_instrument_warnings, validate_sound_source,
-    ResolvedInstrument, SoundSourceIndex,
+    builtin_sound_sources, export_blocked_by_license, unresolved_instrument_warnings,
+    validate_project_with_sources, validate_sound_source, ResolvedInstrument, SoundSourceIndex,
+    BUILTIN_SYNTH_MANIFEST,
 };
 pub use synth::BuiltinSynth;
 pub use validation::{validate_document, ValidationIssue, ValidationReport, SCHEMA_JSON};

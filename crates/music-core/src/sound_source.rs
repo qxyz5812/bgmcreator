@@ -21,11 +21,59 @@ use jsonschema::error::ValidationErrorKind;
 use jsonschema::ValidationError;
 use serde_json::Value;
 
+use crate::document::ProjectDocument;
 use crate::project::Project;
-use crate::validation::{ValidationIssue, ValidationReport};
+use crate::validation::{validate_document, ValidationIssue, ValidationReport};
 
 /// The SoundSource schema, embedded so the validator can never drift from the contract.
 const SOUND_SOURCE_SCHEMA_JSON: &str = include_str!("../../../schemas/sound-source.schema.json");
+
+/// The built-in 8-bit synth manifest (`docs/contracts/sound-source.md` §8.2).
+pub const BUILTIN_SYNTH_MANIFEST: &str = r#"{
+  "manifest_version": "1.0",
+  "id": "synth_8bit",
+  "name": "Built-in 8-bit Synth",
+  "version": "0.1.0",
+  "type": "synth",
+  "license": {
+    "name": "Project license (TBD)"
+  },
+  "commercial_use": "allowed",
+  "path": "",
+  "presets": [
+    { "id": "square_lead", "name": "Square Lead", "tags": ["lead"] },
+    { "id": "triangle_bass", "name": "Triangle Bass", "tags": ["bass"] },
+    { "id": "noise_perc", "name": "Noise Percussion", "tags": ["percussion"] }
+  ],
+  "default_preset": "square_lead",
+  "role_defaults": {
+    "melody": "square_lead",
+    "bass": "triangle_bass",
+    "percussion": "noise_perc"
+  },
+  "capabilities": {
+    "polyphony": 16,
+    "sample_rate": 48000,
+    "channels": 2,
+    "effects": []
+  },
+  "description": "Square/triangle/noise voices implemented in Rust."
+}"#;
+
+/// Index containing the built-in sound sources (currently `synth_8bit`, §8.2).
+///
+/// The embedded manifest must always be valid; a violation is a build/program bug and
+/// panics here rather than silently dropping the built-in source.
+pub fn builtin_sound_sources() -> SoundSourceIndex {
+    let manifest: Value = serde_json::from_str(BUILTIN_SYNTH_MANIFEST)
+        .expect("embedded built-in synth manifest is valid JSON");
+    let (index, issues) = SoundSourceIndex::from_manifests(&[manifest]);
+    assert!(
+        issues.is_empty(),
+        "embedded built-in synth manifest must be valid: {issues:?}"
+    );
+    index
+}
 
 /// Validate one parsed SoundSource manifest. Never panics on malformed input.
 pub fn validate_sound_source(value: &Value) -> ValidationReport {
@@ -246,6 +294,25 @@ pub fn unresolved_instrument_warnings(
         ));
     }
     warnings
+}
+
+/// `validate_document` plus `W_INSTRUMENT_UNRESOLVED` warnings for uninstalled sources
+/// and missing presets (contract §5).
+///
+/// Warnings are appended after the document's own warnings; `valid`/`errors` are exactly
+/// what `validate_document` reports. A document that does not parse as a `Project` (non
+/// object, shape-invalid) keeps the `validate_document` result unchanged.
+pub fn validate_project_with_sources(
+    document: &Value,
+    sources: &SoundSourceIndex,
+) -> ValidationReport {
+    let mut report = validate_document(document);
+    if let Ok(project) = ProjectDocument::from_value(document.clone()).project() {
+        report
+            .warnings
+            .extend(unresolved_instrument_warnings(&project, sources));
+    }
+    report
 }
 
 fn validator() -> &'static jsonschema::Validator {
