@@ -284,7 +284,7 @@ export function App() {
           return;
         }
       }
-      setStatus(`Rendering stems 0/${project.tracks.length}…`);
+      setStatus("Rendering stems…");
       // Let the disabled buttons and status paint before the offline render blocks.
       await new Promise((resolve) => setTimeout(resolve, 0));
       editorRef.current?.stop();
@@ -392,7 +392,7 @@ export function App() {
           <button
             onClick={() => void exportStemPackage()}
             disabled={exporting || busy || !parsed.project}
-            title="Stems keep unit track gain; mixer gain is in the manifest default_volume (apply once). Stems ignore mute/solo and the current session mix. Import the adaptive manifest in Godot."
+            title="Ungrouped stems keep unit track gain and put mixer gain in the manifest default_volume (apply once). Grouped stems (track.stem_id) bake each track's gain into the WAV and use default_volume = 1.0. Stems ignore mute/solo and the current session mix. Import the adaptive manifest in Godot."
           >
             {exporting ? "Exporting…" : "Export Stems"}
           </button>

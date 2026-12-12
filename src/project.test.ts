@@ -58,4 +58,41 @@ describe("parseProject", () => {
     expect(parseProject(JSON.stringify({ ...demo, sections: undefined })).project?.sections).toBeUndefined();
     expect(parseProject(JSON.stringify({ ...demo, sections: "nope" })).project?.sections).toBeUndefined();
   });
+
+  it("parses track.stem_id and adaptive.stems id/name pairs", () => {
+    const text = JSON.stringify({
+      ...demo,
+      adaptive: { stems: [{ id: "stem_low", name: "Low layer" }] },
+      tracks: demo.tracks.map((track, index) =>
+        index === 0 ? { ...track, stem_id: "stem_low" } : track,
+      ),
+    });
+    const { project, error } = parseProject(text);
+    expect(error).toBeNull();
+    expect(project?.tracks[0].stem_id).toBe("stem_low");
+    expect(project?.tracks[1].stem_id).toBeUndefined();
+    expect(project?.adaptive).toEqual({ stems: [{ id: "stem_low", name: "Low layer" }] });
+  });
+
+  it("skips bad stem entries and non-string stem_ids without failing", () => {
+    const text = JSON.stringify({
+      ...demo,
+      adaptive: {
+        stems: [{ id: "stem_a", name: "A" }, { id: 1, name: "B" }, { id: "stem_c" }, null, "x"],
+      },
+      tracks: demo.tracks.map((track, index) =>
+        index === 0 ? { ...track, stem_id: 42 } : track,
+      ),
+    });
+    const { project, error } = parseProject(text);
+    expect(error).toBeNull();
+    expect(project?.tracks[0].stem_id).toBeUndefined();
+    expect(project?.adaptive).toEqual({ stems: [{ id: "stem_a", name: "A" }] });
+  });
+
+  it("leaves adaptive undefined when the block is missing, not an object, or has no stems array", () => {
+    expect(parseProject(JSON.stringify({ ...demo, adaptive: undefined })).project?.adaptive).toBeUndefined();
+    expect(parseProject(JSON.stringify({ ...demo, adaptive: "nope" })).project?.adaptive).toBeUndefined();
+    expect(parseProject(JSON.stringify({ ...demo, adaptive: { stems: "nope" } })).project?.adaptive).toBeUndefined();
+  });
 });
