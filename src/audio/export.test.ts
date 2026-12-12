@@ -272,6 +272,26 @@ const groupedDemo = (): ProjectView => ({
   ),
 });
 
+const segmentA = { id: "seg_a", name: "Theme A", start_tick: 0, end_tick: 3840, section_id: "sec_a" };
+const segmentB = { id: "seg_b", name: "Theme A'", start_tick: 3840, end_tick: 7680, section_id: "sec_b" };
+const parameterIntensity = { id: "param_intensity", name: "intensity", min: 0, max: 1, default: 0 };
+const transitionAB = {
+  id: "tr_a_b",
+  from_segment_id: "seg_a",
+  to_segment_id: "seg_b",
+  kind: "crossfade",
+  duration_ticks: 960,
+};
+
+const demoWithBlocks = (): ProjectView => ({
+  ...demoProject,
+  adaptive: {
+    segments: [segmentA, segmentB],
+    parameters: [parameterIntensity],
+    transitions: [transitionAB],
+  },
+});
+
 /** A project with `outputs` stems: one two-track group plus `outputs - 1` single tracks. */
 const projectWithOutputStemCount = (outputs: number): ProjectView => {
   const [track] = demoProject.tracks;
@@ -566,6 +586,200 @@ describe("buildAdaptiveManifest", () => {
       ),
     };
     expect(() => buildAdaptiveManifest(broken)).toThrow(/Invalid track id/);
+  });
+});
+
+describe("v1.2 adaptive blocks", () => {
+  it("maps ticks to seconds in project order for segments, parameters and transitions", () => {
+    const manifest = buildAdaptiveManifest(demoWithBlocks(), {
+      createdAt: "2026-12-08T12:00:00.000Z",
+    });
+
+    expect(manifest.format_version).toBe("1.2");
+    expect(manifest.segments).toEqual([
+      {
+        id: "seg_a",
+        name: "Theme A",
+        start_tick: 0,
+        end_tick: 3840,
+        start_seconds: 0,
+        end_seconds: 5,
+        section_id: "sec_a",
+      },
+      {
+        id: "seg_b",
+        name: "Theme A'",
+        start_tick: 3840,
+        end_tick: 7680,
+        start_seconds: 5,
+        end_seconds: 10,
+        section_id: "sec_b",
+      },
+    ]);
+    expect(manifest.parameters).toEqual([parameterIntensity]);
+    expect(manifest.transitions).toEqual([
+      {
+        id: "tr_a_b",
+        from_segment_id: "seg_a",
+        to_segment_id: "seg_b",
+        kind: "crossfade",
+        duration_ticks: 960,
+        duration_seconds: 1.25,
+      },
+    ]);
+  });
+
+  it("passes a dangling section_id through and omits a missing one without failing", () => {
+    const manifest = buildAdaptiveManifest({
+      ...demoProject,
+      adaptive: {
+        segments: [
+          { id: "seg_x", name: "X", start_tick: 0, end_tick: 7680, section_id: "sec_missing" },
+          { id: "seg_y", name: "Y", start_tick: 0, end_tick: 3840 },
+        ],
+      },
+    });
+    expect(manifest.segments?.[0].section_id).toBe("sec_missing");
+    expect(manifest.segments?.[1]).not.toHaveProperty("section_id");
+  });
+
+  it.each([
+    ["segments", { segments: [segmentA, segmentB] }],
+    ["parameters", { parameters: [parameterIntensity] }],
+    ["transitions", { segments: [segmentA], transitions: [{ ...transitionAB, to_segment_id: "seg_a" }] }],
+    [
+      "all three blocks",
+      { segments: [segmentA, segmentB], parameters: [parameterIntensity], transitions: [transitionAB] },
+    ],
+  ])("bumps format_version to 1.2 for non-empty %s", (_label, adaptive) => {
+    const manifest = buildAdaptiveManifest({ ...demoProject, adaptive });
+    expect(manifest.format_version).toBe("1.2");
+  });
+
+  it("treats empty arrays as absent: no new fields and version stays 1.0", () => {
+    const manifest = buildAdaptiveManifest({
+      ...demoProject,
+      adaptive: { segments: [], parameters: [], transitions: [] },
+    });
+    expect(manifest.format_version).toBe("1.0");
+    expect(manifest).not.toHaveProperty("segments");
+    expect(manifest).not.toHaveProperty("parameters");
+    expect(manifest).not.toHaveProperty("transitions");
+  });
+
+  it("keeps 1.1 for grouped stems when the v1.2 blocks are empty", () => {
+    const grouped = groupedDemo();
+    const manifest = buildAdaptiveManifest({
+      ...grouped,
+      adaptive: { ...grouped.adaptive, segments: [], parameters: [], transitions: [] },
+    });
+    expect(manifest.format_version).toBe("1.1");
+    expect(manifest).not.toHaveProperty("segments");
+  });
+
+  it("adds no new keys and keeps version 1.0 for a project without blocks", () => {
+    const manifest = buildAdaptiveManifest(demoProject);
+    expect(manifest.format_version).toBe("1.0");
+    expect(Object.keys(manifest).sort()).toEqual(
+      [
+        "format",
+        "format_version",
+        "project_id",
+        "project_schema_version",
+        "title",
+        "tempo",
+        "ppq",
+        "time_signature",
+        "key",
+        "length_seconds",
+        "frames",
+        "sample_rate",
+        "channels",
+        "bit_depth",
+        "loop",
+        "stems",
+        "created_at",
+      ].sort(),
+    );
+  });
+
+  it("keeps every stem WAV byte-identical before and after adding blocks", async () => {
+    stubOfflineAudio();
+    try {
+      const before = await exportStems(demoProject, {});
+      const after = await exportStems(demoWithBlocks(), {});
+      expect(after.stems.map((stem) => stem.file)).toEqual(before.stems.map((stem) => stem.file));
+      after.stems.forEach((stem, index) => expect(stem.wav).toEqual(before.stems[index].wav));
+      expect(after.manifest.format_version).toBe("1.2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("fails on a parser-marked invalid block before rendering", async () => {
+    stubOfflineAudio();
+    try {
+      const broken = parseProject(JSON.stringify({ ...demo, adaptive: { segments: "nope" } })).project;
+      if (!broken) throw new Error("demo fixture must parse");
+      expect(broken.adaptive?.invalid).toBeTruthy();
+      await expect(exportStems(broken, {})).rejects.toThrow(/adaptive\.segments must be an array/);
+      expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  const failCases: Array<[string, ProjectView["adaptive"], RegExp]> = [
+    ["a duplicate segment id", { segments: [segmentA, { ...segmentA, name: "dup" }] }, /Duplicate adaptive segment id/],
+    ["an illegal segment id", { segments: [{ ...segmentA, id: "seg/a" }] }, /adaptive\.segments\[0\].*id must be/],
+    ["an empty segment name", { segments: [{ ...segmentA, name: "" }] }, /name must be 1-120 characters/],
+    [
+      "an over-long segment name",
+      { segments: [{ ...segmentA, name: "n".repeat(121) }] },
+      /name must be 1-120 characters/,
+    ],
+    ["a segment past the song", { segments: [{ ...segmentA, end_tick: 99999 }] }, /start_tick < end_tick <= length_ticks/],
+    [
+      "an empty segment range",
+      { segments: [{ ...segmentA, start_tick: 3840, end_tick: 3840 }] },
+      /start_tick < end_tick <= length_ticks/,
+    ],
+    [
+      "a non-finite parameter",
+      { parameters: [{ ...parameterIntensity, max: Infinity }] },
+      /min\/max\/default must be finite/,
+    ],
+    ["min above default", { parameters: [{ ...parameterIntensity, min: 1, default: 0 }] }, /min <= default <= max/],
+    [
+      "a dangling transition reference",
+      { segments: [segmentA], transitions: [{ ...transitionAB, to_segment_id: "seg_missing" }] },
+      /to_segment_id "seg_missing" does not match/,
+    ],
+    ["transitions without segments", { transitions: [transitionAB] }, /transitions requires adaptive\.segments/],
+    [
+      "an over-long transition kind",
+      { segments: [segmentA], transitions: [{ ...transitionAB, to_segment_id: "seg_a", kind: "k".repeat(33) }] },
+      /kind must be 1-32 characters/,
+    ],
+    [
+      "a negative transition duration",
+      { segments: [segmentA], transitions: [{ ...transitionAB, to_segment_id: "seg_a", duration_ticks: -1 }] },
+      /duration_ticks must be a non-negative integer/,
+    ],
+    [
+      "a non-integer transition duration",
+      { segments: [segmentA], transitions: [{ ...transitionAB, to_segment_id: "seg_a", duration_ticks: 1.5 }] },
+      /duration_ticks must be a non-negative integer/,
+    ],
+  ];
+  it.each(failCases)("fails on %s before rendering", async (_label, adaptive, pattern) => {
+    stubOfflineAudio();
+    try {
+      await expect(exportStems({ ...demoProject, adaptive }, {})).rejects.toThrow(pattern);
+      expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

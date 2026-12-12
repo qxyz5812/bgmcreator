@@ -28,8 +28,39 @@ export type Track = {
   notes: Note[];
 };
 
+export type AdaptiveSegmentView = {
+  id: string;
+  name: string;
+  start_tick: number;
+  end_tick: number;
+  section_id?: string;
+};
+
+export type AdaptiveParameterView = {
+  id: string;
+  name: string;
+  min: number;
+  max: number;
+  default: number;
+};
+
+export type AdaptiveTransitionView = {
+  id: string;
+  from_segment_id: string;
+  to_segment_id: string;
+  kind: string;
+  duration_ticks: number;
+};
+
 /** Only the adaptive fields the stem exporter reads; other blocks stay in the raw JSON. */
-export type AdaptiveView = { stems?: Array<{ id: string; name: string }> };
+export type AdaptiveView = {
+  stems?: Array<{ id: string; name: string }>;
+  segments?: AdaptiveSegmentView[];
+  parameters?: AdaptiveParameterView[];
+  transitions?: AdaptiveTransitionView[];
+  /** Set when a v1.2 block cannot be represented; the exporter fails on it instead of dropping it. */
+  invalid?: string;
+};
 
 /** Only what MIDI section markers need; other section fields stay in the raw JSON. */
 export type SectionView = { name: string; start_tick: number };
@@ -70,6 +101,93 @@ function stringField(record: Record<string, unknown>, key: string): string | nul
 function numberField(record: Record<string, unknown>, key: string): number | null {
   const value = record[key];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function integerField(record: Record<string, unknown>, key: string): number | null {
+  const value = record[key];
+  return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
+type BlockResult<T> = { value?: T[]; error?: string };
+
+/**
+ * Parse one optional v1.2 array block without dropping anything: a malformed block or
+ * entry becomes a readable `error` (block, index, field) the exporter turns into a failure.
+ */
+function parseSegmentBlock(raw: unknown): BlockResult<AdaptiveSegmentView> {
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw)) return { error: "adaptive.segments must be an array." };
+  const segments: AdaptiveSegmentView[] = [];
+  for (const [index, entry] of raw.entries()) {
+    if (!isRecord(entry)) return { error: `adaptive.segments[${index}] must be an object.` };
+    const id = stringField(entry, "id");
+    if (id === null) return { error: `adaptive.segments[${index}]: "id" must be a string.` };
+    const label = `adaptive.segments[${index}] (id "${id}")`;
+    const name = stringField(entry, "name");
+    if (name === null) return { error: `${label}: "name" must be a string.` };
+    const start = integerField(entry, "start_tick");
+    if (start === null) return { error: `${label}: "start_tick" must be an integer.` };
+    const end = integerField(entry, "end_tick");
+    if (end === null) return { error: `${label}: "end_tick" must be an integer.` };
+    const sectionId = entry["section_id"];
+    if (sectionId !== undefined && typeof sectionId !== "string") {
+      return { error: `${label}: "section_id" must be a string.` };
+    }
+    const segment: AdaptiveSegmentView = { id, name, start_tick: start, end_tick: end };
+    if (sectionId !== undefined) segment.section_id = sectionId;
+    segments.push(segment);
+  }
+  return { value: segments };
+}
+
+function parseParameterBlock(raw: unknown): BlockResult<AdaptiveParameterView> {
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw)) return { error: "adaptive.parameters must be an array." };
+  const parameters: AdaptiveParameterView[] = [];
+  for (const [index, entry] of raw.entries()) {
+    if (!isRecord(entry)) return { error: `adaptive.parameters[${index}] must be an object.` };
+    const id = stringField(entry, "id");
+    if (id === null) return { error: `adaptive.parameters[${index}]: "id" must be a string.` };
+    const label = `adaptive.parameters[${index}] (id "${id}")`;
+    const name = stringField(entry, "name");
+    if (name === null) return { error: `${label}: "name" must be a string.` };
+    const min = numberField(entry, "min");
+    if (min === null) return { error: `${label}: "min" must be a finite number.` };
+    const max = numberField(entry, "max");
+    if (max === null) return { error: `${label}: "max" must be a finite number.` };
+    const defaultValue = numberField(entry, "default");
+    if (defaultValue === null) return { error: `${label}: "default" must be a finite number.` };
+    parameters.push({ id, name, min, max, default: defaultValue });
+  }
+  return { value: parameters };
+}
+
+function parseTransitionBlock(raw: unknown): BlockResult<AdaptiveTransitionView> {
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw)) return { error: "adaptive.transitions must be an array." };
+  const transitions: AdaptiveTransitionView[] = [];
+  for (const [index, entry] of raw.entries()) {
+    if (!isRecord(entry)) return { error: `adaptive.transitions[${index}] must be an object.` };
+    const id = stringField(entry, "id");
+    if (id === null) return { error: `adaptive.transitions[${index}]: "id" must be a string.` };
+    const label = `adaptive.transitions[${index}] (id "${id}")`;
+    const from = stringField(entry, "from_segment_id");
+    if (from === null) return { error: `${label}: "from_segment_id" must be a string.` };
+    const to = stringField(entry, "to_segment_id");
+    if (to === null) return { error: `${label}: "to_segment_id" must be a string.` };
+    const kind = stringField(entry, "kind");
+    if (kind === null) return { error: `${label}: "kind" must be a string.` };
+    const duration = integerField(entry, "duration_ticks");
+    if (duration === null) return { error: `${label}: "duration_ticks" must be an integer.` };
+    transitions.push({
+      id,
+      from_segment_id: from,
+      to_segment_id: to,
+      kind,
+      duration_ticks: duration,
+    });
+  }
+  return { value: transitions };
 }
 
 function parseTrack(value: unknown): Track | null {
@@ -220,8 +338,11 @@ export function parseProject(text: string): ParsedProject {
   const style = stringField(metadata, "style");
   if (style) project.metadata.style = style;
   // Stem grouping only needs id/name; bad entries are skipped, not fatal.
+  // v1.2 blocks must not lose data: a malformed block/entry becomes `invalid` and the
+  // exporter fails on it rather than treating it as absent (adaptive-package.md §6.22).
   const adaptive = value["adaptive"];
   if (isRecord(adaptive)) {
+    const view: AdaptiveView = {};
     const stems = adaptive["stems"];
     if (Array.isArray(stems)) {
       const parsedStems: Array<{ id: string; name: string }> = [];
@@ -231,8 +352,20 @@ export function parseProject(text: string): ParsedProject {
         const name = stringField(raw, "name");
         if (id !== null && name !== null) parsedStems.push({ id, name });
       }
-      project.adaptive = { stems: parsedStems };
+      view.stems = parsedStems;
     }
+    let invalid: string | undefined;
+    const segments = parseSegmentBlock(adaptive["segments"]);
+    if (segments.value) view.segments = segments.value;
+    invalid ??= segments.error;
+    const parameters = parseParameterBlock(adaptive["parameters"]);
+    if (parameters.value) view.parameters = parameters.value;
+    invalid ??= parameters.error;
+    const transitions = parseTransitionBlock(adaptive["transitions"]);
+    if (transitions.value) view.transitions = transitions.value;
+    invalid ??= transitions.error;
+    if (invalid !== undefined) view.invalid = invalid;
+    if (Object.keys(view).length > 0) project.adaptive = view;
   }
   // Section markers only need name/start_tick; bad entries are skipped, not fatal.
   const sections = value["sections"];

@@ -95,4 +95,92 @@ describe("parseProject", () => {
     expect(parseProject(JSON.stringify({ ...demo, adaptive: "nope" })).project?.adaptive).toBeUndefined();
     expect(parseProject(JSON.stringify({ ...demo, adaptive: { stems: "nope" } })).project?.adaptive).toBeUndefined();
   });
+
+  it("parses v1.2 segments/parameters/transitions and preserves section_id only when present", () => {
+    const { project, error } = parseProject(
+      JSON.stringify({
+        ...demo,
+        adaptive: {
+          segments: [
+            { id: "seg_a", name: "Theme A", start_tick: 0, end_tick: 3840, section_id: "sec_a" },
+            { id: "seg_b", name: "Theme A'", start_tick: 3840, end_tick: 7680 },
+          ],
+          parameters: [{ id: "param_intensity", name: "intensity", min: 0, max: 1, default: 0 }],
+          transitions: [
+            {
+              id: "tr_a_b",
+              from_segment_id: "seg_a",
+              to_segment_id: "seg_b",
+              kind: "crossfade",
+              duration_ticks: 960,
+            },
+          ],
+        },
+      }),
+    );
+    expect(error).toBeNull();
+    expect(project?.adaptive).toEqual({
+      segments: [
+        { id: "seg_a", name: "Theme A", start_tick: 0, end_tick: 3840, section_id: "sec_a" },
+        { id: "seg_b", name: "Theme A'", start_tick: 3840, end_tick: 7680 },
+      ],
+      parameters: [{ id: "param_intensity", name: "intensity", min: 0, max: 1, default: 0 }],
+      transitions: [
+        {
+          id: "tr_a_b",
+          from_segment_id: "seg_a",
+          to_segment_id: "seg_b",
+          kind: "crossfade",
+          duration_ticks: 960,
+        },
+      ],
+    });
+  });
+
+  it("records empty v1.2 arrays so the exporter can treat them as absent", () => {
+    const { project } = parseProject(
+      JSON.stringify({ ...demo, adaptive: { segments: [], parameters: [], transitions: [] } }),
+    );
+    expect(project?.adaptive).toEqual({ segments: [], parameters: [], transitions: [] });
+    expect(project?.adaptive?.invalid).toBeUndefined();
+  });
+
+  it.each([
+    ["a non-array block", { segments: "nope" }, /adaptive\.segments must be an array/],
+    ["a non-object entry", { segments: [null] }, /adaptive\.segments\[0\] must be an object/],
+    [
+      "a missing required field",
+      { parameters: [{ id: "p", name: "value", min: 0, max: 1 }] },
+      /adaptive\.parameters\[0\] \(id "p"\): "default" must be a finite number/,
+    ],
+    [
+      "a non-integer segment tick",
+      { segments: [{ id: "seg", name: "S", start_tick: 0.5, end_tick: 10 }] },
+      /adaptive\.segments\[0\] \(id "seg"\): "start_tick" must be an integer/,
+    ],
+    [
+      "a non-string section_id",
+      { segments: [{ id: "seg", name: "S", start_tick: 0, end_tick: 10, section_id: 7 }] },
+      /adaptive\.segments\[0\] \(id "seg"\): "section_id" must be a string/,
+    ],
+    [
+      "a non-integer transition duration",
+      {
+        transitions: [
+          {
+            id: "tr",
+            from_segment_id: "seg",
+            to_segment_id: "seg",
+            kind: "cut",
+            duration_ticks: 1.5,
+          },
+        ],
+      },
+      /adaptive\.transitions\[0\] \(id "tr"\): "duration_ticks" must be an integer/,
+    ],
+  ])("marks adaptive invalid for %s without crashing", (_label, adaptive, pattern) => {
+    const { project, error } = parseProject(JSON.stringify({ ...demo, adaptive }));
+    expect(error).toBeNull();
+    expect(project?.adaptive?.invalid).toMatch(pattern);
+  });
 });
