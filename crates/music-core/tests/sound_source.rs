@@ -1,8 +1,9 @@
 use music_core::{
-    builtin_sound_sources, export_blocked_by_license, unresolved_instrument_warnings,
-    unresolved_instrument_warnings_with_providers, validate_document,
-    validate_project_with_available_sources, validate_project_with_sources, validate_sound_source,
-    Project, SoundSourceIndex, ValidationIssue, ValidationReport, BUILTIN_SYNTH_MANIFEST,
+    app_sound_sources, builtin_sound_sources, export_blocked_by_license,
+    unresolved_instrument_warnings, unresolved_instrument_warnings_with_providers,
+    validate_document, validate_project_with_available_sources, validate_project_with_sources,
+    validate_sound_source, Project, SoundSourceIndex, ValidationIssue, ValidationReport,
+    BUILTIN_SYNTH_MANIFEST,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -844,4 +845,104 @@ fn from_directory_empty_directory_yields_empty_index() {
     let (index, issues) = SoundSourceIndex::from_directory(dir.path());
     assert!(issues.is_empty(), "got {issues:?}");
     assert!(index.resolve("synth_8bit", "square_lead").is_err());
+}
+
+#[test]
+fn app_sound_sources_merges_directory_after_builtins() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    write_source(dir.path(), "sf2.source.json", &sf2());
+
+    let (index, issues) = app_sound_sources(Some(dir.path()));
+    assert!(issues.is_empty(), "got {issues:?}");
+    assert!(index.resolve("sf2_gm_basic", "flute").is_ok());
+    assert!(index.resolve("synth_8bit", "square_lead").is_ok());
+
+    // Summaries are id-sorted and expose only the UI fields.
+    let summaries = index.summaries();
+    let ids: Vec<&str> = summaries
+        .iter()
+        .map(|summary| summary.id.as_str())
+        .collect();
+    assert_eq!(ids, ["sf2_gm_basic", "synth_8bit"]);
+
+    let synth = summaries
+        .iter()
+        .find(|summary| summary.id == "synth_8bit")
+        .expect("built-in synth is summarized");
+    assert_eq!(synth.name, "Built-in 8-bit Synth");
+    assert_eq!(synth.source_type, "synth");
+    assert_eq!(synth.commercial_use, "allowed");
+    let preset_ids: Vec<&str> = synth
+        .presets
+        .iter()
+        .map(|preset| preset.id.as_str())
+        .collect();
+    assert_eq!(preset_ids, ["noise_perc", "square_lead", "triangle_bass"]);
+
+    // Serialized summary carries no manifest content beyond the allowed fields.
+    let json = serde_json::to_value(&summaries).expect("summaries serialize");
+    let synth_json = &json[1];
+    for field in ["id", "name", "type", "commercial_use", "presets"] {
+        assert!(
+            synth_json.get(field).is_some(),
+            "missing {field}: {synth_json}"
+        );
+    }
+    assert!(synth_json.get("path").is_none());
+    assert!(synth_json.get("license").is_none());
+}
+
+#[test]
+fn app_sound_sources_keeps_builtin_on_duplicate_id() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut duplicate = synth();
+    duplicate["presets"] = json!([{ "id": "other_lead", "name": "Other Lead" }]);
+    duplicate["default_preset"] = json!("other_lead");
+    duplicate["role_defaults"] = json!({ "melody": "other_lead" });
+    write_source(dir.path(), "dup.source.json", &duplicate);
+
+    let (index, issues) = app_sound_sources(Some(dir.path()));
+    assert_eq!(issues.len(), 1, "got {issues:?}");
+    assert_eq!(issues[0].code, "E_FORMAT_UNSUPPORTED");
+    assert!(issues[0].message.contains("synth_8bit"));
+    assert!(issues[0].message.contains("dup.source.json"));
+
+    // The built-in manifest is kept: its preset resolves, the directory one does not.
+    assert!(index.resolve("synth_8bit", "square_lead").is_ok());
+    assert!(index.resolve("synth_8bit", "other_lead").is_err());
+    assert_eq!(
+        index
+            .summaries()
+            .iter()
+            .filter(|summary| summary.id == "synth_8bit")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn app_sound_sources_missing_or_none_directory_keeps_only_builtins() {
+    let dir = tempfile::tempdir().expect("temp dir");
+
+    let (missing, missing_issues) = app_sound_sources(Some(&dir.path().join("does_not_exist")));
+    assert!(missing_issues.is_empty(), "got {missing_issues:?}");
+    assert_eq!(missing.summaries().len(), 1);
+    assert!(missing.resolve("synth_8bit", "square_lead").is_ok());
+
+    let (none, none_issues) = app_sound_sources(None);
+    assert!(none_issues.is_empty(), "got {none_issues:?}");
+    assert_eq!(none.summaries().len(), 1);
+    assert!(none.resolve("synth_8bit", "square_lead").is_ok());
+}
+
+#[test]
+fn app_sound_sources_reports_bad_directory_files_and_keeps_builtins() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("broken.source.json"), "{ not json").expect("write broken");
+
+    let (index, issues) = app_sound_sources(Some(dir.path()));
+    assert_eq!(issues.len(), 1, "got {issues:?}");
+    assert_eq!(issues[0].code, "E_FORMAT_UNSUPPORTED");
+    assert!(issues[0].message.contains("broken.source.json"));
+    assert!(index.resolve("synth_8bit", "square_lead").is_ok());
 }

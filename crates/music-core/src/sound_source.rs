@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::ValidationError;
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::document::ProjectDocument;
@@ -77,6 +78,24 @@ pub fn builtin_sound_sources() -> SoundSourceIndex {
     index
 }
 
+/// Built-in sources plus every valid manifest in the app's `sound-sources` directory.
+///
+/// Built-ins win on a duplicate `id`; the colliding directory manifest is reported as
+/// `E_FORMAT_UNSUPPORTED` with its file name. `None` (or a missing directory) yields only
+/// the built-in sources with no issues.
+pub fn app_sound_sources(dir: Option<&Path>) -> (SoundSourceIndex, Vec<ValidationIssue>) {
+    let mut index = builtin_sound_sources();
+    let mut issues = Vec::new();
+    if let Some(dir) = dir {
+        let (manifests, mut file_issues) = read_directory_manifests(dir);
+        issues.append(&mut file_issues);
+        for (name, manifest) in manifests {
+            index.insert_from_file(&name, &manifest, &mut issues);
+        }
+    }
+    (index, issues)
+}
+
 /// Validate one parsed SoundSource manifest. Never panics on malformed input.
 pub fn validate_sound_source(value: &Value) -> ValidationReport {
     let mut ctx = Context {
@@ -121,6 +140,27 @@ pub struct ResolvedInstrument {
     pub license_name: String,
     /// `allowed` / `not_allowed` / `unknown`, exactly as written in the manifest.
     pub commercial_use: String,
+}
+
+/// Minimal, read-only view of one installed source for the UI (contract §3/§5).
+///
+/// Exposes only the manifest fields the sound-source panel needs; no file paths or other
+/// manifest content leaks to the frontend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SoundSourceSummary {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub source_type: String,
+    pub commercial_use: String,
+    pub presets: Vec<SoundSourcePresetSummary>,
+}
+
+/// One preset inside a [`SoundSourceSummary`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SoundSourcePresetSummary {
+    pub id: String,
+    pub name: String,
 }
 
 /// In-memory index of validated SoundSource manifests, keyed by `source_id` (contract §5).
@@ -174,118 +214,39 @@ impl SoundSourceIndex {
     /// (never the absolute path). A missing directory is the normal first-run state and
     /// yields an empty index with no issues.
     pub fn from_directory(dir: &Path) -> (Self, Vec<ValidationIssue>) {
+        let (manifests, mut issues) = read_directory_manifests(dir);
         let mut index = Self {
             sources: HashMap::new(),
         };
-        let mut issues = Vec::new();
-
-        let entries = match fs::read_dir(dir) {
-            Ok(entries) => entries,
-            // No directory yet is expected before the first source is installed.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return (index, issues);
-            }
-            Err(error) => {
-                issues.push(issue(
-                    "E_LOAD_FAILED",
-                    "",
-                    format!("failed to read sound source directory: {error}"),
-                    "确认音源目录存在且可读；目录不可读时其下的音源全部不可用。",
-                ));
-                return (index, issues);
-            }
-        };
-
-        let mut files: Vec<(String, PathBuf)> = Vec::new();
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    issues.push(issue(
-                        "E_LOAD_FAILED",
-                        "",
-                        format!("failed to read a directory entry: {error}"),
-                        "确认音源目录可读；读取失败的条目会被跳过。",
-                    ));
-                    continue;
-                }
-            };
-            let is_file = entry
-                .file_type()
-                .map(|kind| kind.is_file())
-                .unwrap_or(false);
-            if !is_file {
-                continue;
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if name.ends_with(".source.json") {
-                files.push((name, entry.path()));
-            }
-        }
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-
-        for (name, path) in files {
-            let text = match fs::read_to_string(&path) {
-                Ok(text) => text,
-                Err(error) => {
-                    issues.push(issue(
-                        "E_LOAD_FAILED",
-                        "",
-                        format!("failed to read sound source '{name}': {error}"),
-                        "确认文件存在且为 UTF-8 文本；读失败的音源不会进入索引。",
-                    ));
-                    continue;
-                }
-            };
-            let manifest: Value = match serde_json::from_str(&text) {
-                Ok(value) => value,
-                Err(error) => {
-                    issues.push(issue(
-                        "E_FORMAT_UNSUPPORTED",
-                        "",
-                        format!("sound source '{name}' is not valid JSON: {error}"),
-                        "修复 JSON 语法；损坏的 manifest 不会进入索引。",
-                    ));
-                    continue;
-                }
-            };
-            let report = validate_sound_source(&manifest);
-            if !report.valid {
-                // Keep the primary validation code (e.g. `E_LICENSE_MISSING`), one issue per file.
-                let first = report.errors.first();
-                let code = first
-                    .map(|error| error.code.as_str())
-                    .unwrap_or("E_FORMAT_UNSUPPORTED");
-                let detail = first
-                    .map(|error| error.message.as_str())
-                    .unwrap_or("invalid manifest");
-                issues.push(issue(
-                    code,
-                    "",
-                    format!("sound source '{name}' is invalid: {detail}"),
-                    "按 docs/contracts/sound-source.md §3 修复该 manifest；无效的音源不会进入索引。",
-                ));
-                continue;
-            }
-            let Some(id) = manifest.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            if index.sources.contains_key(id) {
-                issues.push(issue(
-                    "E_FORMAT_UNSUPPORTED",
-                    "/id",
-                    format!("duplicate sound source id '{id}' (in '{name}')"),
-                    "source_id 必须全局唯一；保留第一个 manifest，重命名或移除重复项。",
-                ));
-                continue;
-            }
-            index
-                .sources
-                .insert(id.to_owned(), IndexedSource::new(&manifest));
+        for (name, manifest) in manifests {
+            index.insert_from_file(&name, &manifest, &mut issues);
         }
         (index, issues)
+    }
+
+    /// Insert one already-validated directory manifest unless its id is already indexed.
+    ///
+    /// `name` is the bare file name used in the duplicate-id message.
+    fn insert_from_file(
+        &mut self,
+        name: &str,
+        manifest: &Value,
+        issues: &mut Vec<ValidationIssue>,
+    ) {
+        let Some(id) = manifest.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        if self.sources.contains_key(id) {
+            issues.push(issue(
+                "E_FORMAT_UNSUPPORTED",
+                "/id",
+                format!("duplicate sound source id '{id}' (in '{name}')"),
+                "source_id 必须全局唯一；保留第一个 manifest，重命名或移除重复项。",
+            ));
+            return;
+        }
+        self.sources
+            .insert(id.to_owned(), IndexedSource::new(manifest));
     }
 
     /// Find `preset` inside `source_id` (contract §5). Does not mutate the index.
@@ -354,10 +315,143 @@ impl SoundSourceIndex {
         }
         Ok(resolved)
     }
+
+    /// A stable (id-sorted) summary of every indexed source, for the UI.
+    pub fn summaries(&self) -> Vec<SoundSourceSummary> {
+        let mut summaries: Vec<SoundSourceSummary> = self
+            .sources
+            .iter()
+            .map(|(id, source)| {
+                let mut presets: Vec<SoundSourcePresetSummary> = source
+                    .presets
+                    .iter()
+                    .map(|(preset_id, preset)| SoundSourcePresetSummary {
+                        id: preset_id.clone(),
+                        name: preset.name.clone(),
+                    })
+                    .collect();
+                presets.sort_by(|a, b| a.id.cmp(&b.id));
+                SoundSourceSummary {
+                    id: id.clone(),
+                    name: source.name.clone(),
+                    source_type: source.source_type.clone(),
+                    commercial_use: source.commercial_use.clone(),
+                    presets,
+                }
+            })
+            .collect();
+        summaries.sort_by(|a, b| a.id.cmp(&b.id));
+        summaries
+    }
+}
+
+/// Read, parse and validate every `*.source.json` in `dir`.
+///
+/// Returns the valid manifests paired with their bare file names (file-name order) and one
+/// issue per unreadable, unparseable or invalid file. A missing directory yields nothing.
+fn read_directory_manifests(dir: &Path) -> (Vec<(String, Value)>, Vec<ValidationIssue>) {
+    let mut manifests = Vec::new();
+    let mut issues = Vec::new();
+
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        // No directory yet is expected before the first source is installed.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (manifests, issues);
+        }
+        Err(error) => {
+            issues.push(issue(
+                "E_LOAD_FAILED",
+                "",
+                format!("failed to read sound source directory: {error}"),
+                "确认音源目录存在且可读；目录不可读时其下的音源全部不可用。",
+            ));
+            return (manifests, issues);
+        }
+    };
+
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                issues.push(issue(
+                    "E_LOAD_FAILED",
+                    "",
+                    format!("failed to read a directory entry: {error}"),
+                    "确认音源目录可读；读取失败的条目会被跳过。",
+                ));
+                continue;
+            }
+        };
+        let is_file = entry
+            .file_type()
+            .map(|kind| kind.is_file())
+            .unwrap_or(false);
+        if !is_file {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if name.ends_with(".source.json") {
+            files.push((name, entry.path()));
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (name, path) in files {
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                issues.push(issue(
+                    "E_LOAD_FAILED",
+                    "",
+                    format!("failed to read sound source '{name}': {error}"),
+                    "确认文件存在且为 UTF-8 文本；读失败的音源不会进入索引。",
+                ));
+                continue;
+            }
+        };
+        let manifest: Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                issues.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    "",
+                    format!("sound source '{name}' is not valid JSON: {error}"),
+                    "修复 JSON 语法；损坏的 manifest 不会进入索引。",
+                ));
+                continue;
+            }
+        };
+        let report = validate_sound_source(&manifest);
+        if !report.valid {
+            // Keep the primary validation code (e.g. `E_LICENSE_MISSING`), one issue per file.
+            let first = report.errors.first();
+            let code = first
+                .map(|error| error.code.as_str())
+                .unwrap_or("E_FORMAT_UNSUPPORTED");
+            let detail = first
+                .map(|error| error.message.as_str())
+                .unwrap_or("invalid manifest");
+            issues.push(issue(
+                code,
+                "",
+                format!("sound source '{name}' is invalid: {detail}"),
+                "按 docs/contracts/sound-source.md §3 修复该 manifest；无效的音源不会进入索引。",
+            ));
+            continue;
+        }
+        manifests.push((name, manifest));
+    }
+
+    (manifests, issues)
 }
 
 #[derive(Debug, Clone)]
 struct IndexedSource {
+    name: String,
     source_type: String,
     license_name: String,
     commercial_use: String,
@@ -374,6 +468,11 @@ struct IndexedPreset {
 impl IndexedSource {
     /// Read a manifest that `validate_sound_source` already accepted.
     fn new(manifest: &Value) -> Self {
+        let name = manifest
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let source_type = manifest
             .get("type")
             .and_then(Value::as_str)
@@ -416,6 +515,7 @@ impl IndexedSource {
             })
             .unwrap_or_default();
         Self {
+            name,
             source_type,
             license_name,
             commercial_use,

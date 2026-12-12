@@ -16,6 +16,7 @@ import {
   applyProjectPatch,
   fileName,
   isSafeExportName,
+  listSoundSources,
   openProjectFile,
   pickExportDirectory,
   saveProjectFile,
@@ -91,6 +92,44 @@ describe("applyProjectPatch", () => {
     core.invoke.mockResolvedValue(outcome);
 
     await expect(applyProjectPatch("{}", "{}")).resolves.toEqual(outcome);
+  });
+});
+
+describe("listSoundSources", () => {
+  it("invokes the list command and returns the payload", async () => {
+    const payload = {
+      directory: "/data/sound-sources",
+      sources: [
+        {
+          id: "synth_8bit",
+          name: "Built-in 8-bit Synth",
+          type: "synth",
+          commercial_use: "allowed",
+          presets: [{ id: "square_lead", name: "Square Lead" }],
+        },
+      ],
+      issues: [],
+    };
+    core.invoke.mockResolvedValue(payload);
+
+    await expect(listSoundSources()).resolves.toEqual(payload);
+    expect(core.invoke).toHaveBeenCalledWith("list_sound_sources");
+  });
+
+  it("degrades missing fields to empty values", async () => {
+    core.invoke.mockResolvedValue(null);
+    await expect(listSoundSources()).resolves.toEqual({
+      directory: "",
+      sources: [],
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({ directory: 3, sources: "nope", issues: null });
+    await expect(listSoundSources()).resolves.toEqual({
+      directory: "",
+      sources: [],
+      issues: [],
+    });
   });
 });
 

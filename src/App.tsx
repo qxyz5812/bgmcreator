@@ -8,6 +8,7 @@ import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
 import { createHistory, record, redo, undo } from "./history";
 import { VersionsPanel } from "./VersionsPanel";
+import { SoundSourcesPanel } from "./SoundSourcesPanel";
 import {
   applyProjectToJson,
   barTicks,
@@ -471,6 +472,8 @@ export function App() {
       )}
 
       <ValidationPanel report={report} desktop={desktop} />
+
+      <SoundSourcesPanel disabled={exporting || busy} />
 
       {parsed.project && (
         <Editor
