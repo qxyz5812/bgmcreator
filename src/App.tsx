@@ -7,6 +7,7 @@ import { exportMidi, exportProject, exportStems } from "./audio/export";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
 import { createHistory, record, redo, undo } from "./history";
+import { VersionsPanel } from "./VersionsPanel";
 import {
   applyProjectToJson,
   barTicks,
@@ -127,6 +128,10 @@ export function App() {
 
   function loadModifiedProject(text: string) {
     loadProjectText(text, "AI modification applied.", true, "record");
+  }
+
+  function restoreVersion(text: string) {
+    loadProjectText(text, "Version restored.", true, "record");
   }
 
   function applyEdit(patch: NotePatch) {
@@ -448,6 +453,11 @@ export function App() {
       <AiModifyPanel
         projectJson={jsonText}
         onLoad={loadModifiedProject}
+        disabled={exporting || busy}
+      />
+      <VersionsPanel
+        jsonText={jsonText}
+        onRestore={restoreVersion}
         disabled={exporting || busy}
       />
 
