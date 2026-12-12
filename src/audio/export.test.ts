@@ -263,6 +263,33 @@ const projectWithTrackCount = (count: number): ProjectView => {
   };
 };
 
+/** Demo with t_pad + t_bass merged into `stem_low`; t_lead stays ungrouped (contract §9.4). */
+const groupedDemo = (): ProjectView => ({
+  ...demoProject,
+  adaptive: { stems: [{ id: "stem_low", name: "Low layer" }] },
+  tracks: demoProject.tracks.map((track) =>
+    track.id === "t_lead" ? track : { ...track, stem_id: "stem_low" },
+  ),
+});
+
+/** A project with `outputs` stems: one two-track group plus `outputs - 1` single tracks. */
+const projectWithOutputStemCount = (outputs: number): ProjectView => {
+  const [track] = demoProject.tracks;
+  return {
+    ...demoProject,
+    adaptive: { stems: [{ id: "stem_group", name: "Group" }] },
+    tracks: [
+      { ...track, id: "t_group_a", stem_id: "stem_group" },
+      { ...track, id: "t_group_b", stem_id: "stem_group" },
+      ...Array.from({ length: outputs - 1 }, (_, index) => ({
+        ...track,
+        id: `t_solo_${index}`,
+        stem_id: undefined,
+      })),
+    ],
+  };
+};
+
 describe("renderProject", () => {
   beforeEach(stubOfflineAudio);
   afterEach(() => vi.unstubAllGlobals());
@@ -418,6 +445,96 @@ describe("buildAdaptiveManifest", () => {
     expect(manifest.stems.map((stem) => stem.role)).toEqual(["melody", "pad", "bass"]);
   });
 
+  it("merges tracks that share a stem_id into one grouped stem (contract §9.4)", () => {
+    const manifest = buildAdaptiveManifest(groupedDemo(), {
+      createdAt: "2026-12-08T12:00:00.000Z",
+    });
+
+    expect(manifest.format_version).toBe("1.1");
+    expect(manifest.stems.map((stem) => stem.id)).toEqual(["stem_low", "t_lead"]);
+    expect(manifest.stems.map((stem) => stem.file)).toEqual([
+      "prj_demo_001.stem.stem_low.wav",
+      "prj_demo_001.stem.t_lead.wav",
+    ]);
+    expect(manifest.stems.map((stem) => stem.name)).toEqual(["Low layer", "长笛"]);
+    expect(manifest.stems.map((stem) => stem.role)).toEqual(["pad", "melody"]);
+    expect(manifest.stems.map((stem) => stem.track_ids)).toEqual([
+      ["t_pad", "t_bass"],
+      ["t_lead"],
+    ]);
+    expect(manifest.stems[0].default_volume).toBe(1); // group gain is baked into the WAV
+    expect(manifest.stems[1].default_volume).toBeCloseTo(0.794, 3); // -2 dB
+  });
+
+  it("stays format_version 1.0 when adaptive.stems exists but no track has a stem_id", () => {
+    const manifest = buildAdaptiveManifest({
+      ...demoProject,
+      adaptive: { stems: [{ id: "stem_low", name: "Low layer" }] },
+    });
+    expect(manifest.format_version).toBe("1.0");
+    expect(manifest.stems.map((stem) => stem.id)).toEqual(["t_lead", "t_pad", "t_bass"]);
+  });
+
+  it("skips declared stems with no member tracks without failing", () => {
+    const manifest = buildAdaptiveManifest({
+      ...groupedDemo(),
+      adaptive: {
+        stems: [
+          { id: "stem_low", name: "Low layer" },
+          { id: "stem_empty", name: "Empty" },
+        ],
+      },
+    });
+    expect(manifest.format_version).toBe("1.1");
+    expect(manifest.stems.map((stem) => stem.id)).toEqual(["stem_low", "t_lead"]);
+  });
+
+  it("keeps grouped stem WAV length and smpl identical to ungrouped stems", async () => {
+    stubOfflineAudio();
+    try {
+      const result = await exportStems(groupedDemo(), {});
+      expect(result.stems).toHaveLength(2);
+      for (const stem of result.stems) {
+        expect(stem.wav.length).toBe(1764112);
+        const header = new DataView(stem.wav.buffer);
+        const smpl = 44 + header.getUint32(40, true);
+        expect(String.fromCharCode(...stem.wav.subarray(smpl, smpl + 4))).toBe("smpl");
+        expect(header.getUint32(smpl + 8 + 44, true)).toBe(0);
+        expect(header.getUint32(smpl + 8 + 48, true)).toBe(440999);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("orders grouped stems by adaptive.stems, not by track order", () => {
+    const project: ProjectView = {
+      ...demoProject,
+      adaptive: {
+        stems: [
+          { id: "stem_a", name: "A layer" },
+          { id: "stem_b", name: "B layer" },
+        ],
+      },
+      // t_lead belongs to stem_b and comes first in tracks; declaration order wins.
+      tracks: demoProject.tracks.map((track) =>
+        track.id === "t_lead"
+          ? { ...track, stem_id: "stem_b" }
+          : track.id === "t_pad"
+            ? { ...track, stem_id: "stem_a" }
+            : track,
+      ),
+    };
+
+    const manifest = buildAdaptiveManifest(project);
+    expect(manifest.stems.map((stem) => stem.id)).toEqual(["stem_a", "stem_b", "t_bass"]);
+    expect(manifest.stems.map((stem) => stem.track_ids)).toEqual([
+      ["t_pad"],
+      ["t_lead"],
+      ["t_bass"],
+    ]);
+  });
+
   it("converts each mixer gain to a 0–1 default volume", () => {
     const volumes = buildAdaptiveManifest(demoProject).stems.map((stem) => stem.default_volume);
     expect(volumes[0]).toBeCloseTo(0.794, 3); // -2 dB
@@ -536,6 +653,30 @@ describe("exportStems", () => {
     expect(stemDefaultVolume(quiet)).toBeCloseTo(0.398, 3);
   });
 
+  it("bakes grouped track gains and keeps unit gain for an ungrouped stem", async () => {
+    const result = await exportStems(groupedDemo(), {});
+    expect(FakeOfflineAudioContext.instances).toHaveLength(2);
+    const [low, lead] = FakeOfflineAudioContext.instances;
+
+    expect(result.stems.map((stem) => stem.file)).toEqual([
+      "prj_demo_001.stem.stem_low.wav",
+      "prj_demo_001.stem.t_lead.wav",
+    ]);
+    const lowGains = trackGains(low).map((gain) => gain.gain.value);
+    expect(lowGains).toHaveLength(2);
+    expect(lowGains[0]).toBeCloseTo(stemDefaultVolume(demoProject.tracks[1]), 6); // t_pad -8 dB
+    expect(lowGains[1]).toBeCloseTo(stemDefaultVolume(demoProject.tracks[2]), 6); // t_bass -4 dB
+    const leadGains = trackGains(lead);
+    expect(leadGains).toHaveLength(1);
+    expect(leadGains[0].gain.value).toBe(1); // ungrouped: gain stays in default_volume
+    for (const context of [low, lead]) expect(context.gains[0].gain.value).toBe(MASTER_GAIN);
+    // Both grouped tracks are scheduled into the same stem context.
+    expect([low, lead].map((context) => context.oscillators.length)).toEqual([9, 5]);
+    expect(result.manifest.format_version).toBe("1.1");
+    expect(result.manifest.stems[0].default_volume).toBe(1);
+    expect(result.manifest.stems[1].default_volume).toBeCloseTo(0.794, 3);
+  });
+
   it("writes the half-open manifest loop and the inclusive smpl loop to every stem", async () => {
     const result = await exportStems(demoProject, {});
 
@@ -617,6 +758,58 @@ describe("exportStems", () => {
     expect(FakeOfflineAudioContext.instances).toHaveLength(0);
   });
 
+  it("fails on a dangling stem_id without rendering", async () => {
+    const broken: ProjectView = {
+      ...demoProject,
+      adaptive: { stems: [{ id: "stem_low", name: "Low layer" }] },
+      tracks: demoProject.tracks.map((track) =>
+        track.id === "t_pad" ? { ...track, stem_id: "stem_missing" } : track,
+      ),
+    };
+    await expect(exportStems(broken, {})).rejects.toThrow(
+      /Dangling stem_id "stem_missing" on track "t_pad"/,
+    );
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("fails on duplicate adaptive stem ids without rendering", async () => {
+    const broken: ProjectView = {
+      ...demoProject,
+      adaptive: {
+        stems: [
+          { id: "stem_low", name: "Low layer" },
+          { id: "stem_low", name: "Low layer again" },
+        ],
+      },
+    };
+    await expect(exportStems(broken, {})).rejects.toThrow(/Duplicate adaptive stem id "stem_low"/);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("fails when an adaptive stem id collides with an ungrouped track id", async () => {
+    const broken: ProjectView = {
+      ...demoProject,
+      adaptive: { stems: [{ id: "t_lead", name: "Lead layer" }] },
+    };
+    await expect(exportStems(broken, {})).rejects.toThrow(/Stem id "t_lead"/);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it.each([
+    ["an illegal character", "stem/bad"],
+    ["an over-long id", "s".repeat(65)],
+  ])("fails on %s stem_id without rendering", async (_label, stemId) => {
+    const broken: ProjectView = {
+      ...demoProject,
+      adaptive: { stems: [{ id: stemId, name: "Bad layer" }] },
+      tracks: demoProject.tracks.map((track) =>
+        track.id === "t_pad" ? { ...track, stem_id: stemId } : track,
+      ),
+    };
+    await expect(exportStems(broken, {})).rejects.toThrow(/Invalid stem id/);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
   it.each([
     ["a path separator", "bad/id"],
     ["a space", "bad id"],
@@ -645,9 +838,24 @@ describe("exportStems", () => {
     expect(buildAdaptiveManifest(project).stems).toHaveLength(32);
   });
 
+  it("counts output stems, not tracks, against the 32 cap", () => {
+    // 33 tracks collapse to 32 outputs: one two-track group plus 31 single tracks.
+    const project = projectWithOutputStemCount(32);
+    const manifest = buildAdaptiveManifest(project);
+    expect(manifest.stems).toHaveLength(32);
+    expect(manifest.stems[0].track_ids).toEqual(["t_group_a", "t_group_b"]);
+  });
+
+  it("rejects 33 output stems without rendering", async () => {
+    await expect(exportStems(projectWithOutputStemCount(33), {})).rejects.toThrow(
+      /Too many output stems \(33\)/,
+    );
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
   it("rejects 33 stems without rendering", async () => {
     await expect(exportStems(projectWithTrackCount(33), {})).rejects.toThrow(
-      "Too many stems: 32 is the Godot AudioStreamSynchronized limit.",
+      /Too many output stems \(33\)/,
     );
     expect(FakeOfflineAudioContext.instances).toHaveLength(0);
   });

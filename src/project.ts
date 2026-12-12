@@ -24,8 +24,12 @@ export type Track = {
   instrument_ref: InstrumentRef;
   range?: { min_pitch: number; max_pitch: number };
   mixer?: Mixer;
+  stem_id?: string;
   notes: Note[];
 };
+
+/** Only the adaptive fields the stem exporter reads; other blocks stay in the raw JSON. */
+export type AdaptiveView = { stems?: Array<{ id: string; name: string }> };
 
 /** Only what MIDI section markers need; other section fields stay in the raw JSON. */
 export type SectionView = { name: string; start_tick: number };
@@ -42,6 +46,7 @@ export type ProjectView = {
   loop?: { start_tick: number; end_tick: number };
   sections?: SectionView[];
   metadata: { version: string; source: { kind: string }; style?: string };
+  adaptive?: AdaptiveView;
   tracks: Track[];
 };
 
@@ -97,6 +102,8 @@ function parseTrack(value: unknown): Track | null {
     const max = numberField(range, "max_pitch");
     if (min !== null && max !== null) track.range = { min_pitch: min, max_pitch: max };
   }
+  const stemId = stringField(value, "stem_id");
+  if (stemId !== null) track.stem_id = stemId;
   return track;
 }
 
@@ -212,6 +219,21 @@ export function parseProject(text: string): ParsedProject {
   }
   const style = stringField(metadata, "style");
   if (style) project.metadata.style = style;
+  // Stem grouping only needs id/name; bad entries are skipped, not fatal.
+  const adaptive = value["adaptive"];
+  if (isRecord(adaptive)) {
+    const stems = adaptive["stems"];
+    if (Array.isArray(stems)) {
+      const parsedStems: Array<{ id: string; name: string }> = [];
+      for (const raw of stems) {
+        if (!isRecord(raw)) continue;
+        const id = stringField(raw, "id");
+        const name = stringField(raw, "name");
+        if (id !== null && name !== null) parsedStems.push({ id, name });
+      }
+      project.adaptive = { stems: parsedStems };
+    }
+  }
   // Section markers only need name/start_tick; bad entries are skipped, not fatal.
   const sections = value["sections"];
   if (Array.isArray(sections)) {
