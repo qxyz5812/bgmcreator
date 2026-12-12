@@ -1,19 +1,31 @@
 use std::path::Path;
 
 use music_core::{
-    apply_patch, builtin_sound_sources, save_project_json, validate_project_with_available_sources,
-    ValidationIssue, ValidationReport,
+    app_sound_sources, apply_patch, save_project_json, validate_project_with_available_sources,
+    SoundSourceIndex, SoundSourceSummary, ValidationIssue, ValidationReport,
 };
 use serde::Serialize;
 use serde_json::Value;
+use tauri::Manager;
+
+/// Sound sources available to this process: built-ins plus installed manifests, if the app
+/// data directory resolves. A missing/unresolvable directory falls back to the built-ins.
+fn sound_sources_for(app: &tauri::AppHandle) -> SoundSourceIndex {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("sound-sources"));
+    app_sound_sources(dir.as_deref()).0
+}
 
 /// Validate project JSON text. Invalid JSON becomes an `E_PARSE` report, never a panic.
 #[tauri::command]
-fn validate_project_json(json: String) -> ValidationReport {
+fn validate_project_json(json: String, app: tauri::AppHandle) -> ValidationReport {
     match serde_json::from_str(&json) {
         Ok(value) => validate_project_with_available_sources(
             &value,
-            &builtin_sound_sources(),
+            &sound_sources_for(&app),
             // Only the built-in synth provider is available today.
             &["synth"],
         ),
@@ -45,7 +57,7 @@ struct PatchOutcome {
 /// Parse and apply a `replace_range` patch atomically. Any failure leaves the caller's
 /// document untouched and returns a validation-shaped report, never a panic.
 #[tauri::command]
-fn apply_project_patch(json: String, patch: String) -> PatchOutcome {
+fn apply_project_patch(json: String, patch: String, app: tauri::AppHandle) -> PatchOutcome {
     let document: Value = match serde_json::from_str(&json) {
         Ok(value) => value,
         Err(error) => {
@@ -79,7 +91,7 @@ fn apply_project_patch(json: String, patch: String) -> PatchOutcome {
         Ok(value) => {
             let report = validate_project_with_available_sources(
                 &value,
-                &builtin_sound_sources(),
+                &sound_sources_for(&app),
                 // Only the built-in synth provider is available today.
                 &["synth"],
             );
@@ -106,6 +118,40 @@ fn apply_project_patch(json: String, patch: String) -> PatchOutcome {
     }
 }
 
+/// Installed sound sources for the UI: the scanned directory plus the merged source list.
+#[derive(Serialize)]
+struct SoundSourceList {
+    directory: String,
+    sources: Vec<SoundSourceSummary>,
+    issues: Vec<ValidationIssue>,
+}
+
+/// Built-ins + installed manifests under `<app_data_dir>/sound-sources` (never created here).
+#[tauri::command]
+fn list_sound_sources(app: tauri::AppHandle) -> SoundSourceList {
+    let directory = match app.path().app_data_dir() {
+        Ok(dir) => dir.join("sound-sources"),
+        Err(error) => {
+            return SoundSourceList {
+                directory: String::new(),
+                sources: app_sound_sources(None).0.summaries(),
+                issues: vec![ValidationIssue {
+                    code: "E_LOAD_FAILED".to_owned(),
+                    path: String::new(),
+                    message: format!("failed to resolve the app data directory: {error}"),
+                    hint: Some("无法定位应用数据目录；内置音源仍可用，目录音源未加载。".to_owned()),
+                }],
+            };
+        }
+    };
+    let (index, issues) = app_sound_sources(Some(&directory));
+    SoundSourceList {
+        directory: directory.to_string_lossy().into_owned(),
+        sources: index.summaries(),
+        issues,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -116,7 +162,8 @@ pub fn run() {
             validate_project_json,
             load_project_file,
             save_project_file,
-            apply_project_patch
+            apply_project_patch,
+            list_sound_sources
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

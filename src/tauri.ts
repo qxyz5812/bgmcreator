@@ -16,6 +16,23 @@ export type ValidationReport = {
   warnings: ValidationIssue[];
 };
 
+export type SoundSourcePresetSummary = { id: string; name: string };
+
+/** One installed source, limited to the fields the panel shows. */
+export type SoundSourceSummary = {
+  id: string;
+  name: string;
+  type: string;
+  commercial_use: string;
+  presets: SoundSourcePresetSummary[];
+};
+
+export type SoundSourceList = {
+  directory: string;
+  sources: SoundSourceSummary[];
+  issues: ValidationIssue[];
+};
+
 /** True inside the Tauri webview, false in a plain browser. */
 export function isTauri(): boolean {
   return "__TAURI_INTERNALS__" in window;
@@ -23,6 +40,16 @@ export function isTauri(): boolean {
 
 export function validateJson(json: string): Promise<ValidationReport> {
   return invoke<ValidationReport>("validate_project_json", { json });
+}
+
+/** Installed sound sources and load issues; missing fields degrade to empty values. */
+export async function listSoundSources(): Promise<SoundSourceList> {
+  const list = await invoke<Partial<SoundSourceList> | null>("list_sound_sources");
+  return {
+    directory: typeof list?.directory === "string" ? list.directory : "",
+    sources: Array.isArray(list?.sources) ? list.sources : [],
+    issues: Array.isArray(list?.issues) ? list.issues : [],
+  };
 }
 
 /** Result of applying one AI patch; `json` is the new project text on success. */
