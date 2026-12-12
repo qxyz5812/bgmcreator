@@ -60,9 +60,36 @@ export type AdaptiveStem = {
   default_volume: number;
 };
 
+export type AdaptiveSegment = {
+  id: string;
+  name: string;
+  start_tick: number;
+  end_tick: number;
+  start_seconds: number;
+  end_seconds: number;
+  section_id?: string;
+};
+
+export type AdaptiveParameter = {
+  id: string;
+  name: string;
+  min: number;
+  max: number;
+  default: number;
+};
+
+export type AdaptiveTransition = {
+  id: string;
+  from_segment_id: string;
+  to_segment_id: string;
+  kind: string;
+  duration_ticks: number;
+  duration_seconds: number;
+};
+
 export type AdaptiveManifest = {
   format: "bgm-tools-adaptive";
-  format_version: "1.0" | "1.1";
+  format_version: "1.0" | "1.1" | "1.2";
   project_id: string;
   project_schema_version: string;
   title: string;
@@ -77,6 +104,9 @@ export type AdaptiveManifest = {
   bit_depth: number;
   loop?: ExportLoop;
   stems: AdaptiveStem[];
+  segments?: AdaptiveSegment[];
+  parameters?: AdaptiveParameter[];
+  transitions?: AdaptiveTransition[];
   created_at: string;
 };
 
@@ -279,6 +309,142 @@ export function stemDefaultVolume(track: Track): number {
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
 
+function validateBlockId(label: string, id: string): void {
+  if (!SAFE_ID_PATTERN.test(id)) {
+    throw new Error(`${label}: id must be 1-64 characters of A-Z a-z 0-9 _ . -`);
+  }
+}
+
+function validateBlockName(label: string, name: string): void {
+  const length = [...name].length; // count code points like JSON Schema maxLength
+  if (length < 1 || length > 120) {
+    throw new Error(`${label}: name must be 1-120 characters.`);
+  }
+}
+
+/**
+ * Validate the optional v1.2 metadata blocks (adaptive-package.md §6.18). Any failure
+ * aborts the whole export; nothing is dropped, renamed or degraded. Runs before render.
+ */
+export function validateAdaptiveBlocks(project: ProjectView): void {
+  const adaptive = project.adaptive;
+  if (!adaptive) return;
+  if (adaptive.invalid) throw new Error(adaptive.invalid);
+
+  const segmentIds = new Set<string>();
+  if (adaptive.segments && adaptive.segments.length > 0) {
+    const seen = new Set<string>();
+    adaptive.segments.forEach((segment, index) => {
+      const label = `adaptive.segments[${index}] (id "${segment.id}")`;
+      validateBlockId(label, segment.id);
+      if (seen.has(segment.id)) throw new Error(`Duplicate adaptive segment id "${segment.id}".`);
+      seen.add(segment.id);
+      validateBlockName(label, segment.name);
+      if (
+        !Number.isInteger(segment.start_tick) ||
+        !Number.isInteger(segment.end_tick) ||
+        !(segment.start_tick >= 0) ||
+        !(segment.start_tick < segment.end_tick) ||
+        !(segment.end_tick <= project.length_ticks)
+      ) {
+        throw new Error(
+          `${label}: start_tick/end_tick must be integers with 0 <= start_tick < end_tick <= length_ticks.`,
+        );
+      }
+      segmentIds.add(segment.id);
+    });
+  }
+
+  if (adaptive.parameters && adaptive.parameters.length > 0) {
+    const seen = new Set<string>();
+    adaptive.parameters.forEach((parameter, index) => {
+      const label = `adaptive.parameters[${index}] (id "${parameter.id}")`;
+      validateBlockId(label, parameter.id);
+      if (seen.has(parameter.id)) throw new Error(`Duplicate adaptive parameter id "${parameter.id}".`);
+      seen.add(parameter.id);
+      validateBlockName(label, parameter.name);
+      if (![parameter.min, parameter.max, parameter.default].every((value) => Number.isFinite(value))) {
+        throw new Error(`${label}: min/max/default must be finite numbers.`);
+      }
+      if (!(parameter.min <= parameter.default && parameter.default <= parameter.max)) {
+        throw new Error(`${label}: min <= default <= max must hold.`);
+      }
+    });
+  }
+
+  if (adaptive.transitions && adaptive.transitions.length > 0) {
+    if (segmentIds.size === 0) {
+      throw new Error("adaptive.transitions requires adaptive.segments; no segments are defined.");
+    }
+    const seen = new Set<string>();
+    adaptive.transitions.forEach((transition, index) => {
+      const label = `adaptive.transitions[${index}] (id "${transition.id}")`;
+      validateBlockId(label, transition.id);
+      if (seen.has(transition.id)) throw new Error(`Duplicate adaptive transition id "${transition.id}".`);
+      seen.add(transition.id);
+      if (!segmentIds.has(transition.from_segment_id)) {
+        throw new Error(
+          `${label}: from_segment_id "${transition.from_segment_id}" does not match any segment id.`,
+        );
+      }
+      if (!segmentIds.has(transition.to_segment_id)) {
+        throw new Error(
+          `${label}: to_segment_id "${transition.to_segment_id}" does not match any segment id.`,
+        );
+      }
+      const kindLength = [...transition.kind].length;
+      if (kindLength < 1 || kindLength > 32) {
+        throw new Error(`${label}: kind must be 1-32 characters.`);
+      }
+      if (!Number.isInteger(transition.duration_ticks) || transition.duration_ticks < 0) {
+        throw new Error(`${label}: duration_ticks must be a non-negative integer.`);
+      }
+    });
+  }
+}
+
+function buildSegments(project: ProjectView): AdaptiveSegment[] | undefined {
+  const segments = project.adaptive?.segments;
+  if (!segments || segments.length === 0) return undefined;
+  return segments.map((segment) => {
+    const out: AdaptiveSegment = {
+      id: segment.id,
+      name: segment.name,
+      start_tick: segment.start_tick,
+      end_tick: segment.end_tick,
+      start_seconds: ticksToSeconds(segment.start_tick, project.ppq, project.tempo),
+      end_seconds: ticksToSeconds(segment.end_tick, project.ppq, project.tempo),
+    };
+    if (segment.section_id !== undefined) out.section_id = segment.section_id;
+    return out;
+  });
+}
+
+function buildParameters(project: ProjectView): AdaptiveParameter[] | undefined {
+  const parameters = project.adaptive?.parameters;
+  if (!parameters || parameters.length === 0) return undefined;
+  return parameters.map((parameter) => ({
+    id: parameter.id,
+    name: parameter.name,
+    min: parameter.min,
+    max: parameter.max,
+    default: parameter.default,
+  }));
+}
+
+function buildTransitions(project: ProjectView): AdaptiveTransition[] | undefined {
+  const transitions = project.adaptive?.transitions;
+  if (!transitions || transitions.length === 0) return undefined;
+  return transitions.map((transition) => ({
+    id: transition.id,
+    from_segment_id: transition.from_segment_id,
+    to_segment_id: transition.to_segment_id,
+    kind: transition.kind,
+    duration_ticks: transition.duration_ticks,
+    duration_seconds: ticksToSeconds(transition.duration_ticks, project.ppq, project.tempo),
+  }));
+}
+
 /** One rendered stem: a `stem_id` group, or a single ungrouped track. */
 export type PlannedStem = {
   id: string;
@@ -353,6 +519,7 @@ export function planStems(project: ProjectView): PlannedStem[] {
 /** Enumeration order matters: the first failure aborts the export before any render. */
 export function validateStems(project: ProjectView): void {
   validateLoop(project);
+  validateAdaptiveBlocks(project);
   if (project.id !== "" && !SAFE_ID_PATTERN.test(project.id)) {
     throw new Error(
       `Invalid project id "${project.id}": must be 1-64 characters of A-Z a-z 0-9 _ . - (empty falls back to "project")`,
@@ -401,10 +568,14 @@ export function buildAdaptiveManifest(
   const sampleRate = options.sampleRate ?? EXPORT_SAMPLE_RATE;
   validateStems(project);
   const plans = planStems(project);
+  const segments = buildSegments(project);
+  const parameters = buildParameters(project);
+  const transitions = buildTransitions(project);
+  const hasBlocks = segments !== undefined || parameters !== undefined || transitions !== undefined;
   const manifest: AdaptiveManifest = {
     format: "bgm-tools-adaptive",
-    // Any grouped stem means v1.1; an all-ungrouped package stays byte-compatible with v1.0.
-    format_version: plans.some((plan) => plan.grouped) ? "1.1" : "1.0",
+    // Any non-empty v1.2 block means 1.2; else any grouped stem means v1.1; else v1.0.
+    format_version: hasBlocks ? "1.2" : plans.some((plan) => plan.grouped) ? "1.1" : "1.0",
     project_id: project.id || "project",
     project_schema_version: project.schema_version,
     title: project.title,
@@ -430,6 +601,9 @@ export function buildAdaptiveManifest(
   };
   const loop = loopMetadata(project, sampleRate);
   if (loop) manifest.loop = loop;
+  if (segments) manifest.segments = segments;
+  if (parameters) manifest.parameters = parameters;
+  if (transitions) manifest.transitions = transitions;
   return manifest;
 }
 
