@@ -1,0 +1,41 @@
+name: Desktop Portable (macOS)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-portable-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      # Only the .app bundle; no DMG installer.
+      - run: npm run tauri build -- --bundles app
+
+      # Zip so executable bits and symlinks survive artifact upload.
+      - run: cd target/release/bundle/macos && ditto -c -k --keepParent *.app "$GITHUB_WORKSPACE/bgm-tools-macos-app.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bgm-tools-macos-app
+          if-no-files-found: error
+          retention-days: 1
+          path: bgm-tools-macos-app.zip

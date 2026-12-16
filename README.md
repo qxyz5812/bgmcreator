@@ -48,17 +48,27 @@ npm run tauri build   # 会先执行 npm run build（TypeScript 检查 + Vite �
 
 artifact 默认保留 **3 天**（完整安装包）/ **1 天**（portable 快速构建），过期自动删除；最终版本再调长。想提前清理可在 Actions 页面手动删除旧 artifact。
 
+完整构建（Desktop Build）在打包前会先跑 `cargo fmt --check`、`cargo test -p music-core`、`npm run test:web`；测试失败不会产出 artifact。
+
 ### 快速测试（Windows portable）
 
 小改动不想每次装 MSI 时，用轻量 workflow：
 
-1. **Actions** → **Desktop Portable (Windows)** → **Run workflow**；代码 push 到 `main` 时也会自动跑（只改文档/README 不触发）。
+1. **Actions** → **Desktop Portable (Windows)** → **Run workflow**（只支持手动触发，push 不会自动运行）。
 2. 下载 `bgm-tools-windows-portable` artifact，解压得到 `bgm-tools.exe`。
 3. 直接双击运行；**不需要安装**，但仍需要系统 WebView2（Win10/11 通常自带）。
 
 它只跑 `tauri build --no-bundle`，不生成 MSI/NSIS，比完整构建快很多；不做测试门禁，适合快速验证 UI/功能。
 
-CI 在打包前会先跑 `cargo fmt --check`、`cargo test -p music-core`、`npm run test:web`；测试失败不会产出 artifact。
+### 快速测试（macOS app）
+
+只出 `.app`、不生成 DMG 的轻量 workflow，手动触发：
+
+1. **Actions** → **Desktop Portable (macOS)** → **Run workflow**（只支持手动触发）。
+2. 下载 `bgm-tools-macos-app` artifact，解压得到 `bgm-tools-macos-app.zip`，再解压得到 `BGM Tools.app`，拖进“应用程序”。
+3. 仅 arm64；未正式签名/未公证（仅 ad-hoc），首次打开按下方分发限制处理。
+
+它只跑 `tauri build --bundles app`；不做测试门禁。
 
 分发限制（如实说明）：
 
