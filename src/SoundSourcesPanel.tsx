@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   isTauri,
@@ -8,6 +8,8 @@ import {
 } from "./tauri";
 
 type Props = {
+  /** Current project file path; selects the sound sources directory. */
+  projectPath?: string | null;
   /** True while exporting or a dialog runs. */
   disabled?: boolean;
 };
@@ -36,28 +38,33 @@ function IssueList({ issues }: { issues: ValidationIssue[] }) {
   );
 }
 
-export function SoundSourcesPanel({ disabled = false }: Props) {
+export function SoundSourcesPanel({ projectPath = null, disabled = false }: Props) {
   const desktop = isTauri();
   const [list, setList] = useState<SoundSourceList | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const requestRef = useRef(0);
 
   async function load() {
+    const request = ++requestRef.current;
     setLoading(true);
     setMessage(null);
     try {
-      setList(await listSoundSources());
+      const next = await listSoundSources(projectPath ?? undefined);
+      if (request !== requestRef.current) return;
+      setList(next);
     } catch (error) {
+      if (request !== requestRef.current) return;
       setMessage(`Could not load sound sources: ${String(error)}`);
     } finally {
-      setLoading(false);
+      if (request === requestRef.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     if (desktop) void load();
-    // Load once on mount; Refresh re-reads the directory.
-  }, [desktop]);
+    // Reload when the open project changes; Refresh re-reads the directory.
+  }, [desktop, projectPath]);
 
   if (!desktop) {
     return (
@@ -81,6 +88,10 @@ export function SoundSourcesPanel({ disabled = false }: Props) {
         <>
           <p className="muted">
             Directory: <code>{list.directory || "(unknown)"}</code>
+          </p>
+          <p className="muted">
+            Scans <code>sound-sources</code> next to the current project file; uses the app
+            data directory when no project file is open.
           </p>
           {list.sources.length === 0 ? (
             <p className="muted">No sound sources installed.</p>

@@ -38,13 +38,18 @@ export function isTauri(): boolean {
   return "__TAURI_INTERNALS__" in window;
 }
 
-export function validateJson(json: string): Promise<ValidationReport> {
-  return invoke<ValidationReport>("validate_project_json", { json });
+export function validateJson(json: string, projectPath?: string): Promise<ValidationReport> {
+  return invoke<ValidationReport>("validate_project_json", {
+    json,
+    projectPath: projectPath ?? null,
+  });
 }
 
 /** Installed sound sources and load issues; missing fields degrade to empty values. */
-export async function listSoundSources(): Promise<SoundSourceList> {
-  const list = await invoke<Partial<SoundSourceList> | null>("list_sound_sources");
+export async function listSoundSources(projectPath?: string): Promise<SoundSourceList> {
+  const list = await invoke<Partial<SoundSourceList> | null>("list_sound_sources", {
+    projectPath: projectPath ?? null,
+  });
   return {
     directory: typeof list?.directory === "string" ? list.directory : "",
     sources: Array.isArray(list?.sources) ? list.sources : [],
@@ -59,8 +64,16 @@ export type PatchOutcome = {
   report: ValidationReport;
 };
 
-export function applyProjectPatch(json: string, patch: string): Promise<PatchOutcome> {
-  return invoke<PatchOutcome>("apply_project_patch", { json, patch });
+export function applyProjectPatch(
+  json: string,
+  patch: string,
+  projectPath?: string,
+): Promise<PatchOutcome> {
+  return invoke<PatchOutcome>("apply_project_patch", {
+    json,
+    patch,
+    projectPath: projectPath ?? null,
+  });
 }
 
 const PROJECT_FILTER = { name: "Project", extensions: ["json"] };

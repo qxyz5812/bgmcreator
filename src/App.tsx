@@ -72,6 +72,7 @@ export function App() {
   const [status, setStatus] = useState("Demo project loaded.");
   const [loadNonce, setLoadNonce] = useState(0);
   const [dirty, setDirty] = useState(false);
+  const [projectPath, setProjectPath] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [manifestFile, setManifestFile] = useState<{ name: string; json: string } | null>(null);
   const [stemFiles, setStemFiles] = useState<Array<{ name: string; blob: Blob }> | null>(null);
@@ -119,13 +120,13 @@ export function App() {
   }
 
   function loadDemo() {
-    loadProjectText(demoJson, "Demo project loaded.");
+    if (loadProjectText(demoJson, "Demo project loaded.")) setProjectPath(null);
   }
 
   async function openFile(file: File | undefined) {
     if (!file || exporting || dialogBusy.current) return;
     try {
-      loadProjectText(await file.text(), `Loaded ${file.name}.`);
+      if (loadProjectText(await file.text(), `Loaded ${file.name}.`)) setProjectPath(null);
     } catch (error) {
       setStatus(`Could not read file: ${String(error)}`);
     }
@@ -143,7 +144,7 @@ export function App() {
       }
       dialogBusy.current = false;
       setBusy(false);
-      loadProjectText(opened.text, `Loaded ${opened.name}.`);
+      if (loadProjectText(opened.text, `Loaded ${opened.name}.`)) setProjectPath(opened.path);
     } catch (error) {
       setStatus(`Could not open file: ${String(error)}`);
     } finally {
@@ -153,7 +154,7 @@ export function App() {
   }
 
   function loadAiProject(text: string) {
-    loadProjectText(text, "AI project loaded.", true, "record");
+    if (loadProjectText(text, "AI project loaded.", true, "record")) setProjectPath(null);
   }
 
   function loadModifiedProject(text: string, summary: string, warnings: number) {
@@ -204,7 +205,7 @@ export function App() {
       return;
     }
     try {
-      const next = await validateJson(jsonText);
+      const next = await validateJson(jsonText, projectPath ?? undefined);
       setReport(next);
       setStatus(next.valid ? "Project is valid." : "Project has errors; nothing was saved.");
       setActiveTab("project");
@@ -250,6 +251,7 @@ export function App() {
       // Saving only refreshes updated_at; it is not an undoable edit.
       setHistory({ ...history, present: stamped });
       setDirty(false);
+      setProjectPath(saved.path);
       setStatus(`Saved ${saved.path}.`);
     } catch (error) {
       setStatus(`Save failed: ${String(error)}`);
@@ -584,6 +586,7 @@ export function App() {
           onInstructionChange={setModifyInstruction}
           onOpenSettings={() => setActiveTab("settings")}
           onLoad={loadModifiedProject}
+          projectPath={projectPath}
           disabled={exporting || busy}
         />
       </div>
@@ -595,7 +598,7 @@ export function App() {
         aria-labelledby="tab-sounds"
         hidden={activeTab !== "sounds"}
       >
-        <SoundSourcesPanel disabled={exporting || busy} />
+        <SoundSourcesPanel projectPath={projectPath} disabled={exporting || busy} />
       </div>
 
       <div
