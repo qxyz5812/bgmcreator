@@ -3,6 +3,12 @@ import { useMemo, useRef, useState } from "react";
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { AiCreatePanel } from "./ai/AiCreatePanel";
 import { AiModifyPanel } from "./ai/AiModifyPanel";
+import {
+  loadProviderSettings,
+  saveProviderSettings,
+  type AiProviderSettings,
+} from "./ai/provider";
+import { AiSettingsPanel } from "./AiSettingsPanel";
 import { exportMidi, exportProject, exportStems } from "./audio/export";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
@@ -34,6 +40,18 @@ import {
 const demoJson = JSON.stringify(demo, null, 2);
 const textEncoder = new TextEncoder();
 
+type Tab = "edit" | "ai-create" | "ai-modify" | "sounds" | "versions" | "settings" | "project";
+
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: "edit", label: "Edit" },
+  { id: "ai-create", label: "AI Create" },
+  { id: "ai-modify", label: "AI Modify" },
+  { id: "sounds", label: "Sounds" },
+  { id: "versions", label: "Versions" },
+  { id: "settings", label: "Settings" },
+  { id: "project", label: "Project" },
+];
+
 function exportFile(name: string, text: string): ExportFile {
   return { name, data: textEncoder.encode(text) };
 }
@@ -61,6 +79,10 @@ export function App() {
   const editorRef = useRef<EditorHandle>(null);
   const dialogBusy = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<Tab>("edit");
+  const [provider, setProvider] = useState<AiProviderSettings>(() => loadProviderSettings());
+  const [modifyInstruction, setModifyInstruction] = useState("");
+  const [aiNotice, setAiNotice] = useState<{ summary: string; warnings: number } | null>(null);
   const jsonText = history.present;
   const parsed = useMemo(() => parseProject(jsonText), [jsonText]);
   const invalidNoteTracks = useMemo(
@@ -76,8 +98,8 @@ export function App() {
     nextStatus: string,
     dirty = false,
     historyAction: "reset" | "record" = "reset",
-  ) {
-    if (exporting || dialogBusy.current) return;
+  ): boolean {
+    if (exporting || dialogBusy.current) return false;
     setHistory((current) =>
       historyAction === "record" ? record(current, text) : createHistory(text),
     );
@@ -87,6 +109,13 @@ export function App() {
     setDirty(dirty);
     setManifestFile(null);
     setStemFiles(null);
+    setAiNotice(null);
+    return true;
+  }
+
+  function updateProvider(next: AiProviderSettings) {
+    setProvider(next);
+    saveProviderSettings(next);
   }
 
   function loadDemo() {
@@ -127,8 +156,10 @@ export function App() {
     loadProjectText(text, "AI project loaded.", true, "record");
   }
 
-  function loadModifiedProject(text: string) {
-    loadProjectText(text, "AI modification applied.", true, "record");
+  function loadModifiedProject(text: string, summary: string, warnings: number) {
+    if (!loadProjectText(text, "AI modification applied.", true, "record")) return;
+    setAiNotice({ summary, warnings });
+    setActiveTab("edit");
   }
 
   function restoreVersion(text: string) {
@@ -146,6 +177,7 @@ export function App() {
     setReport(null);
     setStatus("Project edited.");
     setDirty(true);
+    setAiNotice(null);
   }
 
   function undoEdit() {
@@ -154,6 +186,7 @@ export function App() {
     setReport(null);
     setStatus("Undid edit.");
     setDirty(true);
+    setAiNotice(null);
   }
 
   function redoEdit() {
@@ -162,6 +195,7 @@ export function App() {
     setReport(null);
     setStatus("Redid edit.");
     setDirty(true);
+    setAiNotice(null);
   }
 
   async function validate() {
@@ -173,6 +207,7 @@ export function App() {
       const next = await validateJson(jsonText);
       setReport(next);
       setStatus(next.valid ? "Project is valid." : "Project has errors; nothing was saved.");
+      setActiveTab("project");
     } catch (error) {
       setStatus(`Validation failed: ${String(error)}`);
     }
@@ -450,96 +485,220 @@ export function App() {
         )}
       </header>
 
-      <AiCreatePanel onLoad={loadAiProject} disabled={exporting || busy} />
-      <AiModifyPanel
-        projectJson={jsonText}
-        onLoad={loadModifiedProject}
-        disabled={exporting || busy}
-      />
-      <VersionsPanel
-        jsonText={jsonText}
-        onRestore={restoreVersion}
-        disabled={exporting || busy}
-      />
+      <div className="tabs" role="tablist" aria-label="Pages">
+        {TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`tab-${tab.id}`}
+            aria-selected={activeTab === tab.id}
+            aria-controls={`panel-${tab.id}`}
+            className={activeTab === tab.id ? "tab active" : "tab"}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
-      {parsed.project ? (
-        <ProjectPanel project={parsed.project} />
-      ) : (
-        <section className="panel">
-          <h2>Project</h2>
-          <p className="error">Cannot read project: {parsed.error}</p>
-        </section>
-      )}
+      <div
+        className="tab-panel"
+        role="tabpanel"
+        id="panel-edit"
+        aria-labelledby="tab-edit"
+        hidden={activeTab !== "edit"}
+      >
+        {aiNotice && (
+          <div className="ai-notice">
+            <p>
+              AI modification applied: {aiNotice.summary} · {aiNotice.warnings} warning(s).
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                undoEdit();
+                setAiNotice(null);
+              }}
+              disabled={exporting || busy}
+            >
+              Undo
+            </button>
+            <button type="button" onClick={() => setAiNotice(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
+        {parsed.project ? (
+          <>
+            <ProjectSummary project={parsed.project} />
+            <Editor
+              key={parsed.project.id || "project"}
+              ref={editorRef}
+              project={parsed.project}
+              resetKey={loadNonce}
+              editable={invalidNoteTracks.length === 0}
+              active={activeTab === "edit"}
+              onEdit={applyEdit}
+              onOpenAiModify={() => setActiveTab("ai-modify")}
+              onModifyNoteWithAi={(instruction) => {
+                setModifyInstruction(instruction);
+                setActiveTab("ai-modify");
+              }}
+            />
+          </>
+        ) : (
+          <section className="panel">
+            <h2>Project</h2>
+            <p className="error">Cannot read project: {parsed.error}</p>
+          </section>
+        )}
+      </div>
 
-      <ValidationPanel report={report} desktop={desktop} />
-
-      <SoundSourcesPanel disabled={exporting || busy} />
-
-      {parsed.project && (
-        <Editor
-          key={parsed.project.id || "project"}
-          ref={editorRef}
-          project={parsed.project}
-          resetKey={loadNonce}
-          editable={invalidNoteTracks.length === 0}
-          onEdit={applyEdit}
+      <div
+        className="tab-panel"
+        role="tabpanel"
+        id="panel-ai-create"
+        aria-labelledby="tab-ai-create"
+        hidden={activeTab !== "ai-create"}
+      >
+        <AiCreatePanel
+          provider={provider}
+          onOpenSettings={() => setActiveTab("settings")}
+          onLoad={loadAiProject}
+          disabled={exporting || busy}
         />
-      )}
+      </div>
 
-      <details className="panel">
-        <summary>Raw JSON</summary>
-        <pre>{jsonText}</pre>
-      </details>
+      <div
+        className="tab-panel"
+        role="tabpanel"
+        id="panel-ai-modify"
+        aria-labelledby="tab-ai-modify"
+        hidden={activeTab !== "ai-modify"}
+      >
+        <AiModifyPanel
+          projectJson={jsonText}
+          provider={provider}
+          instruction={modifyInstruction}
+          onInstructionChange={setModifyInstruction}
+          onOpenSettings={() => setActiveTab("settings")}
+          onLoad={loadModifiedProject}
+          disabled={exporting || busy}
+        />
+      </div>
+
+      <div
+        className="tab-panel"
+        role="tabpanel"
+        id="panel-sounds"
+        aria-labelledby="tab-sounds"
+        hidden={activeTab !== "sounds"}
+      >
+        <SoundSourcesPanel disabled={exporting || busy} />
+      </div>
+
+      <div
+        className="tab-panel"
+        role="tabpanel"
+        id="panel-versions"
+        aria-labelledby="tab-versions"
+        hidden={activeTab !== "versions"}
+      >
+        <VersionsPanel
+          jsonText={jsonText}
+          onRestore={restoreVersion}
+          disabled={exporting || busy}
+        />
+      </div>
+
+      <div
+        className="tab-panel"
+        role="tabpanel"
+        id="panel-settings"
+        aria-labelledby="tab-settings"
+        hidden={activeTab !== "settings"}
+      >
+        <AiSettingsPanel provider={provider} onChange={updateProvider} />
+      </div>
+
+      <div
+        className="tab-panel"
+        role="tabpanel"
+        id="panel-project"
+        aria-labelledby="tab-project"
+        hidden={activeTab !== "project"}
+      >
+        {parsed.project && <ProjectPanel project={parsed.project} />}
+        <ValidationPanel report={report} desktop={desktop} />
+        <details className="panel">
+          <summary>Raw JSON</summary>
+          <pre>{jsonText}</pre>
+        </details>
+      </div>
     </main>
   );
 }
 
-function ProjectPanel({ project }: { project: ProjectView }) {
+function ProjectFacts({ project }: { project: ProjectView }) {
   const ticks = barTicks(project);
   const bars = ticks ? project.length_ticks / ticks : null;
   const notes = project.tracks.reduce((total, track) => total + track.notes.length, 0);
 
   return (
+    <dl className="facts">
+      <div>
+        <dt>Tempo</dt>
+        <dd>{project.tempo} BPM</dd>
+      </div>
+      <div>
+        <dt>Time signature</dt>
+        <dd>
+          {project.time_signature.numerator}/{project.time_signature.denominator}
+        </dd>
+      </div>
+      <div>
+        <dt>Key</dt>
+        <dd>
+          {project.key.tonic} {project.key.mode}
+        </dd>
+      </div>
+      <div>
+        <dt>Length</dt>
+        <dd>
+          {project.length_ticks} ticks{bars !== null && ` · ${bars} bars`}
+        </dd>
+      </div>
+      <div>
+        <dt>Loop</dt>
+        <dd>
+          {project.loop ? `${project.loop.start_tick} → ${project.loop.end_tick}` : "linear"}
+        </dd>
+      </div>
+      <div>
+        <dt>Tracks</dt>
+        <dd>
+          {project.tracks.length} · {notes} notes
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function ProjectSummary({ project }: { project: ProjectView }) {
+  return (
+    <section className="panel project-summary">
+      <h2>{project.title}</h2>
+      <ProjectFacts project={project} />
+    </section>
+  );
+}
+
+function ProjectPanel({ project }: { project: ProjectView }) {
+  return (
     <section className="panel">
       <h2>{project.title}</h2>
-      <dl className="facts">
-        <div>
-          <dt>Tempo</dt>
-          <dd>{project.tempo} BPM</dd>
-        </div>
-        <div>
-          <dt>Time signature</dt>
-          <dd>
-            {project.time_signature.numerator}/{project.time_signature.denominator}
-          </dd>
-        </div>
-        <div>
-          <dt>Key</dt>
-          <dd>
-            {project.key.tonic} {project.key.mode}
-          </dd>
-        </div>
-        <div>
-          <dt>Length</dt>
-          <dd>
-            {project.length_ticks} ticks{bars !== null && ` · ${bars} bars`}
-          </dd>
-        </div>
-        <div>
-          <dt>Loop</dt>
-          <dd>
-            {project.loop
-              ? `${project.loop.start_tick} → ${project.loop.end_tick}`
-              : "linear"}
-          </dd>
-        </div>
-        <div>
-          <dt>Tracks</dt>
-          <dd>
-            {project.tracks.length} · {notes} notes
-          </dd>
-        </div>
-      </dl>
+      <ProjectFacts project={project} />
 
       <table>
         <thead>

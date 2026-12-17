@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import type { NotePatch, ProjectView } from "../project";
+import type { Note, NotePatch, ProjectView, Track } from "../project";
 import { barBeatTick, updateNotePatch } from "./edit";
 
 type Selection = { trackId: string; index: number };
@@ -11,12 +11,13 @@ type Props = {
   snap: number;
   onChange: (patch: NotePatch) => void;
   onDelete: () => void;
+  onModifyWithAi: (track: Track, note: Note) => void;
 };
 
 type Draft = { pitch: string; duration: string; velocity: string };
 
 /** Edit the selected note's pitch, duration and velocity. */
-export function Inspector({ project, selection, snap, onChange, onDelete }: Props) {
+export function Inspector({ project, selection, snap, onChange, onDelete, onModifyWithAi }: Props) {
   const track = selection ? project.tracks.find((item) => item.id === selection.trackId) : null;
   const note = selection && track ? track.notes[selection.index] : undefined;
   const [draft, setDraft] = useState<Draft>({ pitch: "", duration: "", velocity: "" });
@@ -98,6 +99,9 @@ export function Inspector({ project, selection, snap, onChange, onDelete }: Prop
         </label>
         <button type="button" onClick={onDelete}>
           Delete note
+        </button>
+        <button type="button" onClick={() => onModifyWithAi(track, note)}>
+          Modify with AI…
         </button>
       </div>
     </section>

@@ -2,27 +2,37 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { useState } from "react";
 
 import { applyProjectPatch, isTauri } from "../tauri";
+import { summarizeProjectChange } from "./changeSummary";
 import { parseAiPatch } from "./parse";
 import { buildPatchPrompt, buildPatchRepairPrompt, formatPatchErrors } from "./patchPrompt";
-import { loadProviderSettings, requestAiProject } from "./provider";
+import { requestAiProject, type AiProviderSettings } from "./provider";
 
 type Props = {
   /** Current project JSON text, sent to the provider as the edit base. */
   projectJson: string;
+  provider: AiProviderSettings;
+  instruction: string;
+  onInstructionChange: (value: string) => void;
+  onOpenSettings: () => void;
   /** Called only after the Rust patch command returned a valid project. */
-  onLoad: (json: string) => void;
+  onLoad: (json: string, summary: string, warnings: number) => void;
   /** True while WAV export or a dialog runs; loading would race it. */
   disabled?: boolean;
 };
 
-export function AiModifyPanel({ projectJson, onLoad, disabled = false }: Props) {
-  const [instruction, setInstruction] = useState("");
+export function AiModifyPanel({
+  projectJson,
+  provider,
+  instruction,
+  onInstructionChange,
+  onOpenSettings,
+  onLoad,
+  disabled = false,
+}: Props) {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const desktop = isTauri();
-  // Reuse the settings owned by AiCreatePanel; this panel never saves or shows secrets.
-  const provider = loadProviderSettings();
   const providerReady =
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
 
@@ -55,7 +65,7 @@ export function AiModifyPanel({ projectJson, onLoad, disabled = false }: Props) 
     if (request === "") return;
     if (!providerReady) {
       setError(null);
-      setStatus("Configure the provider in AI Create first.");
+      setStatus("Configure the provider in Settings first.");
       return;
     }
     setGenerating(true);
@@ -64,9 +74,10 @@ export function AiModifyPanel({ projectJson, onLoad, disabled = false }: Props) 
     try {
       const first = await attempt(buildPatchPrompt(projectJson, request));
       if (first.ok) {
-        onLoad(first.json);
+        const summary = summarizeProjectChange(projectJson, first.json);
+        onLoad(first.json, summary, first.warnings);
         setError(null);
-        setStatus(`Modified. ${first.warnings} warning(s).`);
+        setStatus(`Modified. ${summary} · ${first.warnings} warning(s).`);
         return;
       }
       // Parse or validation failed: retry exactly once with the concrete errors.
@@ -74,9 +85,10 @@ export function AiModifyPanel({ projectJson, onLoad, disabled = false }: Props) 
       const repair = buildPatchRepairPrompt(projectJson, request, first.output, first.errors);
       const second = await attempt(repair);
       if (second.ok) {
-        onLoad(second.json);
+        const summary = summarizeProjectChange(projectJson, second.json);
+        onLoad(second.json, summary, second.warnings);
         setError(null);
-        setStatus(`Modified after retry. ${second.warnings} warning(s).`);
+        setStatus(`Modified after retry. ${summary} · ${second.warnings} warning(s).`);
         return;
       }
       setError(`${second.errors.join("\n")}\n(Retried once with validation feedback.)`);
@@ -101,7 +113,7 @@ export function AiModifyPanel({ projectJson, onLoad, disabled = false }: Props) 
             <textarea
               rows={3}
               value={instruction}
-              onChange={(event) => setInstruction(event.target.value)}
+              onChange={(event) => onInstructionChange(event.target.value)}
               placeholder="e.g. make the melody in bar 2 more tense"
             />
           </label>
@@ -114,7 +126,12 @@ export function AiModifyPanel({ projectJson, onLoad, disabled = false }: Props) 
             </button>
           </div>
           {!providerReady && (
-            <p className="ai-provider-note">Configure the provider in AI Create first.</p>
+            <div className="ai-actions">
+              <p className="ai-provider-note">Configure the provider in Settings first.</p>
+              <button type="button" onClick={onOpenSettings}>
+                Open Settings
+              </button>
+            </div>
           )}
           {status && <p className="status">{status}</p>}
           {error && <p className="error ai-error">{error}</p>}

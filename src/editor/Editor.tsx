@@ -30,13 +30,28 @@ type Props = {
   resetKey: number;
   /** False when the raw JSON has notes the view could not parse. */
   editable: boolean;
+  /** False while the Edit tab is hidden; key handlers must stand down then. */
+  active: boolean;
   onEdit: (patch: NotePatch) => void;
+  /** Switch the shell to the AI Modify page. */
+  onOpenAiModify: () => void;
+  /** Switch to AI Modify with the given instruction prefill. */
+  onModifyNoteWithAi: (instruction: string) => void;
   ref?: Ref<EditorHandle>;
 };
 
 const SNAP_OPTIONS = [4, 8, 16];
 
-export function Editor({ project, resetKey, editable, onEdit, ref }: Props) {
+export function Editor({
+  project,
+  resetKey,
+  editable,
+  active,
+  onEdit,
+  onOpenAiModify,
+  onModifyNoteWithAi,
+  ref,
+}: Props) {
   const [settings, setSettings] = useState<Record<string, TrackSetting>>(() =>
     defaultTrackSettings(project),
   );
@@ -128,6 +143,7 @@ export function Editor({ project, resetKey, editable, onEdit, ref }: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (!active) return;
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       const target = event.target as HTMLElement | null;
       if (
@@ -142,7 +158,7 @@ export function Editor({ project, resetKey, editable, onEdit, ref }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedNote, editable, project, playing, onEdit]);
+  }, [active, selectedNote, editable, project, playing, onEdit]);
 
   function play() {
     const player = getPlayer();
@@ -196,6 +212,9 @@ export function Editor({ project, resetKey, editable, onEdit, ref }: Props) {
         </button>
         <button onClick={stop} disabled={!playing}>
           Stop
+        </button>
+        <button type="button" onClick={onOpenAiModify}>
+          AI Modify
         </button>
         <label className="toggle">
           <input
@@ -261,6 +280,13 @@ export function Editor({ project, resetKey, editable, onEdit, ref }: Props) {
               snap={snapTicks}
               onChange={applyPatch}
               onDelete={deleteSelectedNote}
+              onModifyWithAi={(track, note) => {
+                const ticks = barTicks(project) ?? project.ppq * 4;
+                const bar = Math.floor(note.start_tick / ticks) + 1;
+                onModifyNoteWithAi(
+                  `Track "${track.name}" (${track.id}), bar ${bar}, note pitch ${note.pitch}: `,
+                );
+              }}
             />
           )}
         </section>
