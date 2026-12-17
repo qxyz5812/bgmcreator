@@ -14,7 +14,7 @@ body {
 }
 
 .app {
-  max-width: 1100px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 32px 24px 64px;
   display: grid;
@@ -384,10 +384,6 @@ select {
   grid-column: 1 / -1;
 }
 
-.ai-provider {
-  margin-bottom: 12px;
-}
-
 .ai-provider-note {
   margin: 0 0 8px;
   color: #8b98a9;
@@ -428,6 +424,88 @@ select {
 .ai-preview-details summary {
   color: #8b98a9;
   font-size: 13px;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid #232d3b;
+}
+
+.tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: #8b98a9;
+  padding: 8px 14px;
+}
+
+.tab:hover {
+  border-color: transparent;
+  border-bottom-color: #33404f;
+  background: #161d27;
+}
+
+.tab.active {
+  color: #dce3ec;
+  border-bottom-color: #4d8bff;
+  background: #161d27;
+}
+
+.tab-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+.project-summary {
+  padding: 12px 20px;
+}
+
+.project-summary .facts {
+  margin: 0;
+}
+
+.editor-grid {
+  grid-template-columns: 260px minmax(0, 1fr);
+  align-items: start;
+}
+
+.track-list {
+  grid-template-columns: 1fr;
+}
+
+.ai-actions .ai-provider-note {
+  margin: 0;
+  align-self: center;
+}
+
+.ai-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid #5fd18a;
+  border-radius: 8px;
+  background: #161d27;
+}
+
+.ai-notice p {
+  flex: 1 1 240px;
+  margin: 0;
+  color: #5fd18a;
+}
+
+@media (max-width: 900px) {
+  .editor-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 
