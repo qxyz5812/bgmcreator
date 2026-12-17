@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use music_core::{
     app_sound_sources, apply_patch, save_project_json, validate_project_with_available_sources,
@@ -8,24 +8,51 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::Manager;
 
-/// Sound sources available to this process: built-ins plus installed manifests, if the app
-/// data directory resolves. A missing/unresolvable directory falls back to the built-ins.
-fn sound_sources_for(app: &tauri::AppHandle) -> SoundSourceIndex {
-    let dir = app
-        .path()
+/// Directory implied by the project file path alone: `<parent>/sound-sources` when the path is
+/// non-empty and has a non-empty parent directory. Relative names such as `"project.json"`
+/// have no parent directory and return `None`.
+fn project_sound_source_dir(project_path: Option<&str>) -> Option<PathBuf> {
+    let path = project_path?.trim();
+    if path.is_empty() {
+        return None;
+    }
+    let parent = Path::new(path).parent()?;
+    if parent.as_os_str().is_empty() {
+        return None;
+    }
+    Some(parent.join("sound-sources"))
+}
+
+/// Sound sources directory: next to the current project file when known, otherwise
+/// `<app_data_dir>/sound-sources`.
+fn sound_source_dir(app: &tauri::AppHandle, project_path: Option<&str>) -> Result<PathBuf, String> {
+    if let Some(dir) = project_sound_source_dir(project_path) {
+        return Ok(dir);
+    }
+    app.path()
         .app_data_dir()
-        .ok()
-        .map(|dir| dir.join("sound-sources"));
+        .map(|dir| dir.join("sound-sources"))
+        .map_err(|error| format!("failed to resolve the app data directory: {error}"))
+}
+
+/// Sound sources available to this process: built-ins plus installed manifests, if the
+/// directory resolves. A missing/unresolvable directory falls back to the built-ins.
+fn sound_sources_for(app: &tauri::AppHandle, project_path: Option<&str>) -> SoundSourceIndex {
+    let dir = sound_source_dir(app, project_path).ok();
     app_sound_sources(dir.as_deref()).0
 }
 
 /// Validate project JSON text. Invalid JSON becomes an `E_PARSE` report, never a panic.
 #[tauri::command]
-fn validate_project_json(json: String, app: tauri::AppHandle) -> ValidationReport {
+fn validate_project_json(
+    json: String,
+    project_path: Option<String>,
+    app: tauri::AppHandle,
+) -> ValidationReport {
     match serde_json::from_str(&json) {
         Ok(value) => validate_project_with_available_sources(
             &value,
-            &sound_sources_for(&app),
+            &sound_sources_for(&app, project_path.as_deref()),
             // Only the built-in synth provider is available today.
             &["synth"],
         ),
@@ -57,7 +84,12 @@ struct PatchOutcome {
 /// Parse and apply a `replace_range` patch atomically. Any failure leaves the caller's
 /// document untouched and returns a validation-shaped report, never a panic.
 #[tauri::command]
-fn apply_project_patch(json: String, patch: String, app: tauri::AppHandle) -> PatchOutcome {
+fn apply_project_patch(
+    json: String,
+    patch: String,
+    project_path: Option<String>,
+    app: tauri::AppHandle,
+) -> PatchOutcome {
     let document: Value = match serde_json::from_str(&json) {
         Ok(value) => value,
         Err(error) => {
@@ -91,7 +123,7 @@ fn apply_project_patch(json: String, patch: String, app: tauri::AppHandle) -> Pa
         Ok(value) => {
             let report = validate_project_with_available_sources(
                 &value,
-                &sound_sources_for(&app),
+                &sound_sources_for(&app, project_path.as_deref()),
                 // Only the built-in synth provider is available today.
                 &["synth"],
             );
@@ -126,11 +158,12 @@ struct SoundSourceList {
     issues: Vec<ValidationIssue>,
 }
 
-/// Built-ins + installed manifests under `<app_data_dir>/sound-sources` (never created here).
+/// Built-ins + installed manifests under `<project dir>/sound-sources`, or
+/// `<app_data_dir>/sound-sources` when no project file is open (never created here).
 #[tauri::command]
-fn list_sound_sources(app: tauri::AppHandle) -> SoundSourceList {
-    let directory = match app.path().app_data_dir() {
-        Ok(dir) => dir.join("sound-sources"),
+fn list_sound_sources(project_path: Option<String>, app: tauri::AppHandle) -> SoundSourceList {
+    let directory = match sound_source_dir(&app, project_path.as_deref()) {
+        Ok(dir) => dir,
         Err(error) => {
             return SoundSourceList {
                 directory: String::new(),
@@ -138,8 +171,11 @@ fn list_sound_sources(app: tauri::AppHandle) -> SoundSourceList {
                 issues: vec![ValidationIssue {
                     code: "E_LOAD_FAILED".to_owned(),
                     path: String::new(),
-                    message: format!("failed to resolve the app data directory: {error}"),
-                    hint: Some("无法定位应用数据目录；内置音源仍可用，目录音源未加载。".to_owned()),
+                    message: error,
+                    hint: Some(
+                        "无法定位工程目录或应用数据目录；内置音源仍可用，目录音源未加载。"
+                            .to_owned(),
+                    ),
                 }],
             };
         }
@@ -167,4 +203,26 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::project_sound_source_dir;
+    use std::path::PathBuf;
+
+    #[test]
+    fn project_source_dir_sits_next_to_the_project_file() {
+        assert_eq!(
+            project_sound_source_dir(Some("/path/to/project.json")),
+            Some(PathBuf::from("/path/to/sound-sources"))
+        );
+    }
+
+    #[test]
+    fn project_source_dir_falls_back_without_a_real_parent() {
+        assert_eq!(project_sound_source_dir(None), None);
+        assert_eq!(project_sound_source_dir(Some("")), None);
+        assert_eq!(project_sound_source_dir(Some("   ")), None);
+        assert_eq!(project_sound_source_dir(Some("project.json")), None);
+    }
 }

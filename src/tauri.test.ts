@@ -20,6 +20,7 @@ import {
   openProjectFile,
   pickExportDirectory,
   saveProjectFile,
+  validateJson,
   withJsonExtension,
   writeExportFiles,
 } from "./tauri";
@@ -61,6 +62,29 @@ describe("isSafeExportName", () => {
   });
 });
 
+describe("validateJson", () => {
+  it("invokes validation with a null project path when none is given", async () => {
+    const report = { valid: true, errors: [], warnings: [] };
+    core.invoke.mockResolvedValue(report);
+
+    await expect(validateJson("{}")).resolves.toEqual(report);
+    expect(core.invoke).toHaveBeenCalledWith("validate_project_json", {
+      json: "{}",
+      projectPath: null,
+    });
+  });
+
+  it("passes the project path through to the validation command", async () => {
+    core.invoke.mockResolvedValue({ valid: true, errors: [], warnings: [] });
+
+    await validateJson("{}", "/tmp/prj.json");
+    expect(core.invoke).toHaveBeenCalledWith("validate_project_json", {
+      json: "{}",
+      projectPath: "/tmp/prj.json",
+    });
+  });
+});
+
 describe("applyProjectPatch", () => {
   it("invokes the patch command with the project and patch text", async () => {
     const outcome = {
@@ -76,6 +100,18 @@ describe("applyProjectPatch", () => {
     expect(core.invoke).toHaveBeenCalledWith("apply_project_patch", {
       json: '{"id":"prj"}',
       patch: '{"op":"replace_range"}',
+      projectPath: null,
+    });
+  });
+
+  it("passes the project path through to the patch command", async () => {
+    core.invoke.mockResolvedValue({ ok: false, json: null, report: {} });
+
+    await applyProjectPatch("{}", "{}", "/tmp/prj.json");
+    expect(core.invoke).toHaveBeenCalledWith("apply_project_patch", {
+      json: "{}",
+      patch: "{}",
+      projectPath: "/tmp/prj.json",
     });
   });
 
@@ -113,7 +149,16 @@ describe("listSoundSources", () => {
     core.invoke.mockResolvedValue(payload);
 
     await expect(listSoundSources()).resolves.toEqual(payload);
-    expect(core.invoke).toHaveBeenCalledWith("list_sound_sources");
+    expect(core.invoke).toHaveBeenCalledWith("list_sound_sources", { projectPath: null });
+  });
+
+  it("passes the project path through to the list command", async () => {
+    core.invoke.mockResolvedValue({ directory: "/p/sound-sources", sources: [], issues: [] });
+
+    await listSoundSources("/tmp/prj.json");
+    expect(core.invoke).toHaveBeenCalledWith("list_sound_sources", {
+      projectPath: "/tmp/prj.json",
+    });
   });
 
   it("degrades missing fields to empty values", async () => {
