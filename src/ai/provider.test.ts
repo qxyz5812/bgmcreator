@@ -159,7 +159,9 @@ describe("buildChatRequest", () => {
       "Content-Type": "application/json",
       Accept: "text/event-stream, application/json",
       Authorization: "Bearer test-key",
+      "User-Agent": "bgm-tools/0.1.0",
     });
+    expect(init.headers).toMatchObject({ "User-Agent": "bgm-tools/0.1.0" });
     expect(JSON.parse(init.body as string)).toEqual({
       model: "test-model",
       messages: [{ role: "user", content: "make a theme" }],

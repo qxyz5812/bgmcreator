@@ -74,6 +74,8 @@ export function buildChatRequest(
         "Content-Type": "application/json",
         Accept: "text/event-stream, application/json",
         Authorization: `Bearer ${settings.apiKey}`,
+        // Explicit UA overrides tauri-plugin-http's default so the Magpie gateway can identify this client.
+        "User-Agent": "bgm-tools/0.1.0",
       },
       body: JSON.stringify({
         model: settings.model,
