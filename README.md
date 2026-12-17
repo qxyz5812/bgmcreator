@@ -66,13 +66,13 @@ artifact 默认保留 **3 天**（完整安装包）/ **1 天**（portable 快�
 
 1. **Actions** → **Desktop Portable (macOS)** → **Run workflow**（只支持手动触发）。
 2. 下载 `bgm-tools-macos-app` artifact，解压得到 `bgm-tools-macos-app.zip`，再解压得到 `BGM Tools.app`，拖进“应用程序”。
-3. 仅 arm64；未正式签名/未公证（仅 ad-hoc），首次打开按下方分发限制处理。
+3. 通用包（arm64 + Intel）；未正式签名/未公证（仅 ad-hoc），首次打开按下方分发限制处理。
 
-它只跑 `tauri build --bundles app`；不做测试门禁。
+它只跑 `tauri build --target universal-apple-darwin --bundles app`；不做测试门禁。
 
 分发限制（如实说明）：
 
-- **macOS artifact 仅 arm64**：`macos-latest` 是 Apple Silicon 机器，Intel Mac 无法运行这个包。要支持 Intel 需另加 x64 或 universal 构建，当前不做。
+- **完整构建（Desktop Build）的 macOS artifact 仅 arm64**：`macos-latest` 是 Apple Silicon 机器，Intel Mac 无法运行该包；要 Intel 请用上面的 macOS portable workflow（universal 通用包，arm64 + Intel）。
 - **macOS 未签名、未公证**：配置里用 ad-hoc 签名（`signingIdentity: "-"`），**仍可能被 Gatekeeper 拦**，不能保证双击直接运行。首次打开需要右键 → 打开，或到“系统设置 → 隐私与安全性”里允许；如果提示应用“已损坏”，执行 `xattr -cr "/Applications/BGM Tools.app"`。真正无提示需要 Apple Developer ID 签名 + 公证，当前不做。
 - **Windows 未签名**：可能触发 SmartScreen 提示，需选择“更多信息 → 仍要运行”。
 - **AppImage 可能需要 `chmod +x`**：artifact 下载后可能丢失可执行权限，先 `chmod +x bgm-tools*.AppImage` 再运行。
