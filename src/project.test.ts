@@ -184,3 +184,93 @@ describe("parseProject", () => {
     expect(project?.adaptive?.invalid).toMatch(pattern);
   });
 });
+
+describe("parseProject v1.3 layers and layer_id", () => {
+  it("parses adaptive.layers and track.layer_id", () => {
+    const text = JSON.stringify({
+      ...demo,
+      adaptive: { layers: [{ id: "layer_base", name: "base" }] },
+      tracks: demo.tracks.map((track, index) =>
+        index === 0 ? { ...track, layer_id: "layer_base" } : track,
+      ),
+    });
+    const { project, error } = parseProject(text);
+    expect(error).toBeNull();
+    expect(project?.adaptive).toEqual({ layers: [{ id: "layer_base", name: "base" }] });
+    expect(project?.tracks[0].layer_id).toBe("layer_base");
+    expect(project?.tracks[1].layer_id).toBeUndefined();
+  });
+
+  it("keeps an empty adaptive.layers array", () => {
+    const { project } = parseProject(JSON.stringify({ ...demo, adaptive: { layers: [] } }));
+    expect(project?.adaptive).toEqual({ layers: [] });
+    expect(project?.adaptive?.invalid).toBeUndefined();
+  });
+
+  it("leaves layer id/name length and pattern checks to the exporter", () => {
+    const { project } = parseProject(
+      JSON.stringify({ ...demo, adaptive: { layers: [{ id: "bad/id", name: "" }] } }),
+    );
+    expect(project?.adaptive).toEqual({ layers: [{ id: "bad/id", name: "" }] });
+    expect(project?.adaptive?.invalid).toBeUndefined();
+  });
+
+  it("leaves adaptive without layers unchanged", () => {
+    const { project } = parseProject(
+      JSON.stringify({ ...demo, adaptive: { stems: [{ id: "stem_a", name: "A" }] } }),
+    );
+    expect(project?.adaptive).toEqual({ stems: [{ id: "stem_a", name: "A" }] });
+    expect(project?.adaptive?.invalid).toBeUndefined();
+  });
+
+  it.each([
+    ["a non-array block", { layers: "nope" }, /adaptive\.layers must be an array/],
+    ["a non-object entry", { layers: [null] }, /adaptive\.layers\[0\] must be an object/],
+    ["a missing id", { layers: [{ name: "base" }] }, /adaptive\.layers\[0\]: "id" must be a string/],
+    ["a non-string id", { layers: [{ id: 1, name: "base" }] }, /adaptive\.layers\[0\]: "id" must be a string/],
+    [
+      "a missing name",
+      { layers: [{ id: "layer_base" }] },
+      /adaptive\.layers\[0\] \(id "layer_base"\): "name" must be a string/,
+    ],
+    [
+      "a non-string name",
+      { layers: [{ id: "layer_base", name: 7 }] },
+      /adaptive\.layers\[0\] \(id "layer_base"\): "name" must be a string/,
+    ],
+  ])("marks adaptive invalid for %s without crashing", (_label, adaptive, pattern) => {
+    const { project, error } = parseProject(JSON.stringify({ ...demo, adaptive }));
+    expect(error).toBeNull();
+    expect(project?.adaptive?.invalid).toMatch(pattern);
+  });
+
+  it("records a non-string track.layer_id as invalid without dropping the track", () => {
+    const text = JSON.stringify({
+      ...demo,
+      adaptive: { layers: [{ id: "layer_base", name: "base" }] },
+      tracks: demo.tracks.map((track, index) =>
+        index === 0 ? { ...track, layer_id: 42 } : track,
+      ),
+    });
+    const { project, error } = parseProject(text);
+    expect(error).toBeNull();
+    expect(project?.tracks).toHaveLength(3);
+    expect(project?.tracks[0].layer_id).toBeUndefined();
+    expect(project?.adaptive?.invalid).toBe('tracks[0] (id "t_lead"): "layer_id" must be a string.');
+  });
+
+  it("records a non-string layer_id even when adaptive is missing or not an object", () => {
+    for (const adaptive of [undefined, "nope", {}]) {
+      const text = JSON.stringify({
+        ...demo,
+        adaptive,
+        tracks: demo.tracks.map((track, index) =>
+          index === 1 ? { ...track, layer_id: 42 } : track,
+        ),
+      });
+      const { project, error } = parseProject(text);
+      expect(error).toBeNull();
+      expect(project?.adaptive?.invalid).toBe('tracks[1] (id "t_pad"): "layer_id" must be a string.');
+    }
+  });
+});

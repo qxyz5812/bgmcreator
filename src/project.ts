@@ -25,7 +25,13 @@ export type Track = {
   range?: { min_pitch: number; max_pitch: number };
   mixer?: Mixer;
   stem_id?: string;
+  layer_id?: string;
   notes: Note[];
+};
+
+export type AdaptiveLayerView = {
+  id: string;
+  name: string;
 };
 
 export type AdaptiveSegmentView = {
@@ -55,10 +61,11 @@ export type AdaptiveTransitionView = {
 /** Only the adaptive fields the stem exporter reads; other blocks stay in the raw JSON. */
 export type AdaptiveView = {
   stems?: Array<{ id: string; name: string }>;
+  layers?: AdaptiveLayerView[];
   segments?: AdaptiveSegmentView[];
   parameters?: AdaptiveParameterView[];
   transitions?: AdaptiveTransitionView[];
-  /** Set when a v1.2 block cannot be represented; the exporter fails on it instead of dropping it. */
+  /** Set when a v1.2/v1.3 block or track.layer_id cannot be represented; the exporter fails on it instead of dropping it. */
   invalid?: string;
 };
 
@@ -190,7 +197,23 @@ function parseTransitionBlock(raw: unknown): BlockResult<AdaptiveTransitionView>
   return { value: transitions };
 }
 
-function parseTrack(value: unknown): Track | null {
+function parseLayerBlock(raw: unknown): BlockResult<AdaptiveLayerView> {
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw)) return { error: "adaptive.layers must be an array." };
+  const layers: AdaptiveLayerView[] = [];
+  for (const [index, entry] of raw.entries()) {
+    if (!isRecord(entry)) return { error: `adaptive.layers[${index}] must be an object.` };
+    const id = stringField(entry, "id");
+    if (id === null) return { error: `adaptive.layers[${index}]: "id" must be a string.` };
+    const label = `adaptive.layers[${index}] (id "${id}")`;
+    const name = stringField(entry, "name");
+    if (name === null) return { error: `${label}: "name" must be a string.` };
+    layers.push({ id, name });
+  }
+  return { value: layers };
+}
+
+function parseTrack(value: unknown, index: number): { track: Track; error?: string } | null {
   if (!isRecord(value)) return null;
   const id = stringField(value, "id");
   const name = stringField(value, "name");
@@ -222,7 +245,14 @@ function parseTrack(value: unknown): Track | null {
   }
   const stemId = stringField(value, "stem_id");
   if (stemId !== null) track.stem_id = stemId;
-  return track;
+  const layerId = value["layer_id"];
+  if (layerId !== undefined) {
+    if (typeof layerId !== "string") {
+      return { track, error: `tracks[${index}] (id "${id}"): "layer_id" must be a string.` };
+    }
+    track.layer_id = layerId;
+  }
+  return { track };
 }
 
 function parseNote(value: unknown): Note | null {
@@ -317,6 +347,15 @@ export function parseProject(text: string): ParsedProject {
     return { project: null, error: "Project fields have unexpected types or ranges." };
   }
 
+  const parsedTracks: Track[] = [];
+  const trackErrors: string[] = [];
+  tracks.forEach((raw, index) => {
+    const parsed = parseTrack(raw, index);
+    if (!parsed) return;
+    if (parsed.error) trackErrors.push(parsed.error);
+    parsedTracks.push(parsed.track);
+  });
+
   const project: ProjectView = {
     schema_version: schemaVersion,
     id: stringField(value, "id") ?? "",
@@ -327,7 +366,7 @@ export function parseProject(text: string): ParsedProject {
     key: { tonic, mode },
     length_ticks: lengthTicks,
     metadata: { version: metadataVersion, source: { kind: sourceKind } },
-    tracks: tracks.map(parseTrack).filter((track): track is Track => track !== null),
+    tracks: parsedTracks,
   };
   const loop = value["loop"];
   if (isRecord(loop)) {
@@ -338,11 +377,13 @@ export function parseProject(text: string): ParsedProject {
   const style = stringField(metadata, "style");
   if (style) project.metadata.style = style;
   // Stem grouping only needs id/name; bad entries are skipped, not fatal.
-  // v1.2 blocks must not lose data: a malformed block/entry becomes `invalid` and the
-  // exporter fails on it rather than treating it as absent (adaptive-package.md §6.22).
+  // v1.2/v1.3 blocks and track.layer_id must not lose data: a malformed block/entry
+  // becomes `invalid` and the exporter fails on it rather than treating it as absent
+  // (adaptive-package.md §6.22, §6.29).
   const adaptive = value["adaptive"];
+  const view: AdaptiveView = {};
+  let invalid: string | undefined;
   if (isRecord(adaptive)) {
-    const view: AdaptiveView = {};
     const stems = adaptive["stems"];
     if (Array.isArray(stems)) {
       const parsedStems: Array<{ id: string; name: string }> = [];
@@ -354,7 +395,6 @@ export function parseProject(text: string): ParsedProject {
       }
       view.stems = parsedStems;
     }
-    let invalid: string | undefined;
     const segments = parseSegmentBlock(adaptive["segments"]);
     if (segments.value) view.segments = segments.value;
     invalid ??= segments.error;
@@ -364,9 +404,13 @@ export function parseProject(text: string): ParsedProject {
     const transitions = parseTransitionBlock(adaptive["transitions"]);
     if (transitions.value) view.transitions = transitions.value;
     invalid ??= transitions.error;
-    if (invalid !== undefined) view.invalid = invalid;
-    if (Object.keys(view).length > 0) project.adaptive = view;
+    const layers = parseLayerBlock(adaptive["layers"]);
+    if (layers.value) view.layers = layers.value;
+    invalid ??= layers.error;
   }
+  invalid ??= trackErrors[0];
+  if (invalid !== undefined) view.invalid = invalid;
+  if (Object.keys(view).length > 0) project.adaptive = view;
   // Section markers only need name/start_tick; bad entries are skipped, not fatal.
   const sections = value["sections"];
   if (Array.isArray(sections)) {
