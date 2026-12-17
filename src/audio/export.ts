@@ -60,6 +60,13 @@ export type AdaptiveStem = {
   default_volume: number;
 };
 
+/** One layer entry; `track_ids` are the tracks whose `layer_id` names this layer. */
+export type AdaptiveLayer = {
+  id: string;
+  name: string;
+  track_ids: string[];
+};
+
 export type AdaptiveSegment = {
   id: string;
   name: string;
@@ -89,7 +96,7 @@ export type AdaptiveTransition = {
 
 export type AdaptiveManifest = {
   format: "bgm-tools-adaptive";
-  format_version: "1.0" | "1.1" | "1.2";
+  format_version: "1.0" | "1.1" | "1.2" | "1.3";
   project_id: string;
   project_schema_version: string;
   title: string;
@@ -104,6 +111,7 @@ export type AdaptiveManifest = {
   bit_depth: number;
   loop?: ExportLoop;
   stems: AdaptiveStem[];
+  layers?: AdaptiveLayer[];
   segments?: AdaptiveSegment[];
   parameters?: AdaptiveParameter[];
   transitions?: AdaptiveTransition[];
@@ -323,13 +331,41 @@ function validateBlockName(label: string, name: string): void {
 }
 
 /**
- * Validate the optional v1.2 metadata blocks (adaptive-package.md §6.18). Any failure
- * aborts the whole export; nothing is dropped, renamed or degraded. Runs before render.
+ * Validate the optional adaptive metadata blocks (adaptive-package.md §6.18, §6.24,
+ * §6.29). Any failure aborts the whole export; nothing is dropped, renamed or
+ * degraded. Runs before render, even when `project.adaptive` is absent: a track
+ * `layer_id` still has to resolve to a declared layer.
  */
 export function validateAdaptiveBlocks(project: ProjectView): void {
   const adaptive = project.adaptive;
+  if (adaptive?.invalid) throw new Error(adaptive.invalid);
+
+  const layerIds = new Set<string>();
+  if (adaptive?.layers && adaptive.layers.length > 0) {
+    const seen = new Set<string>();
+    adaptive.layers.forEach((layer, index) => {
+      const label = `adaptive.layers[${index}] (id "${layer.id}")`;
+      validateBlockId(label, layer.id);
+      if (seen.has(layer.id)) throw new Error(`Duplicate adaptive layer id "${layer.id}".`);
+      seen.add(layer.id);
+      validateBlockName(label, layer.name);
+      layerIds.add(layer.id);
+    });
+  }
+
+  project.tracks.forEach((track, index) => {
+    if (track.layer_id === undefined) return;
+    if (typeof track.layer_id !== "string") {
+      throw new Error(`tracks[${index}] (id "${track.id}"): "layer_id" must be a string.`);
+    }
+    if (!layerIds.has(track.layer_id)) {
+      throw new Error(
+        `Dangling layer_id "${track.layer_id}" on track "${track.id}": no adaptive.layers entry has that id.`,
+      );
+    }
+  });
+
   if (!adaptive) return;
-  if (adaptive.invalid) throw new Error(adaptive.invalid);
 
   const segmentIds = new Set<string>();
   if (adaptive.segments && adaptive.segments.length > 0) {
@@ -443,6 +479,20 @@ function buildTransitions(project: ProjectView): AdaptiveTransition[] | undefine
     duration_ticks: transition.duration_ticks,
     duration_seconds: ticksToSeconds(transition.duration_ticks, project.ppq, project.tempo),
   }));
+}
+
+function buildLayers(project: ProjectView): AdaptiveLayer[] | undefined {
+  const layers = project.adaptive?.layers;
+  if (!layers || layers.length === 0) return undefined;
+  const out: AdaptiveLayer[] = [];
+  for (const layer of layers) {
+    const trackIds = project.tracks
+      .filter((track) => track.layer_id === layer.id)
+      .map((track) => track.id);
+    if (trackIds.length === 0) continue; // declared but unused: not an output layer
+    out.push({ id: layer.id, name: layer.name, track_ids: trackIds });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /** One rendered stem: a `stem_id` group, or a single ungrouped track. */
@@ -571,11 +621,20 @@ export function buildAdaptiveManifest(
   const segments = buildSegments(project);
   const parameters = buildParameters(project);
   const transitions = buildTransitions(project);
+  const layers = buildLayers(project);
   const hasBlocks = segments !== undefined || parameters !== undefined || transitions !== undefined;
   const manifest: AdaptiveManifest = {
     format: "bgm-tools-adaptive",
-    // Any non-empty v1.2 block means 1.2; else any grouped stem means v1.1; else v1.0.
-    format_version: hasBlocks ? "1.2" : plans.some((plan) => plan.grouped) ? "1.1" : "1.0",
+    // Non-empty layers mean 1.3; else any non-empty v1.2 block means 1.2; else any
+    // grouped stem means 1.1; else 1.0.
+    format_version:
+      layers !== undefined
+        ? "1.3"
+        : hasBlocks
+          ? "1.2"
+          : plans.some((plan) => plan.grouped)
+            ? "1.1"
+            : "1.0",
     project_id: project.id || "project",
     project_schema_version: project.schema_version,
     title: project.title,
@@ -601,6 +660,7 @@ export function buildAdaptiveManifest(
   };
   const loop = loopMetadata(project, sampleRate);
   if (loop) manifest.loop = loop;
+  if (layers) manifest.layers = layers;
   if (segments) manifest.segments = segments;
   if (parameters) manifest.parameters = parameters;
   if (transitions) manifest.transitions = transitions;

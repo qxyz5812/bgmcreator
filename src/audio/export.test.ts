@@ -1080,3 +1080,260 @@ describe("exportStems", () => {
     expect(FakeOfflineAudioContext.instances).toHaveLength(0);
   });
 });
+
+describe("v1.3 layers", () => {
+  const layerBase = { id: "layer_base", name: "base" };
+  const layerSparse = { id: "layer_sparse", name: "sparse" };
+  const layerIntense = { id: "layer_intense", name: "intense" };
+
+  const withLayers = (
+    base: ProjectView,
+    layers: Array<{ id: string; name: string }>,
+    layerByTrack: Record<string, string>,
+  ): ProjectView => ({
+    ...base,
+    adaptive: { ...base.adaptive, layers },
+    tracks: base.tracks.map((track) =>
+      layerByTrack[track.id] !== undefined
+        ? { ...track, layer_id: layerByTrack[track.id] }
+        : track,
+    ),
+  });
+
+  it("outputs layers in adaptive.layers order with track_ids in tracks order", () => {
+    const manifest = buildAdaptiveManifest(
+      withLayers(demoProject, [layerBase, layerSparse, layerIntense], {
+        t_pad: "layer_base",
+        t_bass: "layer_base",
+        t_lead: "layer_intense",
+      }),
+    );
+
+    expect(manifest.format_version).toBe("1.3");
+    expect(manifest.layers).toEqual([
+      { id: "layer_base", name: "base", track_ids: ["t_pad", "t_bass"] },
+      { id: "layer_intense", name: "intense", track_ids: ["t_lead"] },
+    ]);
+    expect(manifest.stems.map((stem) => stem.id)).toEqual(["t_lead", "t_pad", "t_bass"]);
+  });
+
+  it("omits layers and keeps 1.0/1.1/1.2 for missing, empty or all-empty layers", () => {
+    const cases: Array<[ProjectView, "1.0" | "1.1" | "1.2"]> = [
+      [demoProject, "1.0"],
+      [{ ...demoProject, adaptive: { layers: [] } }, "1.0"],
+      [withLayers(demoProject, [layerBase], {}), "1.0"],
+      [withLayers(groupedDemo(), [], {}), "1.1"],
+      [withLayers(groupedDemo(), [layerBase], {}), "1.1"],
+      [withLayers(demoWithBlocks(), [], {}), "1.2"],
+      [withLayers(demoWithBlocks(), [layerBase], {}), "1.2"],
+    ];
+    for (const [project, version] of cases) {
+      const manifest = buildAdaptiveManifest(project);
+      expect(manifest.format_version).toBe(version);
+      expect(manifest).not.toHaveProperty("layers");
+      expect(JSON.stringify(manifest)).not.toContain('"layers"');
+    }
+  });
+
+  it("uses format_version 1.3 over v1.2 blocks and grouped stems", () => {
+    const assignments = { t_pad: "layer_base", t_lead: "layer_intense" };
+    const layers = [layerBase, layerIntense];
+    expect(
+      buildAdaptiveManifest(withLayers(demoWithBlocks(), layers, assignments)).format_version,
+    ).toBe("1.3");
+    expect(
+      buildAdaptiveManifest(withLayers(groupedDemo(), layers, assignments)).format_version,
+    ).toBe("1.3");
+    const groupedWithBlocks: ProjectView = {
+      ...groupedDemo(),
+      adaptive: { ...demoWithBlocks().adaptive, ...groupedDemo().adaptive },
+    };
+    const manifest = buildAdaptiveManifest(withLayers(groupedWithBlocks, layers, assignments));
+    expect(manifest.format_version).toBe("1.3");
+    expect(manifest.segments).toHaveLength(2);
+    expect(manifest.stems.map((stem) => stem.id)).toEqual(["stem_low", "t_lead"]);
+  });
+
+  it("keeps stem_id grouping and layer_id independent", () => {
+    const manifest = buildAdaptiveManifest(
+      withLayers(groupedDemo(), [layerBase, layerIntense], {
+        t_pad: "layer_base",
+        t_bass: "layer_base",
+        t_lead: "layer_intense",
+      }),
+    );
+
+    expect(manifest.format_version).toBe("1.3");
+    expect(manifest.stems.map((stem) => [stem.id, stem.track_ids])).toEqual([
+      ["stem_low", ["t_pad", "t_bass"]],
+      ["t_lead", ["t_lead"]],
+    ]);
+    expect(manifest.stems[0].default_volume).toBe(1);
+    expect(manifest.layers).toEqual([
+      { id: "layer_base", name: "base", track_ids: ["t_pad", "t_bass"] },
+      { id: "layer_intense", name: "intense", track_ids: ["t_lead"] },
+    ]);
+  });
+
+  it("leaves stems, frames, loop, v1.2 blocks and WAV bytes unchanged when layers are added", async () => {
+    stubOfflineAudio();
+    try {
+      const base = demoWithBlocks();
+      const layered = withLayers(base, [layerBase, layerSparse], { t_pad: "layer_base" });
+      const createdAt = "2026-12-08T12:00:00.000Z";
+      const beforeManifest = buildAdaptiveManifest(base, { createdAt });
+      const afterManifest = buildAdaptiveManifest(layered, { createdAt });
+
+      expect(afterManifest.layers).toEqual([
+        { id: "layer_base", name: "base", track_ids: ["t_pad"] },
+      ]);
+      expect(afterManifest.format_version).toBe("1.3");
+      const { format_version: _beforeVersion, ...beforeRest } = beforeManifest;
+      const { format_version: _afterVersion, layers: _layers, ...afterRest } = afterManifest;
+      expect(afterRest).toEqual(beforeRest);
+      expect(afterManifest.stems).toEqual(beforeManifest.stems);
+      expect(afterManifest.frames).toBe(beforeManifest.frames);
+      expect(afterManifest.loop).toEqual(beforeManifest.loop);
+
+      const before = await exportStems(base, {});
+      const after = await exportStems(layered, {});
+      expect(after.stems.map((stem) => stem.file)).toEqual(before.stems.map((stem) => stem.file));
+      after.stems.forEach((stem, index) => expect(stem.wav).toEqual(before.stems[index].wav));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("matches the v1.2 manifest and WAV bytes when no layer has tracks", async () => {
+    stubOfflineAudio();
+    try {
+      const cases: Array<[ProjectView, "1.0" | "1.1" | "1.2"]> = [
+        [demoProject, "1.0"],
+        [groupedDemo(), "1.1"],
+        [demoWithBlocks(), "1.2"],
+      ];
+      const createdAt = "2026-12-08T12:00:00.000Z";
+      for (const [base, version] of cases) {
+        const withEmptyLayers = withLayers(base, [layerBase, layerSparse], {});
+        const beforeManifest = buildAdaptiveManifest(base, { createdAt });
+        const afterManifest = buildAdaptiveManifest(withEmptyLayers, { createdAt });
+        expect(afterManifest).toEqual(beforeManifest);
+        expect(afterManifest.format_version).toBe(version);
+        expect(afterManifest).not.toHaveProperty("layers");
+        expect(JSON.stringify(afterManifest)).not.toContain('"layers"');
+
+        const before = await exportStems(base, {});
+        const after = await exportStems(withEmptyLayers, {});
+        expect(after.stems.map((stem) => stem.file)).toEqual(
+          before.stems.map((stem) => stem.file),
+        );
+        after.stems.forEach((stem, index) => expect(stem.wav).toEqual(before.stems[index].wav));
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ["a non-array block", { layers: "nope" }, /adaptive\.layers must be an array/],
+    ["a non-object entry", { layers: [null] }, /adaptive\.layers\[0\] must be an object/],
+    ["a missing id", { layers: [{ name: "base" }] }, /adaptive\.layers\[0\]: "id" must be a string/],
+    [
+      "a missing name",
+      { layers: [{ id: "layer_base" }] },
+      /adaptive\.layers\[0\] \(id "layer_base"\): "name" must be a string/,
+    ],
+  ])("fails before rendering on %s parsed from malformed JSON", async (_label, adaptive, pattern) => {
+    stubOfflineAudio();
+    try {
+      const parsed = parseProject(JSON.stringify({ ...demo, adaptive })).project;
+      if (!parsed) throw new Error("demo fixture must parse");
+      expect(parsed.adaptive?.invalid).toMatch(pattern);
+      await expect(exportStems(parsed, {})).rejects.toThrow(pattern);
+      expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("fails before rendering on a non-string track.layer_id", async () => {
+    stubOfflineAudio();
+    try {
+      const parsed = parseProject(
+        JSON.stringify({
+          ...demo,
+          adaptive: { layers: [layerBase] },
+          tracks: demo.tracks.map((track, index) =>
+            index === 0 ? { ...track, layer_id: 42 } : track,
+          ),
+        }),
+      ).project;
+      if (!parsed) throw new Error("demo fixture must parse");
+      expect(parsed.adaptive?.invalid).toMatch(/"layer_id" must be a string/);
+      await expect(exportStems(parsed, {})).rejects.toThrow(
+        /tracks\[0\] \(id "t_lead"\): "layer_id" must be a string/,
+      );
+      expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("fails before rendering on a non-string layer_id in an unvalidated view", async () => {
+    stubOfflineAudio();
+    try {
+      const broken: ProjectView = {
+        ...demoProject,
+        adaptive: { layers: [layerBase] },
+        tracks: demoProject.tracks.map((track, index) =>
+          index === 0 ? { ...track, layer_id: 42 as unknown as string } : track,
+        ),
+      };
+      await expect(exportStems(broken, {})).rejects.toThrow(
+        /tracks\[0\] \(id "t_lead"\): "layer_id" must be a string/,
+      );
+      expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ["a dangling layer_id", [layerBase], "layer_missing", /Dangling layer_id "layer_missing" on track "t_pad"/],
+    ["no adaptive.layers", undefined, "layer_base", /Dangling layer_id "layer_base" on track "t_pad"/],
+  ])(
+    "fails before rendering on %s",
+    async (_label, layers, layerId, pattern) => {
+      stubOfflineAudio();
+      try {
+        const project: ProjectView = {
+          ...demoProject,
+          adaptive: layers ? { layers } : undefined,
+          tracks: demoProject.tracks.map((track) =>
+            track.id === "t_pad" ? { ...track, layer_id: layerId } : track,
+          ),
+        };
+        await expect(exportStems(project, {})).rejects.toThrow(pattern);
+        expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each([
+    ["an illegal id", { layers: [{ ...layerBase, id: "layer/base" }] }, /adaptive\.layers\[0\].*id must be 1-64/],
+    ["an over-long id", { layers: [{ ...layerBase, id: "l".repeat(65) }] }, /adaptive\.layers\[0\].*id must be 1-64/],
+    ["a duplicate id", { layers: [layerBase, { ...layerBase, name: "dup" }] }, /Duplicate adaptive layer id "layer_base"/],
+    ["an empty name", { layers: [{ ...layerBase, name: "" }] }, /name must be 1-120 characters/],
+    ["an over-long name", { layers: [{ ...layerBase, name: "n".repeat(121) }] }, /name must be 1-120 characters/],
+  ])("fails before rendering on an empty layer with %s", async (_label, adaptive, pattern) => {
+    stubOfflineAudio();
+    try {
+      await expect(exportStems({ ...demoProject, adaptive }, {})).rejects.toThrow(pattern);
+      expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
