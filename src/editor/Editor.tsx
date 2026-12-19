@@ -103,6 +103,14 @@ export function Editor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
 
+  // After edits/undo the selected track can disappear (e.g. undoing Add track).
+  useEffect(() => {
+    if (selectedTrackId && project.tracks.some((track) => track.id === selectedTrackId)) return;
+    const fallback = project.tracks[0]?.id ?? null;
+    if (fallback !== selectedTrackId) setSelectedTrackId(fallback);
+    if (selectedNote) setSelectedNote(null);
+  }, [project.tracks, selectedTrackId, selectedNote]);
+
   // Mute/solo/volume/loop changes reach a running player immediately.
   useEffect(() => {
     const player = playerRef.current;
@@ -256,60 +264,71 @@ export function Editor({
   );
   const totalSeconds = ticksToSeconds(project.length_ticks, project.ppq, project.tempo);
   const barPatch = addBarPatch(project);
+  const selectedTrack = selectedTrackId
+    ? (project.tracks.find((track) => track.id === selectedTrackId) ?? null)
+    : null;
 
   return (
     <section className="panel editor">
       <h2>{t("playbackHeading")}</h2>
       <div className="transport">
-        <button onClick={play} disabled={playing}>
-          {t("play")}
-        </button>
-        <button onClick={stop} disabled={!playing}>
-          {t("stop")}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (barPatch) applyPatch(barPatch);
-          }}
-          disabled={!editable || barPatch === null}
-          title={t("addBarTitle")}
-        >
-          {t("addBar")}
-        </button>
-        <button type="button" onClick={onOpenAiModify}>
-          {t("aiModifyHeading")}
-        </button>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={loopOn}
-            onChange={(event) => setLoopOn(event.target.checked)}
-          />
-          Loop
-        </label>
-        <label className="toggle">
-          Snap
-          <select
-            aria-label="Snap"
-            value={snap}
-            onChange={(event) => setSnap(Number(event.target.value))}
+        <div className="transport-group">
+          <button className="transport-primary" onClick={play} disabled={playing}>
+            {t("play")}
+          </button>
+          <button onClick={stop} disabled={!playing}>
+            {t("stop")}
+          </button>
+        </div>
+        <div className="transport-group">
+          <button
+            type="button"
+            onClick={() => {
+              if (barPatch) applyPatch(barPatch);
+            }}
+            disabled={!editable || barPatch === null}
+            title={t("addBarTitle")}
           >
-            {SNAP_OPTIONS.map((option) => (
-              <option key={option} value={option}>
-                1/{option}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span>{project.tempo} BPM</span>
-        <span>
-          Bar {beat.bar} · Beat {beat.beat}
-        </span>
-        <span>
-          {playhead.toFixed(2)}s / {totalSeconds.toFixed(2)}s
-        </span>
-        {audioError && <span className="error">{t("audioUnavailable")}</span>}
+            {t("addBar")}
+          </button>
+          <button type="button" onClick={onOpenAiModify}>
+            {t("aiModifyHeading")}
+          </button>
+        </div>
+        <div className="transport-group">
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={loopOn}
+              onChange={(event) => setLoopOn(event.target.checked)}
+            />
+            Loop
+          </label>
+          <label className="toggle">
+            Snap
+            <select
+              aria-label="Snap"
+              value={snap}
+              onChange={(event) => setSnap(Number(event.target.value))}
+            >
+              {SNAP_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  1/{option}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="transport-group transport-meta">
+          <span>{project.tempo} BPM</span>
+          <span>
+            Bar {beat.bar} · Beat {beat.beat}
+          </span>
+          <span>
+            {playhead.toFixed(2)}s / {totalSeconds.toFixed(2)}s
+          </span>
+          {audioError && <span className="error">{t("audioUnavailable")}</span>}
+        </div>
       </div>
       <div className="editor-grid">
         <TrackPanel
@@ -317,6 +336,7 @@ export function Editor({
           settings={settings}
           selectedTrackId={selectedTrackId}
           editable={editable}
+          resetKey={resetKey}
           instrumentOptions={instrumentOptions}
           onSelect={selectTrack}
           onChange={updateTrack}
@@ -325,6 +345,9 @@ export function Editor({
         />
         <section className="roll">
           <h2>Piano roll</h2>
+          {editable && selectedTrack && selectedTrack.notes.length === 0 && (
+            <p className="muted roll-hint">{t("emptyTrackHint")}</p>
+          )}
           {!editable && <p className="error">{t("invalidNotes")}</p>}
           <PianoRoll
             project={project}

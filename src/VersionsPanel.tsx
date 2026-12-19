@@ -60,17 +60,21 @@ export function VersionsPanel({ jsonText, onRestore, disabled = false }: Props) 
       {versions.length === 0 ? (
         <p className="muted">{t("noSavedVersions")}</p>
       ) : (
-        <ul className="issues">
+        <ul className="version-list">
           {versions.map((version) => (
-            <li key={version.id}>
-              <span className="path">{formatSavedAt(version.saved_at)}</span>
-              <p>{version.title}</p>
-              <button onClick={() => onRestore(version.json)} disabled={disabled}>
-                {t("restore")}
-              </button>{" "}
-              <button onClick={() => deleteVersion(version.id)} disabled={disabled}>
-                {t("delete")}
-              </button>
+            <li key={version.id} className="version-item">
+              <div className="version-info">
+                <strong className="version-title">{version.title}</strong>
+                <span className="version-time muted">{formatSavedAt(version.saved_at)}</span>
+              </div>
+              <div className="version-actions">
+                <button onClick={() => onRestore(version.json)} disabled={disabled}>
+                  {t("restore")}
+                </button>
+                <button onClick={() => deleteVersion(version.id)} disabled={disabled}>
+                  {t("delete")}
+                </button>
+              </div>
             </li>
           ))}
         </ul>

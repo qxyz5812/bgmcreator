@@ -127,8 +127,8 @@ export function AiCreatePanel({
   }
 
   return (
-    <details className="panel ai-create" open>
-      <summary>{t("aiCreateHeading")}</summary>
+    <section className="panel ai-create">
+      <h2>{t("aiCreateHeading")}</h2>
       <div className="ai-form">
         <label>
           {t("fieldScene")}
@@ -184,14 +184,6 @@ export function AiCreatePanel({
             }
           />
         </label>
-        <label className="ai-checkbox">
-          <input
-            type="checkbox"
-            checked={brief.loop}
-            onChange={(event) => update("loop", event.target.checked)}
-          />
-          {t("fieldLoop")}
-        </label>
         <label>
           {t("fieldInstruments")}
           <input
@@ -199,6 +191,14 @@ export function AiCreatePanel({
             onChange={(event) => update("instruments", event.target.value)}
             placeholder={t("placeholderInstruments")}
           />
+        </label>
+        <label className="ai-checkbox">
+          <input
+            type="checkbox"
+            checked={brief.loop}
+            onChange={(event) => update("loop", event.target.checked)}
+          />
+          {t("fieldLoop")}
         </label>
         <label className="ai-wide">
           {t("fieldDescription")}
@@ -222,7 +222,7 @@ export function AiCreatePanel({
         )}
       </div>
       {!providerReady && (
-        <div className="ai-actions">
+        <div className="ai-actions ai-callout">
           <p className="ai-provider-note">{t("configureProvider")}</p>
           <button type="button" onClick={onOpenSettings}>
             {t("openSettings")}
@@ -263,6 +263,6 @@ export function AiCreatePanel({
         <summary>{t("promptPreview")}</summary>
         <textarea className="ai-preview" readOnly rows={14} value={prompt} />
       </details>
-    </details>
+    </section>
   );
 }

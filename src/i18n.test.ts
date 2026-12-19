@@ -73,7 +73,7 @@ describe("translate", () => {
   it("keeps the original English strings", () => {
     expect(translate("en", "tabEdit")).toBe("Edit");
     expect(translate("en", "statusDemoLoaded")).toBe("Demo project loaded.");
-    expect(translate("en", "subtitle")).toBe("Phase 1 · Project Shell");
+    expect(translate("en", "subtitle")).toBe("AI-assisted BGM workspace");
   });
 
   it("translates key labels per language", () => {
@@ -101,6 +101,41 @@ describe("translate", () => {
     expect(translate("zh-Hant", "addBarTitle")).toContain("Loop");
     expect(translate("zh-Hans", "trackInstrumentLabel", { name: "Lead" })).toBe("Lead 乐器");
     expect(translate("zh-Hant", "trackInstrumentLabel", { name: "Lead" })).toBe("Lead 樂器");
+  });
+
+  it("uses the product subtitle and accurate add-bar copy in all languages", () => {
+    expect(translate("zh-Hans", "subtitle")).toBe("AI 辅助 BGM 工作台");
+    expect(translate("zh-Hant", "subtitle")).toBe("AI 輔助 BGM 工作台");
+    expect(translate("en", "addBarTitle")).toBe(
+      "Appends one bar. A Loop that ends at the project end is extended with it.",
+    );
+    expect(translate("zh-Hans", "addBarTitle")).toBe(
+      "在末尾追加 1 小节。结束于工程末尾的 Loop 会同步延长。",
+    );
+    expect(translate("zh-Hant", "addBarTitle")).toBe(
+      "在末尾追加 1 小節。結束於專案末尾的 Loop 會同步延長。",
+    );
+  });
+
+  it("keeps the full instrument label while the button uses the short one", () => {
+    expect(translate("en", "changeInstrument")).toBe("Change instrument");
+    expect(translate("en", "changeInstrumentShort")).toBe("Change");
+    expect(translate("zh-Hans", "changeInstrument")).toBe("更改乐器");
+    expect(translate("zh-Hans", "changeInstrumentShort")).toBe("更改");
+    expect(translate("zh-Hant", "changeInstrument")).toBe("變更樂器");
+    expect(translate("zh-Hant", "changeInstrumentShort")).toBe("變更");
+  });
+
+  it("translates the empty-track hint in all three languages", () => {
+    expect(translate("en", "emptyTrackHint")).toBe(
+      "This track is empty. Click the grid to add a note.",
+    );
+    expect(translate("zh-Hans", "emptyTrackHint")).toBe(
+      "这条轨道还没有音符。点击网格即可添加音符。",
+    );
+    expect(translate("zh-Hant", "emptyTrackHint")).toBe(
+      "這條軌道還沒有音符。點擊網格即可新增音符。",
+    );
   });
 
   it("replaces placeholders for counts, filenames, track names and paths", () => {

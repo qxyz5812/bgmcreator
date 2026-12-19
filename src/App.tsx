@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { AiCreatePanel } from "./ai/AiCreatePanel";
@@ -87,6 +87,7 @@ export function App() {
   const [stemFiles, setStemFiles] = useState<Array<{ name: string; blob: Blob }> | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<EditorHandle>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const dialogBusy = useRef(false);
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("edit");
@@ -393,6 +394,18 @@ export function App() {
     }
   }
 
+  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowLeft") nextIndex = (index - 1 + TABS.length) % TABS.length;
+    else if (event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = TABS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    setActiveTab(TABS[nextIndex].id);
+    tabRefs.current[nextIndex]?.focus();
+  }
+
   async function exportMidiFile() {
     const project = parsed.project;
     if (!project || exporting || dialogBusy.current) return;
@@ -536,16 +549,21 @@ export function App() {
       </header>
 
       <div className="tabs" role="tablist" aria-label={t("pages")}>
-        {TABS.map((tab) => (
+        {TABS.map((tab, index) => (
           <button
             key={tab.id}
+            ref={(element) => {
+              tabRefs.current[index] = element;
+            }}
             type="button"
             role="tab"
             id={`tab-${tab.id}`}
             aria-selected={activeTab === tab.id}
             aria-controls={`panel-${tab.id}`}
+            tabIndex={activeTab === tab.id ? 0 : -1}
             className={activeTab === tab.id ? "tab active" : "tab"}
             onClick={() => setActiveTab(tab.id)}
+            onKeyDown={(event) => onTabKeyDown(event, index)}
           >
             {t(tab.label)}
           </button>
@@ -759,32 +777,34 @@ function ProjectPanel({ project }: { project: ProjectView }) {
       <h2>{project.title}</h2>
       <ProjectFacts project={project} />
 
-      <table>
-        <thead>
-          <tr>
-            <th>{t("colTrack")}</th>
-            <th>{t("colRole")}</th>
-            <th>{t("colInstrument")}</th>
-            <th>{t("colNotes")}</th>
-            <th>{t("colMixer")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {project.tracks.map((track) => (
-            <tr key={track.id}>
-              <td>
-                {track.name} <span className="muted">{track.id}</span>
-              </td>
-              <td>{track.role}</td>
-              <td>
-                {track.instrument_ref.source_id} / {track.instrument_ref.preset}
-              </td>
-              <td>{track.notes.length}</td>
-              <td>{mixerSummary(track, t)}</td>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>{t("colTrack")}</th>
+              <th>{t("colRole")}</th>
+              <th>{t("colInstrument")}</th>
+              <th>{t("colNotes")}</th>
+              <th>{t("colMixer")}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {project.tracks.map((track) => (
+              <tr key={track.id}>
+                <td>
+                  {track.name} <span className="muted">{track.id}</span>
+                </td>
+                <td>{track.role}</td>
+                <td>
+                  {track.instrument_ref.source_id} / {track.instrument_ref.preset}
+                </td>
+                <td>{track.notes.length}</td>
+                <td>{mixerSummary(track, t)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

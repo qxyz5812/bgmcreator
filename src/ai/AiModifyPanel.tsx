@@ -117,8 +117,8 @@ export function AiModifyPanel({
   }
 
   return (
-    <details className="panel ai-modify" open>
-      <summary>{t("aiModifyHeading")}</summary>
+    <section className="panel ai-modify">
+      <h2>{t("aiModifyHeading")}</h2>
       {!desktop ? (
         <p className="muted">{t("aiModifyDesktopOnly")}</p>
       ) : (
@@ -141,7 +141,7 @@ export function AiModifyPanel({
             </button>
           </div>
           {!providerReady && (
-            <div className="ai-actions">
+            <div className="ai-actions ai-callout">
               <p className="ai-provider-note">{t("configureProvider")}</p>
               <button type="button" onClick={onOpenSettings}>
                 {t("openSettings")}
@@ -152,6 +152,6 @@ export function AiModifyPanel({
           {error && <p className="error ai-error">{formatMessage(t, error)}</p>}
         </div>
       )}
-    </details>
+    </section>
   );
 }

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { defaultTrackSetting, type TrackSetting } from "../audio/schedule";
 import { useI18n } from "../i18n";
@@ -16,6 +16,8 @@ type Props = {
   settings: Record<string, TrackSetting>;
   selectedTrackId: string | null;
   editable: boolean;
+  /** Incremented on Load demo / Open JSON; reset the list scroll to the selected card. */
+  resetKey: number;
   instrumentOptions: InstrumentOption[];
   onSelect: (trackId: string) => void;
   onChange: (trackId: string, patch: Partial<TrackSetting>) => void;
@@ -28,6 +30,7 @@ export function TrackPanel({
   settings,
   selectedTrackId,
   editable,
+  resetKey,
   instrumentOptions,
   onSelect,
   onChange,
@@ -35,6 +38,7 @@ export function TrackPanel({
   onChangeInstrument,
 }: Props) {
   const { t } = useI18n();
+  const listRef = useRef<HTMLUListElement>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newRole, setNewRole] = useState("melody");
@@ -46,6 +50,22 @@ export function TrackPanel({
     sourceId: string;
     preset: string;
   } | null>(null);
+
+  // Keep the selected card visible inside the scrollable track list only.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !selectedTrackId) return;
+    const item = Array.from(list.children).find(
+      (child) => (child as HTMLElement).dataset.trackId === selectedTrackId,
+    ) as HTMLElement | undefined;
+    if (!item) return;
+    const itemRect = item.getBoundingClientRect();
+    const listRect = list.getBoundingClientRect();
+    if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top;
+    else if (itemRect.bottom > listRect.bottom) {
+      list.scrollTop += itemRect.bottom - listRect.bottom;
+    }
+  }, [selectedTrackId, project.tracks.length, resetKey]);
 
   const hasInstrumentOptions = instrumentOptions.length > 0;
   const optionValues = instrumentOptions.map((option) => ({
@@ -187,10 +207,12 @@ export function TrackPanel({
           </div>
         </form>
       )}
-      <ul className="track-list">
+      <ul className="track-list" ref={listRef}>
         {project.tracks.map((track, index) => {
           const setting = settings[track.id] ?? defaultTrackSetting(track);
           const currentInstrument = track.instrument_ref;
+          const currentSource = currentInstrument.source_id.trim();
+          const currentPreset = currentInstrument.preset.trim();
           const currentValue = encodeInstrumentValue(
             currentInstrument.source_id,
             currentInstrument.preset,
@@ -206,11 +228,11 @@ export function TrackPanel({
             draftSource.length <= 64 &&
             draftPreset.length > 0 &&
             draftPreset.length <= 64 &&
-            (draftSource !== currentInstrument.source_id ||
-              draftPreset !== currentInstrument.preset);
+            (draftSource !== currentSource || draftPreset !== currentPreset);
           return (
             <li
               key={track.id}
+              data-track-id={track.id}
               className={track.id === selectedTrackId ? "track selected" : "track"}
             >
               <button type="button" className="track-select" onClick={() => onSelect(track.id)}>
@@ -249,12 +271,15 @@ export function TrackPanel({
               ) : (
                 <div className="track-instrument">
                   <div className="track-instrument-line">
-                    <span>
+                    <span title={`${currentInstrument.source_id} / ${currentInstrument.preset}`}>
                       {currentInstrument.source_id} / {currentInstrument.preset}
                     </span>
                     <button
                       type="button"
+                      className="track-instrument-change"
                       disabled={!editable}
+                      aria-label={t("changeInstrument")}
+                      title={t("changeInstrument")}
                       onClick={() =>
                         setInstrumentEdit({
                           trackId: track.id,
@@ -263,7 +288,7 @@ export function TrackPanel({
                         })
                       }
                     >
-                      {t("changeInstrument")}
+                      {t("changeInstrumentShort")}
                     </button>
                   </div>
                   {draft && (
