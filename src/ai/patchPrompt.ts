@@ -4,43 +4,46 @@
  * provider settings or secret.
  */
 export function buildPatchPrompt(projectJson: string, instruction: string): string {
-  return `你是一名游戏 BGM 编曲，同时也是严格的 JSON 生成器。
-任务：根据用户要求，对下面这份 Music Project 做局部修改，只输出一个 replace_range patch。
+  return `You are a game BGM arranger and also a strict JSON generator.
+Task: Given the user's request below, make a local modification to the Music Project below, and output only one replace_range patch.
 
-## 用户要求
+## User request
 ${instruction}
 
-## 当前工程（Music Project JSON）
+## Current project (Music Project JSON)
 ${projectJson}
 
-## 输出要求
-- 只输出一个 JSON 对象，不要 markdown 代码围栏、不要解释、不要注释。
-- JSON 必须能被 JSON.parse 直接解析。
-- 对象形状固定为：
+## Language note
+- The user request may be written in any language; treat it as content as written and still follow the required JSON field names, enum values, shapes and rules exactly.
+
+## Output requirements
+- Output only one JSON object; no markdown code fences, no explanations, no comments.
+- The JSON must be directly parseable by JSON.parse.
+- The object shape is fixed:
 {
   "op": "replace_range",
   "target": { "track_ids": ["t_lead"], "from_bar": 2, "to_bar": 3 },
   "payload": { "notes": [ { "pitch": 76, "start_tick": 1920, "duration_ticks": 480, "velocity": 100 } ] }
 }
-- op 只能是 "replace_range"。
-- target.track_ids：要修改的轨道 id 数组，至少一条，且必须是上面工程中已存在的轨道。
-- target.from_bar / to_bar：1 起始的小节号，半开区间 [from_bar, to_bar)；必须满足 1 ≤ from_bar < to_bar，且 to_bar 不超过工程小节数。
+- op must be "replace_range".
+- target.track_ids: array of track ids to modify, at least one, and each must exist in the project above.
+- target.from_bar / to_bar: 1-based bar numbers, half-open interval [from_bar, to_bar); must satisfy 1 ≤ from_bar < to_bar, and to_bar must not exceed the project's bar count.
 
-## 只改指定轨道与区间
-- 只有 target.track_ids 列出的轨道会被修改；其它轨道和 sections、harmony、metadata、mixer、instrument_ref、adaptive 全部保留，不要在 patch 里重复它们。
-- 只替换这些轨道在 [from_bar, to_bar) 内的音符；区间外的音符保持不变。
-- 小节与 tick 的换算：bar_ticks = ppq * numerator * 4 / denominator（ppq 与 time_signature 取自上面的工程）。
-- 示例：bar N 起点 = (N-1) * bar_ticks；[from_bar, to_bar) 对应 tick 区间 [(from_bar-1) * bar_ticks, (to_bar-1) * bar_ticks)。
+## Only modify the specified tracks and range
+- Only tracks listed in target.track_ids are modified; all other tracks and sections, harmony, metadata, mixer, instrument_ref, adaptive are kept; do not repeat them in the patch.
+- Only replace notes of those tracks within [from_bar, to_bar); notes outside the range stay unchanged.
+- Bar/tick conversion: bar_ticks = ppq * numerator * 4 / denominator (ppq and time_signature come from the project above).
+- Example: bar N starts at (N-1) * bar_ticks; [from_bar, to_bar) maps to tick range [(from_bar-1) * bar_ticks, (to_bar-1) * bar_ticks).
 
-## 音符规则
-- payload.notes 是 Note 数组，形状 { "pitch": 0–127 整数, "start_tick": ≥0 整数, "duration_ticks": ≥1 整数, "velocity": 1–127 整数 }，可选 articulation（normal/staccato/legato/accent/marcato/tenuto）。
-- pitch 必须在 0–127，velocity 必须在 1–127，duration_ticks 必须 ≥ 1。
-- start_tick 使用工程绝对 tick（从工程起点算起），不是小节内偏移。
-- start_tick 必须落在目标小节区间对应的 tick 区间内。
-- start_tick + duration_ticks 不得越过 to_bar 对应的 tick 上界（不允许借修改侵入下一小节）。
-- 所有时间用整数 tick，不要用秒、浮点 beat 或直接写小节号。
+## Note rules
+- payload.notes is an array of Notes, shape { "pitch": 0–127 integer, "start_tick": ≥0 integer, "duration_ticks": ≥1 integer, "velocity": 1–127 integer }, with optional articulation (normal/staccato/legato/accent/marcato/tenuto).
+- pitch must be 0–127, velocity must be 1–127, duration_ticks must be ≥ 1.
+- start_tick uses absolute project ticks (counted from the project start), not an offset within the bar.
+- start_tick must fall within the tick range corresponding to the target bar range.
+- start_tick + duration_ticks must not cross the tick upper bound corresponding to to_bar (the modification must not spill into the next bar).
+- Use integer ticks for all times; do not use seconds, floating-point beats, or direct bar numbers.
 
-只输出那个 JSON 对象。`;
+Output only that JSON object.`;
 }
 
 /** Minimal shape of one validation error, kept dependency-free for testing. */
@@ -63,47 +66,50 @@ export function buildPatchRepairPrompt(
   errors: string[],
 ): string {
   const errorList = errors.map((error) => `- ${error}`).join("\n");
-  return `你是一名游戏 BGM 编曲，同时也是严格的 JSON 生成器。
-任务：上一次对同一份 Music Project 的局部修改没有通过解析或校验。请根据下面的错误信息，重新生成一个修正后的 replace_range patch。
+  return `You are a game BGM arranger and also a strict JSON generator.
+Task: The previous local modification to the same Music Project failed parsing or validation. Using the error details below, regenerate a corrected replace_range patch.
 
-## 用户要求
+## User request
 ${instruction}
 
-## 当前工程（Music Project JSON）
+## Current project (Music Project JSON)
 ${projectJson}
 
-## 上一次的输出（未通过）
+## Previous output (rejected)
 ${previousOutput}
 
-## 需要修正的错误
+## Errors to fix
 ${errorList || "- (none)"}
 
-## 输出要求
-- 只输出一个 JSON 对象，不要 markdown 代码围栏、不要解释、不要注释。
-- JSON 必须能被 JSON.parse 直接解析。
-- 对象形状固定为：
+## Language note
+- The user request may be written in any language; treat it as content as written and still follow the required JSON field names, enum values, shapes and rules exactly.
+
+## Output requirements
+- Output only one JSON object; no markdown code fences, no explanations, no comments.
+- The JSON must be directly parseable by JSON.parse.
+- The object shape is fixed:
 {
   "op": "replace_range",
   "target": { "track_ids": ["t_lead"], "from_bar": 2, "to_bar": 3 },
   "payload": { "notes": [ { "pitch": 76, "start_tick": 1920, "duration_ticks": 480, "velocity": 100 } ] }
 }
-- op 只能是 "replace_range"。
-- target.track_ids：要修改的轨道 id 数组，至少一条，且必须是上面工程中已存在的轨道。
-- target.from_bar / to_bar：1 起始的小节号，半开区间 [from_bar, to_bar)；必须满足 1 ≤ from_bar < to_bar，且 to_bar 不超过工程小节数。
+- op must be "replace_range".
+- target.track_ids: array of track ids to modify, at least one, and each must exist in the project above.
+- target.from_bar / to_bar: 1-based bar numbers, half-open interval [from_bar, to_bar); must satisfy 1 ≤ from_bar < to_bar, and to_bar must not exceed the project's bar count.
 
-## 只改指定轨道与区间
-- 只有 target.track_ids 列出的轨道会被修改；其它轨道和 sections、harmony、metadata、mixer、instrument_ref、adaptive 全部保留，不要在 patch 里重复它们。
-- 只替换这些轨道在 [from_bar, to_bar) 内的音符；区间外的音符保持不变。
-- 小节与 tick 的换算：bar_ticks = ppq * numerator * 4 / denominator（ppq 与 time_signature 取自上面的工程）。
-- 示例：bar N 起点 = (N-1) * bar_ticks；[from_bar, to_bar) 对应 tick 区间 [(from_bar-1) * bar_ticks, (to_bar-1) * bar_ticks)。
+## Only modify the specified tracks and range
+- Only tracks listed in target.track_ids are modified; all other tracks and sections, harmony, metadata, mixer, instrument_ref, adaptive are kept; do not repeat them in the patch.
+- Only replace notes of those tracks within [from_bar, to_bar); notes outside the range stay unchanged.
+- Bar/tick conversion: bar_ticks = ppq * numerator * 4 / denominator (ppq and time_signature come from the project above).
+- Example: bar N starts at (N-1) * bar_ticks; [from_bar, to_bar) maps to tick range [(from_bar-1) * bar_ticks, (to_bar-1) * bar_ticks).
 
-## 音符规则
-- payload.notes 是 Note 数组，形状 { "pitch": 0–127 整数, "start_tick": ≥0 整数, "duration_ticks": ≥1 整数, "velocity": 1–127 整数 }，可选 articulation（normal/staccato/legato/accent/marcato/tenuto）。
-- pitch 必须在 0–127，velocity 必须在 1–127，duration_ticks 必须 ≥ 1。
-- start_tick 使用工程绝对 tick（从工程起点算起），不是小节内偏移。
-- start_tick 必须落在目标小节区间对应的 tick 区间内。
-- start_tick + duration_ticks 不得越过 to_bar 对应的 tick 上界（不允许借修改侵入下一小节）。
-- 所有时间用整数 tick，不要用秒、浮点 beat 或直接写小节号。
+## Note rules
+- payload.notes is an array of Notes, shape { "pitch": 0–127 integer, "start_tick": ≥0 integer, "duration_ticks": ≥1 integer, "velocity": 1–127 integer }, with optional articulation (normal/staccato/legato/accent/marcato/tenuto).
+- pitch must be 0–127, velocity must be 1–127, duration_ticks must be ≥ 1.
+- start_tick uses absolute project ticks (counted from the project start), not an offset within the bar.
+- start_tick must fall within the tick range corresponding to the target bar range.
+- start_tick + duration_ticks must not cross the tick upper bound corresponding to to_bar (the modification must not spill into the next bar).
+- Use integer ticks for all times; do not use seconds, floating-point beats, or direct bar numbers.
 
-只输出那个修正后的 JSON 对象。`;
+Output only that corrected JSON object.`;
 }

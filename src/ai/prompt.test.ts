@@ -23,7 +23,7 @@ addFormats(ajv);
 const validate = ajv.compile(schema);
 
 function exampleFrom(prompt: string): unknown {
-  const json = extractJsonObject(prompt.slice(prompt.indexOf("## 示例")));
+  const json = extractJsonObject(prompt.slice(prompt.indexOf("## Example")));
   expect(json).not.toBeNull();
   return JSON.parse(json as string);
 }
@@ -43,7 +43,7 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("gentle");
     expect(prompt).toContain("flute, strings");
     expect(prompt).toContain("night market");
-    expect(prompt).toContain("小节数：8");
+    expect(prompt).toContain("Bars: 8");
     expect(prompt).toContain("96 BPM");
   });
 
@@ -56,7 +56,7 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("velocity 1–127");
     expect(prompt).toContain("duration_ticks ≥ 1");
     expect(prompt).toContain("metadata.source.kind");
-    expect(prompt).toContain("只输出一个 JSON 对象");
+    expect(prompt).toContain("Output exactly one JSON object");
   });
 
   it("states the key enum, section and harmony shapes", () => {
@@ -64,44 +64,44 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("C / C# / Db");
     expect(prompt).toContain("Bb / B");
     expect(prompt).toContain("mixolydian");
-    expect(prompt).toContain("sections 可选");
+    expect(prompt).toContain("sections are optional");
     expect(prompt).toContain("{id, name, start_tick, end_tick}");
-    expect(prompt).toContain("升序");
-    expect(prompt).toContain("互不重叠");
+    expect(prompt).toContain("sorted by start_tick ascending");
+    expect(prompt).toContain("non-overlapping");
     expect(prompt).toContain('{ "points": [{ "tick": 0, "value": 0.35 }, { "tick": 1920, "value": 0.55 }] }');
-    expect(prompt).toContain("至少 2 个点");
-    expect(prompt).toContain("禁止把 intensity 写成数字");
-    expect(prompt).toContain("harmony 可选");
+    expect(prompt).toContain("at least 2 points");
+    expect(prompt).toContain("never encode intensity as a number");
+    expect(prompt).toContain("harmony is optional");
     expect(prompt).toContain("chords: [{id, symbol, start_tick, duration_ticks}]");
     expect(prompt).toContain("progressions?");
-    expect(prompt).toContain("tags 是 string[]（≤20 项，每项 1–40）");
+    expect(prompt).toContain("tags is string[] (≤20 items, each 1–40)");
   });
 
   it("states the hard constraints for real output values", () => {
-    expect(prompt).toContain("硬约束");
-    expect(prompt).toContain("示例固定 2 小节 / 3840 ticks");
-    expect(prompt).toContain("禁止照抄 3840");
-    expect(prompt).toContain("length_ticks 必须是 15360");
-    expect(prompt).toContain("loop.end_tick 必须是 15360");
-    expect(prompt).toContain("全工程唯一的新 id");
-    expect(prompt).toContain("created_at/updated_at 用当前 RFC3339 UTC");
+    expect(prompt).toContain("Hard constraints");
+    expect(prompt).toContain("fixed at 2 bars / 3840 ticks");
+    expect(prompt).toContain("do not copy 3840");
+    expect(prompt).toContain("length_ticks must be 15360");
+    expect(prompt).toContain("loop.end_tick must be 15360");
+    expect(prompt).toContain("fresh ids unique across the whole project");
+    expect(prompt).toContain("created_at/updated_at");
   });
 
   it("clamps bars and tempo", () => {
     const high = buildPrompt({ ...brief, bars: 999, tempo: 999 });
-    expect(high).toContain("小节数：64");
+    expect(high).toContain("Bars: 64");
     expect(high).toContain("length_ticks = 122880");
     expect(high).toContain("400 BPM");
 
     const low = buildPrompt({ ...brief, bars: 0, tempo: 1 });
-    expect(low).toContain("小节数：1");
+    expect(low).toContain("Bars: 1");
     expect(low).toContain("length_ticks = 1920");
     expect(low).toContain("20 BPM");
   });
 
   it("falls back to default bars/tempo for empty or NaN input", () => {
     const text = buildPrompt({ ...brief, bars: Number.NaN, tempo: Number.NaN });
-    expect(text).toContain("小节数：8");
+    expect(text).toContain("Bars: 8");
     expect(text).toContain("96 BPM");
   });
 
@@ -111,15 +111,39 @@ describe("buildPrompt", () => {
     expect(on).not.toEqual(off);
     expect(on).toContain('"end_tick": 15360');
     expect(on).toContain('"loop"');
-    expect(off).toContain("省略 loop 字段");
+    expect(off).toContain("omit the loop field");
     expect(off).not.toContain('"loop":');
   });
 
   it("uses the default brief when no fields are set", () => {
     const text = buildPrompt(DEFAULT_BRIEF);
-    expect(text).toContain("小节数：8");
+    expect(text).toContain("Bars: 8");
     expect(text).toContain("96 BPM");
-    expect(text).toContain("（未指定）");
+    expect(text).toContain("(not specified)");
+  });
+
+  it("has no CJK text for an English brief", () => {
+    expect(prompt).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(prompt).not.toMatch(/[\u3000-\u303f\uff00-\uffef]/);
+  });
+
+  it("embeds a Chinese brief verbatim inside the English template", () => {
+    const chineseBrief = buildPrompt({
+      ...brief,
+      scene: "村庄",
+      style: "8-bit",
+      mood: "紧张",
+      instruments: "长笛、弦乐",
+      description: "夜晚市场，战斗切换",
+    });
+    for (const value of ["村庄", "8-bit", "紧张", "长笛、弦乐", "夜晚市场，战斗切换"]) {
+      expect(chineseBrief).toContain(value);
+    }
+    expect(chineseBrief).toContain("any language");
+    expect(chineseBrief).toContain("Output exactly one JSON object");
+    expect(chineseBrief).toContain("schema_version");
+    expect(chineseBrief).not.toContain("只输出一个 JSON 对象");
+    expect(chineseBrief).toContain("Scene/purpose: 村庄");
   });
 
   it("ends with a valid example project", () => {
