@@ -59,6 +59,31 @@ type Props = {
 
 const SNAP_OPTIONS = [4, 8, 16];
 
+export type EditorShortcut = "select-all" | "clear-selection" | "delete-notes" | null;
+
+type ShortcutTarget = { tagName?: string; isContentEditable?: boolean } | null;
+
+/** Editor shortcuts apply only outside form controls and editable text. */
+export function editorShortcut(
+  event: { key: string; ctrlKey: boolean; metaKey: boolean; isComposing?: boolean },
+  target: ShortcutTarget,
+): EditorShortcut {
+  if (event.isComposing) return null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return null;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") return "select-all";
+  if (event.key === "Escape") return "clear-selection";
+  if (event.key === "Delete" || event.key === "Backspace") return "delete-notes";
+  return null;
+}
+
 function validSelections(
   project: ProjectView,
   selectedTrackId: string | null,
@@ -103,6 +128,7 @@ export function Editor({
   const [playhead, setPlayhead] = useState(0);
   const [audioError, setAudioError] = useState(false);
   const playerRef = useRef<AudioPlayer | null>(null);
+  const addTrackButtonRef = useRef<HTMLButtonElement>(null);
 
   function getPlayer(): AudioPlayer {
     if (!playerRef.current) playerRef.current = new AudioPlayer();
@@ -204,6 +230,11 @@ export function Editor({
     setSelectedNotes([]);
   }
 
+  function closeAddTrackForm() {
+    setAddTrackOpen(false);
+    addTrackButtonRef.current?.focus();
+  }
+
   function handleAddTrack(input: NewTrackInput): boolean {
     if (!editable) return false;
     const result = addTrackPatch(project, input);
@@ -239,22 +270,33 @@ export function Editor({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!active) return;
-      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (!active || event.isComposing) return;
       const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
+      const shortcut = editorShortcut(event, target);
+      if (!shortcut || !editable) return;
+      if (shortcut === "select-all") {
+        event.preventDefault();
+        const track = selectedTrackId
+          ? project.tracks.find((item) => item.id === selectedTrackId)
+          : undefined;
+        setSelectedNotes(
+          track ? track.notes.map((_, index) => ({ trackId: track.id, index })) : [],
+        );
         return;
       }
-      if (!editable || activeSelections.length === 0) return;
+      if (shortcut === "clear-selection") {
+        if (activeSelections.length === 0) return;
+        event.preventDefault();
+        setSelectedNotes([]);
+        return;
+      }
+      if (activeSelections.length === 0) return;
       event.preventDefault();
       deleteSelectedNotes();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, activeSelections, editable, project, playing, onEdit]);
+  }, [active, activeSelections, editable, project, playing, onEdit, selectedTrackId]);
 
   function play() {
     const player = getPlayer();
@@ -380,20 +422,35 @@ export function Editor({
         <section className="roll">
           <div className="roll-head">
             <h2>Piano roll</h2>
-            <button
-              type="button"
-              onClick={() => setAddTrackOpen((open) => !open)}
-              disabled={!editable}
-            >
-              {t("addTrack")}
-            </button>
+            <div className="roll-head-actions">
+              <span className="roll-head-live" aria-live="polite">
+                {activeSelections.length > 0 && (
+                  <span className="roll-selection-count">
+                    {activeSelections.length === 1
+                      ? t("noteSelected")
+                      : t("notesSelected", { count: activeSelections.length })}
+                  </span>
+                )}
+              </span>
+              <button
+                ref={addTrackButtonRef}
+                type="button"
+                onClick={() => setAddTrackOpen((open) => !open)}
+                disabled={!editable}
+                aria-expanded={addTrackOpen}
+                aria-controls="add-track-form"
+                title={t("addTrack")}
+              >
+                {t("addTrack")}
+              </button>
+            </div>
           </div>
           {addTrackOpen && (
             <AddTrackForm
               editable={editable}
               instrumentOptions={instrumentOptions}
               onAddTrack={handleAddTrack}
-              onClose={() => setAddTrackOpen(false)}
+              onClose={closeAddTrackForm}
             />
           )}
           {editable && <p className="muted roll-help">{t("rollHelp")}</p>}

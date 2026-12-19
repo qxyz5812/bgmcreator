@@ -407,6 +407,10 @@ button.transport-primary:disabled:hover {
   width: 72px;
 }
 
+.inspector-hint {
+  margin: 6px 0 0;
+}
+
 .inspector-fields input,
 select {
   border: 1px solid #33404f;
@@ -629,6 +633,7 @@ select {
 
 .roll-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -639,7 +644,35 @@ select {
   margin: 0;
 }
 
-.tracks-head button,
+.roll-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.roll-head-live {
+  display: inline-flex;
+  align-items: center;
+}
+
+.roll-head-live:not(:empty) {
+  margin-right: 5px;
+}
+
+.roll-selection-count {
+  padding: 2px 4px;
+  border: 1px solid #33404f;
+  border-radius: 999px;
+  background: #131b28;
+  color: #8b98a9;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 .roll-head button,
 .track-instrument button,
 .track-add-actions button {
@@ -662,6 +695,17 @@ select {
   width: 100%;
   max-width: 360px;
   margin: 0 0 8px auto;
+  padding: 10px 12px;
+  gap: 6px;
+  border-color: #33404f;
+  background: #131b28;
+}
+
+.roll-add-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #dce3ec;
 }
 
 .track-add-form label,
@@ -755,6 +799,14 @@ select {
 .roll-help {
   margin: 0 0 8px;
   line-height: 1.4;
+}
+
+.roll-note {
+  transition: filter 80ms ease;
+}
+
+.roll-note-editable:hover {
+  filter: brightness(1.12);
 }
 
 .track-instrument {

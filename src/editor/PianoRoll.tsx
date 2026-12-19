@@ -5,7 +5,7 @@ import type {
 } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { secondsToTicks, ticksToSeconds } from "../audio/schedule";
+import { secondsToTicks } from "../audio/schedule";
 import { useI18n } from "../i18n";
 import { barTicks, type Note, type ProjectPatch, type ProjectView, type Track } from "../project";
 import {
@@ -16,18 +16,38 @@ import {
   type NoteSelection,
   type NoteUpdate,
 } from "./edit";
+import {
+  EDGE_PX,
+  HEADER_HEIGHT,
+  LABEL_WIDTH,
+  normalizeBox,
+  noteBox,
+  notesInBox,
+  PX_PER_SECOND,
+  rollHeight,
+  rollWidth,
+  ROW_HEIGHT,
+  tickToX,
+  type PitchRange,
+} from "./rollGeometry";
 import { pitchRange, trackColor } from "./view";
 
-const ROW_HEIGHT = 10;
-const LABEL_WIDTH = 44;
-const HEADER_HEIGHT = 18;
-const PX_PER_SECOND = 96;
-/** Right-edge hot zone for resizing, in SVG pixels. */
-const EDGE_PX = 6;
 /** Pointer travel (SVG pixels) before a background press becomes a box selection. */
 const BOX_THRESHOLD = 4;
 
-type PitchRange = { min: number; max: number };
+export type NoteCursor = "default" | "grab" | "grabbing" | "ew-resize";
+
+/** Hover/drag cursor for one note: drag state wins over the right-edge hot zone. */
+export function resolveNoteCursor(options: {
+  editableTrack: boolean;
+  dragMode: "grabbing" | "ew-resize" | null;
+  hoverEdge: boolean;
+}): NoteCursor {
+  if (!options.editableTrack) return "default";
+  if (options.dragMode === "grabbing") return "grabbing";
+  if (options.dragMode === "ew-resize") return "ew-resize";
+  return options.hoverEdge ? "ew-resize" : "grab";
+}
 
 type Props = {
   project: ProjectView;
@@ -57,6 +77,11 @@ type NoteDrag = {
   baseDuration: number;
   /** Frozen pitch window so rows do not shift under the cursor mid-drag. */
   range: PitchRange;
+  pointerId: number;
+  captureTarget: SVGRectElement;
+  /** Selection before pointerdown, restored when Esc cancels a selection-changing drag. */
+  previousSelection: NoteSelection[];
+  project: ProjectView;
 };
 
 type BoxDrag = {
@@ -66,10 +91,10 @@ type BoxDrag = {
   currentY: number;
   additive: boolean;
   pointerId: number;
+  captureTarget: SVGRectElement;
+  project: ProjectView;
   moved: boolean;
 };
-
-type BoxRect = { left: number; top: number; right: number; bottom: number };
 
 function sameGeometry(a: Note, b: Note): boolean {
   return (
@@ -79,13 +104,8 @@ function sameGeometry(a: Note, b: Note): boolean {
   );
 }
 
-function boxRect(box: BoxDrag): BoxRect {
-  return {
-    left: Math.min(box.startX, box.currentX),
-    top: Math.min(box.startY, box.currentY),
-    right: Math.max(box.startX, box.currentX),
-    bottom: Math.max(box.startY, box.currentY),
-  };
+function releaseCapture(target: SVGRectElement | null, pointerId: number): void {
+  if (target && target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
 }
 
 export function PianoRoll({
@@ -107,6 +127,9 @@ export function PianoRoll({
   const previewRef = useRef<{ trackId: string; updates: NoteUpdate[] } | null>(null);
   const [preview, setPreview] = useState<{ trackId: string; updates: NoteUpdate[] } | null>(null);
   const [frozenRange, setFrozenRange] = useState<PitchRange | null>(null);
+  const [altPressed, setAltPressed] = useState(false);
+  const [edgeHover, setEdgeHover] = useState<{ trackId: string; index: number } | null>(null);
+  const [dragCursor, setDragCursor] = useState<"grabbing" | "ew-resize" | null>(null);
   const [selectionBox, setSelectionBox] = useState<{
     x: number;
     y: number;
@@ -117,12 +140,51 @@ export function PianoRoll({
   const liveRange = pitchRange(project.tracks);
   const range = frozenRange ?? liveRange;
   const top = HEADER_HEIGHT;
-  const height = top + (range.max - range.min + 1) * ROW_HEIGHT;
-  const secondsOf = (ticks: number) => ticksToSeconds(ticks, project.ppq, project.tempo);
-  const xOfTick = (tick: number) => LABEL_WIDTH + secondsOf(tick) * PX_PER_SECOND;
-  const width = Math.max(560, Math.ceil(xOfTick(project.length_ticks)));
+  const height = rollHeight(range);
+  const xOfTick = (tick: number) => tickToX(tick, project.ppq, project.tempo);
+  const width = rollWidth(project.length_ticks, project.ppq, project.tempo);
   const barLength = barTicks(project) ?? project.ppq * 4;
   const barCount = Math.max(1, Math.ceil(project.length_ticks / barLength));
+
+  // Alt/Option feedback for the add-note cursor; window keys catch presses outside the roll.
+  useEffect(() => {
+    const syncAlt = (event: KeyboardEvent) => setAltPressed(event.altKey);
+    const releaseAlt = (event: KeyboardEvent) => {
+      setAltPressed(event.key === "Alt" ? false : event.altKey);
+    };
+    const resetAlt = () => setAltPressed(false);
+    window.addEventListener("keydown", syncAlt);
+    window.addEventListener("keyup", releaseAlt);
+    window.addEventListener("blur", resetAlt);
+    return () => {
+      window.removeEventListener("keydown", syncAlt);
+      window.removeEventListener("keyup", releaseAlt);
+      window.removeEventListener("blur", resetAlt);
+    };
+  }, []);
+
+  // Project/track changes invalidate hover and any gesture whose captured element or notes vanished.
+  useEffect(() => {
+    setEdgeHover(null);
+    if (dragRef.current) cancelNoteDrag(false);
+    if (boxRef.current) cancelBoxDrag();
+  }, [project, selectedTrackId, editable]);
+
+  // Esc cancels an active gesture before Editor's Escape-to-clear handler sees it.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!editable || event.isComposing || event.key !== "Escape") return;
+      const drag = dragRef.current;
+      const box = boxRef.current;
+      if (!drag && !box) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (drag) cancelNoteDrag(true);
+      else cancelBoxDrag();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [editable, onSelectNotes]);
 
   // Client coordinates -> SVG user units, robust to the element being scaled.
   function toSvg(event: { clientX: number; clientY: number }): { x: number; y: number } | null {
@@ -148,6 +210,24 @@ export function PianoRoll({
     previewRef.current = null;
     setPreview(null);
     setFrozenRange(null);
+    setDragCursor(null);
+    setEdgeHover(null);
+  }
+
+  function cancelNoteDrag(restoreSelection: boolean) {
+    const drag = dragRef.current;
+    if (!drag) return;
+    clearDrag();
+    releaseCapture(drag.captureTarget, drag.pointerId);
+    if (restoreSelection) onSelectNotes(drag.previousSelection);
+  }
+
+  function cancelBoxDrag() {
+    const box = boxRef.current;
+    if (!box) return;
+    boxRef.current = null;
+    setSelectionBox(null);
+    releaseCapture(box.captureTarget, box.pointerId);
   }
 
   function updateBoxPoint(event: { clientX: number; clientY: number }, box: BoxDrag): void {
@@ -167,7 +247,7 @@ export function PianoRoll({
 
   function showSelectionBox(box: BoxDrag) {
     if (!box.moved) return;
-    const rect = boxRect(box);
+    const rect = normalizeBox(box.startX, box.startY, box.currentX, box.currentY);
     setSelectionBox({
       x: rect.left,
       y: rect.top,
@@ -180,6 +260,7 @@ export function PianoRoll({
     if (!editable || event.button !== 0 || !selectedTrackId) return;
     const point = toSvg(event);
     if (!point || point.x < LABEL_WIDTH || point.y < top) return;
+    setAltPressed(event.altKey);
     event.preventDefault();
     if (event.altKey) {
       const pitch = range.max - Math.floor((point.y - top) / ROW_HEIGHT);
@@ -216,6 +297,8 @@ export function PianoRoll({
       currentY: clamped.y,
       additive: event.shiftKey || event.ctrlKey || event.metaKey,
       pointerId: event.pointerId,
+      captureTarget: event.currentTarget,
+      project,
       moved: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -228,40 +311,39 @@ export function PianoRoll({
     showSelectionBox(box);
   }
 
+  function handleBackgroundCaptureLost(event: ReactPointerEvent<SVGRectElement>) {
+    const box = boxRef.current;
+    if (
+      !box ||
+      box.pointerId !== event.pointerId ||
+      box.captureTarget !== event.currentTarget
+    ) {
+      return;
+    }
+    cancelBoxDrag();
+  }
+
   function finishBox(event: ReactPointerEvent<SVGRectElement>, canceled: boolean) {
     const box = boxRef.current;
     if (!box || box.pointerId !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
     if (!canceled) updateBoxPoint(event, box);
     boxRef.current = null;
     setSelectionBox(null);
-    if (canceled) return;
+    releaseCapture(event.currentTarget, event.pointerId);
+    if (canceled || box.project !== project) return;
     if (!box.moved) {
       if (selectedNotes.length > 0) onSelectNotes([]);
       return;
     }
-    const rect = boxRect(box);
+    const rect = normalizeBox(box.startX, box.startY, box.currentX, box.currentY);
     const track = selectedTrackId
       ? project.tracks.find((item) => item.id === selectedTrackId)
       : undefined;
     const hits: NoteSelection[] = [];
     if (track) {
-      track.notes.forEach((note, index) => {
-        const x = xOfTick(note.start_tick);
-        const y = top + (range.max - note.pitch) * ROW_HEIGHT + 1;
-        const noteWidth = Math.max(2, secondsOf(note.duration_ticks) * PX_PER_SECOND - 1);
-        const noteHeight = ROW_HEIGHT - 2;
-        if (
-          rect.left <= x + noteWidth &&
-          rect.right >= x &&
-          rect.top <= y + noteHeight &&
-          rect.bottom >= y
-        ) {
-          hits.push({ trackId: track.id, index });
-        }
-      });
+      for (const index of notesInBox(track.notes, rect, range, project.ppq, project.tempo)) {
+        hits.push({ trackId: track.id, index });
+      }
     }
     if (!box.additive) {
       onSelectNotes(hits);
@@ -283,6 +365,7 @@ export function PianoRoll({
     event.stopPropagation();
     const switchingTrack = track.id !== selectedTrackId;
     if (switchingTrack) {
+      setEdgeHover(null);
       onSelectTrack(track.id);
       onSelectNotes([{ trackId: track.id, index }]);
       return;
@@ -302,8 +385,8 @@ export function PianoRoll({
     const point = toSvg(event);
     const note = track.notes[index];
     if (!point || !note) return;
-    const right = xOfTick(note.start_tick + note.duration_ticks);
-    const mode = right - point.x <= EDGE_PX ? "resize" : "move";
+    const box = noteBox(note, range, project.ppq, project.tempo);
+    const mode = box.x + box.width - point.x <= EDGE_PX ? "resize" : "move";
     const indices =
       mode === "move"
         ? Array.from(
@@ -326,16 +409,49 @@ export function PianoRoll({
       basePitch: note.pitch,
       baseDuration: note.duration_ticks,
       range,
+      pointerId: event.pointerId,
+      captureTarget: event.currentTarget,
+      previousSelection: selectedNotes,
+      project,
     };
     setFrozenRange(range);
+    setEdgeHover(null);
+    setDragCursor(mode === "move" ? "grabbing" : "ew-resize");
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
+  function handleNoteLeave(trackId: string, index: number) {
+    setEdgeHover((previous) =>
+      previous && previous.trackId === trackId && previous.index === index ? null : previous,
+    );
+  }
+
   // Preview only; the JSON is written once on pointerup.
-  function handleNoteMove(event: ReactPointerEvent<SVGRectElement>) {
+  function handleNoteMove(
+    event: ReactPointerEvent<SVGRectElement>,
+    track: Track,
+    index: number,
+  ) {
     const drag = dragRef.current;
     const point = toSvg(event);
-    if (!drag || !point) return;
+    if (!drag) {
+      if (!editable || track.id !== selectedTrackId || !point) return;
+      const note = track.notes[index];
+      if (!note) return;
+      const box = noteBox(note, range, project.ppq, project.tempo);
+      const nearEdge = box.x + box.width - point.x <= EDGE_PX;
+      setEdgeHover((previous) => {
+        if (!nearEdge) return previous === null ? previous : null;
+        if (previous && previous.trackId === track.id && previous.index === index) return previous;
+        return { trackId: track.id, index };
+      });
+      return;
+    }
+    if (!point) return;
+    if (drag.project !== project) {
+      cancelNoteDrag(false);
+      return;
+    }
     const deltaTick = secondsToTicks(
       (point.x - drag.startX) / PX_PER_SECOND,
       project.ppq,
@@ -372,14 +488,31 @@ export function PianoRoll({
     setPreview(value);
   }
 
+  function handleNoteCaptureLost(
+    event: ReactPointerEvent<SVGRectElement>,
+    trackId: string,
+    index: number,
+  ) {
+    const drag = dragRef.current;
+    if (
+      !drag ||
+      drag.pointerId !== event.pointerId ||
+      drag.trackId !== trackId ||
+      drag.anchorIndex !== index ||
+      drag.captureTarget !== event.currentTarget
+    ) {
+      return;
+    }
+    cancelNoteDrag(true);
+  }
+
   function handleNoteUp(event: ReactPointerEvent<SVGRectElement>) {
     const drag = dragRef.current;
     const pending = previewRef.current;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
     clearDrag();
+    releaseCapture(event.currentTarget, event.pointerId);
     if (!drag || !pending || pending.trackId !== drag.trackId) return;
+    if (drag.project !== project) return;
     const track = project.tracks.find((item) => item.id === drag.trackId);
     if (!track) return;
     if (drag.mode === "resize") {
@@ -403,10 +536,12 @@ export function PianoRoll({
   }
 
   function handleNoteCancel(event: ReactPointerEvent<SVGRectElement>) {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    if (dragRef.current) {
+      cancelNoteDrag(true);
+      return;
     }
     clearDrag();
+    releaseCapture(event.currentTarget, event.pointerId);
   }
 
   function handleContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
@@ -416,6 +551,7 @@ export function PianoRoll({
 
   function previewNote(trackId: string, index: number): Note | undefined {
     if (!preview || preview.trackId !== trackId) return undefined;
+    if (dragRef.current && dragRef.current.project !== project) return undefined;
     return preview.updates.find((item) => item.index === index)?.note;
   }
 
@@ -505,19 +641,26 @@ export function PianoRoll({
       const selected = selectedNotes.some(
         (item) => item.trackId === track.id && item.index === index,
       );
+      const cursor = resolveNoteCursor({
+        editableTrack,
+        dragMode: dragCursor,
+        hoverEdge: edgeHover?.trackId === track.id && edgeHover.index === index,
+      });
+      const box = noteBox(shown, range, project.ppq, project.tempo);
       notes.push(
         <rect
           key={`${track.id}-${index}`}
-          x={xOfTick(shown.start_tick)}
-          y={top + (range.max - shown.pitch) * ROW_HEIGHT + 1}
-          width={Math.max(2, secondsOf(shown.duration_ticks) * PX_PER_SECOND - 1)}
-          height={ROW_HEIGHT - 2}
+          className={editableTrack ? "roll-note roll-note-editable" : "roll-note"}
+          x={box.x}
+          y={box.y}
+          width={box.width}
+          height={box.height}
           rx={2}
           fill={color}
           opacity={editableTrack ? 0.95 : 0.25}
           stroke={selected ? "#ffffff" : "none"}
-          strokeWidth={selected ? 1 : 0}
-          style={{ cursor: editableTrack ? "pointer" : "default" }}
+          strokeWidth={selected ? 1.5 : 0}
+          style={{ cursor }}
           tabIndex={editableTrack ? 0 : -1}
           aria-label={t("noteAriaLabel", {
             name: track.name,
@@ -525,9 +668,11 @@ export function PianoRoll({
             tick: shown.start_tick,
           })}
           onPointerDown={(event) => handleNoteDown(event, track, index)}
-          onPointerMove={handleNoteMove}
+          onPointerMove={(event) => handleNoteMove(event, track, index)}
+          onPointerLeave={() => handleNoteLeave(track.id, index)}
           onPointerUp={handleNoteUp}
           onPointerCancel={handleNoteCancel}
+          onLostPointerCapture={(event) => handleNoteCaptureLost(event, track.id, index)}
         >
           <title>{t("noteTitle", { name: track.name, pitch: shown.pitch })}</title>
         </rect>,
@@ -555,7 +700,12 @@ export function PianoRoll({
   }, [playheadX]);
 
   return (
-    <div className="roll-scroll" ref={scrollRef} onContextMenu={handleContextMenu}>
+    <div
+      className="roll-scroll"
+      ref={scrollRef}
+      onContextMenu={handleContextMenu}
+      onPointerMove={(event) => setAltPressed(event.altKey)}
+    >
       <svg ref={svgRef} width={width} height={height} role="img" aria-label="Piano roll">
         <rect
           x={LABEL_WIDTH}
@@ -563,11 +713,12 @@ export function PianoRoll({
           width={width - LABEL_WIDTH}
           height={height - top}
           fill="#0f151e"
-          style={{ cursor: editable && selectedTrackId ? "crosshair" : "default" }}
+          style={{ cursor: editable && selectedTrackId && altPressed ? "crosshair" : "default" }}
           onPointerDown={handleBackgroundDown}
           onPointerMove={handleBackgroundMove}
           onPointerUp={(event) => finishBox(event, false)}
           onPointerCancel={(event) => finishBox(event, true)}
+          onLostPointerCapture={handleBackgroundCaptureLost}
         />
         {rows}
         {beats}
@@ -589,9 +740,10 @@ export function PianoRoll({
             width={selectionBox.width}
             height={selectionBox.height}
             fill="#4d8bff"
-            fillOpacity={0.15}
+            fillOpacity={0.12}
             stroke="#4d8bff"
-            strokeWidth={1}
+            strokeWidth={1.2}
+            strokeDasharray="4 3"
             pointerEvents="none"
           />
         )}

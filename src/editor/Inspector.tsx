@@ -43,6 +43,7 @@ export function Inspector({ project, selections, snap, onChange, onDelete, onMod
             {t("deleteNotes")}
           </button>
         </div>
+        <p className="muted inspector-hint">{t("multiSelectHint")}</p>
       </section>
     );
   }

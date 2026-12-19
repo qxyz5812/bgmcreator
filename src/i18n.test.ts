@@ -140,20 +140,32 @@ describe("translate", () => {
 
   it("translates piano roll help, multi-select counts and delete actions", () => {
     expect(translate("en", "rollHelp")).toBe(
-      "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Right-click: clear selection",
+      "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Ctrl/Cmd+A: select all · Esc / right-click: clear",
     );
     expect(translate("zh-Hans", "rollHelp")).toBe(
-      "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · 右键：取消选择",
+      "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · Ctrl/Cmd+A：全选 · Esc / 右键：取消选择",
     );
     expect(translate("zh-Hant", "rollHelp")).toBe(
-      "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · 右鍵：取消選取",
+      "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · Ctrl/Cmd+A：全選 · Esc / 右鍵：取消選取",
     );
+    expect(translate("en", "noteSelected")).toBe("1 note selected");
+    expect(translate("zh-Hans", "noteSelected")).toBe("已选择 1 个音符");
+    expect(translate("zh-Hant", "noteSelected")).toBe("已選取 1 個音符");
     expect(translate("en", "notesSelected", { count: 3 })).toBe("3 notes selected");
     expect(translate("zh-Hans", "notesSelected", { count: 3 })).toBe("已选择 3 个音符");
     expect(translate("zh-Hant", "notesSelected", { count: 3 })).toBe("已選取 3 個音符");
     expect(translate("en", "deleteNotes")).toBe("Delete notes");
     expect(translate("zh-Hans", "deleteNotes")).toBe("删除音符");
     expect(translate("zh-Hant", "deleteNotes")).toBe("刪除音符");
+    expect(translate("en", "multiSelectHint")).toBe(
+      "Drag any selected note to move them together. Delete or Backspace removes them.",
+    );
+    expect(translate("zh-Hans", "multiSelectHint")).toBe(
+      "拖动任一选中音符可整体移动；按 Delete 或 Backspace 删除。",
+    );
+    expect(translate("zh-Hant", "multiSelectHint")).toBe(
+      "拖曳任一選取音符可整體移動；按 Delete 或 Backspace 刪除。",
+    );
     expect(translate("en", "addTrackFormHeading")).toBe("New track");
     expect(translate("zh-Hans", "addTrackFormHeading")).toBe("新建轨道");
     expect(translate("zh-Hant", "addTrackFormHeading")).toBe("新增軌道");

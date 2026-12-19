@@ -187,7 +187,7 @@ const en = {
   invalidNotes: "Project contains invalid notes; fix or validate before editing.",
   emptyTrackHint: "This track is empty. Alt+click the grid to add a note.",
   rollHelp:
-    "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Right-click: clear selection",
+    "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Ctrl/Cmd+A: select all · Esc / right-click: clear",
 
   tracksHeading: "Tracks",
   addTrack: "Add track",
@@ -222,8 +222,11 @@ const en = {
   noteDurationLabel: "Note duration",
   noteVelocityLabel: "Note velocity",
   deleteNote: "Delete note",
+  noteSelected: "1 note selected",
   notesSelected: "{count} notes selected",
   deleteNotes: "Delete notes",
+  multiSelectHint:
+    "Drag any selected note to move them together. Delete or Backspace removes them.",
   modifyWithAi: "Modify with AI…",
 
   noteAriaLabel: "{name} pitch {pitch} at tick {tick}",
@@ -408,7 +411,7 @@ const zhHans: Dictionary = {
   audioUnavailable: "音频不可用",
   invalidNotes: "工程包含无效音符；请先修复或校验后再编辑。",
   emptyTrackHint: "这条轨道还没有音符。按住 Alt 点击网格即可添加音符。",
-  rollHelp: "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · 右键：取消选择",
+  rollHelp: "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · Ctrl/Cmd+A：全选 · Esc / 右键：取消选择",
 
   tracksHeading: "轨道",
   addTrack: "添加轨道",
@@ -442,8 +445,10 @@ const zhHans: Dictionary = {
   noteDurationLabel: "音符时值",
   noteVelocityLabel: "音符 Velocity",
   deleteNote: "删除音符",
+  noteSelected: "已选择 1 个音符",
   notesSelected: "已选择 {count} 个音符",
   deleteNotes: "删除音符",
+  multiSelectHint: "拖动任一选中音符可整体移动；按 Delete 或 Backspace 删除。",
   modifyWithAi: "使用 AI 修改…",
 
   noteAriaLabel: "{name} 音高 {pitch}，tick {tick}",
@@ -622,7 +627,7 @@ const zhHant: Dictionary = {
   audioUnavailable: "音訊無法使用",
   invalidNotes: "專案包含無效音符；請先修正或驗證後再編輯。",
   emptyTrackHint: "這條軌道還沒有音符。按住 Alt 點擊網格即可新增音符。",
-  rollHelp: "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · 右鍵：取消選取",
+  rollHelp: "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · Ctrl/Cmd+A：全選 · Esc / 右鍵：取消選取",
 
   tracksHeading: "軌道",
   addTrack: "新增軌道",
@@ -656,8 +661,10 @@ const zhHant: Dictionary = {
   noteDurationLabel: "音符時值",
   noteVelocityLabel: "音符 Velocity",
   deleteNote: "刪除音符",
+  noteSelected: "已選取 1 個音符",
   notesSelected: "已選取 {count} 個音符",
   deleteNotes: "刪除音符",
+  multiSelectHint: "拖曳任一選取音符可整體移動；按 Delete 或 Backspace 刪除。",
   modifyWithAi: "使用 AI 修改…",
 
   noteAriaLabel: "{name} 音高 {pitch}，tick {tick}",

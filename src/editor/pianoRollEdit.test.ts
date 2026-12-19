@@ -11,6 +11,8 @@ import {
   type ProjectView,
 } from "../project";
 import { deleteNotesPatch, moveNotes } from "./edit";
+import { editorShortcut } from "./Editor";
+import { resolveNoteCursor } from "./PianoRoll";
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
@@ -331,5 +333,66 @@ describe("moveNotes", () => {
     expect(after.tracks[0].notes[1]).toMatchObject({ id: "n_2", start_tick: 1080, pitch: 75 });
     expect(after.tracks[0].notes[2]).toMatchObject({ id: "n_3", start_tick: 1560, pitch: 77 });
     expectSchemaValid(after);
+  });
+});
+
+describe("resolveNoteCursor", () => {
+  it("keeps non-editable notes default and lets drag win over edge hover", () => {
+    expect(resolveNoteCursor({ editableTrack: false, dragMode: null, hoverEdge: false }))
+      .toBe("default");
+    expect(resolveNoteCursor({ editableTrack: false, dragMode: "grabbing", hoverEdge: true }))
+      .toBe("default");
+    expect(resolveNoteCursor({ editableTrack: true, dragMode: null, hoverEdge: false }))
+      .toBe("grab");
+    expect(resolveNoteCursor({ editableTrack: true, dragMode: null, hoverEdge: true }))
+      .toBe("ew-resize");
+    expect(resolveNoteCursor({ editableTrack: true, dragMode: "grabbing", hoverEdge: true }))
+      .toBe("grabbing");
+    expect(resolveNoteCursor({ editableTrack: true, dragMode: "ew-resize", hoverEdge: false }))
+      .toBe("ew-resize");
+  });
+});
+
+describe("editorShortcut", () => {
+  it("maps select-all, Escape and delete outside form fields", () => {
+    expect(editorShortcut({ key: "a", ctrlKey: true, metaKey: false }, { tagName: "BODY" }))
+      .toBe("select-all");
+    expect(editorShortcut({ key: "A", ctrlKey: false, metaKey: true }, null)).toBe("select-all");
+    expect(editorShortcut({ key: "Escape", ctrlKey: false, metaKey: false }, { tagName: "DIV" }))
+      .toBe("clear-selection");
+    expect(editorShortcut({ key: "Delete", ctrlKey: false, metaKey: false }, null))
+      .toBe("delete-notes");
+    expect(editorShortcut({ key: "Backspace", ctrlKey: false, metaKey: false }, { tagName: "BUTTON" }))
+      .toBe("delete-notes");
+    expect(editorShortcut({ key: "a", ctrlKey: true, metaKey: false }, { tagName: "DIV" }))
+      .toBe("select-all");
+  });
+
+  it("ignores inputs, textareas, selects, contentEditable and unrelated keys", () => {
+    for (const target of [
+      { tagName: "INPUT" },
+      { tagName: "TEXTAREA" },
+      { tagName: "SELECT" },
+      { tagName: "DIV", isContentEditable: true },
+    ]) {
+      expect(editorShortcut({ key: "a", ctrlKey: true, metaKey: false }, target)).toBeNull();
+      expect(editorShortcut({ key: "Escape", ctrlKey: false, metaKey: false }, target)).toBeNull();
+      expect(editorShortcut({ key: "Delete", ctrlKey: false, metaKey: false }, target)).toBeNull();
+    }
+    expect(editorShortcut({ key: "ArrowLeft", ctrlKey: false, metaKey: false }, null)).toBeNull();
+    expect(editorShortcut({ key: "a", ctrlKey: false, metaKey: false }, null)).toBeNull();
+  });
+
+  it("ignores keys while an IME is composing", () => {
+    const composing = { isComposing: true };
+    expect(
+      editorShortcut({ key: "a", ctrlKey: true, metaKey: false, ...composing }, null),
+    ).toBeNull();
+    expect(
+      editorShortcut({ key: "Escape", ctrlKey: false, metaKey: false, ...composing }, null),
+    ).toBeNull();
+    expect(
+      editorShortcut({ key: "Delete", ctrlKey: false, metaKey: false, ...composing }, null),
+    ).toBeNull();
   });
 });

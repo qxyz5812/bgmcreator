@@ -1,4 +1,10 @@
-import { useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 
 import { useI18n } from "../i18n";
 import { TRACK_ROLES, type NewTrackInput } from "./edit";
@@ -18,11 +24,16 @@ type Props = {
 /** Manual empty-track form, shared by the piano roll header button. */
 export function AddTrackForm({ editable, instrumentOptions, onAddTrack, onClose }: Props) {
   const { t } = useI18n();
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [newName, setNewName] = useState("");
   const [newRole, setNewRole] = useState("melody");
   const [newInstrumentValue, setNewInstrumentValue] = useState("");
   const [newSourceId, setNewSourceId] = useState("");
   const [newPreset, setNewPreset] = useState("");
+
+  useEffect(() => {
+    nameInputRef.current?.focus();
+  }, []);
 
   const hasInstrumentOptions = instrumentOptions.length > 0;
   const optionValues = instrumentOptions.map((option) => ({
@@ -59,6 +70,18 @@ export function AddTrackForm({ editable, instrumentOptions, onAddTrack, onClose 
     setNewPreset("");
   }
 
+  function cancelAddTrack() {
+    resetAddForm();
+    onClose();
+  }
+
+  function handleFormKeyDown(event: ReactKeyboardEvent<HTMLFormElement>) {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelAddTrack();
+  }
+
   function submitAddTrack(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canCreate) return;
@@ -79,13 +102,17 @@ export function AddTrackForm({ editable, instrumentOptions, onAddTrack, onClose 
 
   return (
     <form
+      id="add-track-form"
       className="track-add-form roll-add-form"
       aria-label={t("addTrackFormHeading")}
       onSubmit={submitAddTrack}
+      onKeyDown={handleFormKeyDown}
     >
+      <h3 className="roll-add-title">{t("addTrackFormHeading")}</h3>
       <label>
         {t("trackNameLabel")}
         <input
+          ref={nameInputRef}
           aria-label={t("trackNameLabel")}
           maxLength={120}
           value={newName}
@@ -147,13 +174,7 @@ export function AddTrackForm({ editable, instrumentOptions, onAddTrack, onClose 
         <button type="submit" disabled={!canCreate}>
           {t("create")}
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            resetAddForm();
-            onClose();
-          }}
-        >
+        <button type="button" onClick={cancelAddTrack}>
           {t("cancel")}
         </button>
       </div>
