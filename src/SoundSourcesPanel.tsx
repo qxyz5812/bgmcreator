@@ -1,7 +1,9 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 
 import { formatMessage, useI18n, type Translate, type UiMessage } from "./i18n";
 import {
+  importSoundSource,
   isTauri,
   listSoundSources,
   type SoundSourceList,
@@ -9,8 +11,6 @@ import {
 } from "./tauri";
 
 type Props = {
-  /** Current project file path; selects the sound sources directory. */
-  projectPath?: string | null;
   /** True while exporting or a dialog runs. */
   disabled?: boolean;
 };
@@ -39,12 +39,18 @@ function IssueList({ issues }: { issues: ValidationIssue[] }) {
   );
 }
 
-export function SoundSourcesPanel({ projectPath = null, disabled = false }: Props) {
+export function SoundSourcesPanel({ disabled = false }: Props) {
   const { t } = useI18n();
   const desktop = isTauri();
   const [list, setList] = useState<SoundSourceList | null>(null);
   const [loading, setLoading] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState<UiMessage | null>(null);
+  const [importStatus, setImportStatus] = useState<{
+    ok: boolean;
+    message: UiMessage;
+  } | null>(null);
+  const [importIssues, setImportIssues] = useState<ValidationIssue[]>([]);
   const requestRef = useRef(0);
 
   async function load() {
@@ -52,7 +58,7 @@ export function SoundSourcesPanel({ projectPath = null, disabled = false }: Prop
     setLoading(true);
     setMessage(null);
     try {
-      const next = await listSoundSources(projectPath ?? undefined);
+      const next = await listSoundSources();
       if (request !== requestRef.current) return;
       setList(next);
     } catch (error) {
@@ -63,10 +69,43 @@ export function SoundSourcesPanel({ projectPath = null, disabled = false }: Prop
     }
   }
 
+  async function importPackage() {
+    if (importing) return;
+    setImporting(true);
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (selected === null) return;
+      setImportStatus(null);
+      setImportIssues([]);
+      const result = await importSoundSource(selected);
+      if (result.ok) {
+        setImportStatus({
+          ok: true,
+          message: { key: "soundSourcesImportSucceeded" },
+        });
+        await load();
+      } else {
+        setImportIssues(result.issues);
+        setImportStatus({
+          ok: false,
+          message: { key: "soundSourcesImportFailed" },
+        });
+      }
+    } catch (error) {
+      setImportIssues([]);
+      setImportStatus({
+        ok: false,
+        message: { key: "soundSourcesImportError", params: { error: String(error) } },
+      });
+    } finally {
+      setImporting(false);
+    }
+  }
+
   useEffect(() => {
     if (desktop) void load();
-    // Reload when the open project changes; Refresh re-reads the directory.
-  }, [desktop, projectPath]);
+    // Refresh re-reads the app-level sound source library directory.
+  }, [desktop]);
 
   if (!desktop) {
     return (
@@ -81,11 +120,23 @@ export function SoundSourcesPanel({ projectPath = null, disabled = false }: Prop
     <section className="panel">
       <h2>{t("soundSourcesHeading")}</h2>
       <div className="toolbar">
-        <button onClick={() => void load()} disabled={disabled || loading}>
+        <button onClick={() => void load()} disabled={disabled || loading || importing}>
           {loading ? t("refreshing") : t("refresh")}
+        </button>
+        <button
+          onClick={() => void importPackage()}
+          disabled={disabled || loading || importing}
+        >
+          {importing ? t("importing") : t("import")}
         </button>
       </div>
       {message && <p className="error">{formatMessage(t, message)}</p>}
+      {importStatus && (
+        <p className={importStatus.ok ? "ok" : "error"}>
+          {formatMessage(t, importStatus.message)}
+        </p>
+      )}
+      {importIssues.length > 0 && <IssueList issues={importIssues} />}
       {list && (
         <>
           <p className="muted">

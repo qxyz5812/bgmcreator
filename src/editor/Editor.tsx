@@ -46,8 +46,6 @@ type Props = {
   editable: boolean;
   /** False while the Edit tab is hidden; key handlers must stand down then. */
   active: boolean;
-  /** Current project file path; selects the sound sources directory. */
-  projectPath?: string | null;
   onEdit: (patch: ProjectPatch) => boolean;
   /** Switch the shell to the AI Modify page. */
   onOpenAiModify: () => void;
@@ -105,7 +103,6 @@ export function Editor({
   resetKey,
   editable,
   active,
-  projectPath = null,
   onEdit,
   onOpenAiModify,
   onModifyNoteWithAi,
@@ -176,14 +173,16 @@ export function Editor({
     );
   }, [project, loopOn, settings]);
 
-  // Instrument options come from the desktop sound source list; browser/failure stays empty.
+  // Instrument options come from the desktop sound source list; re-read when the Edit tab
+  // becomes active so imports show up without restarting. Browser/failure stays empty.
   useEffect(() => {
+    if (!active) return;
     if (!isTauri()) {
       setInstrumentOptions([]);
       return;
     }
     let stale = false;
-    listSoundSources(projectPath ?? undefined)
+    listSoundSources()
       .then((list) => {
         if (!stale) setInstrumentOptions(flattenInstrumentOptions(list.sources));
       })
@@ -193,7 +192,7 @@ export function Editor({
     return () => {
       stale = true;
     };
-  }, [projectPath]);
+  }, [active]);
 
   useEffect(() => {
     if (!playing) return;

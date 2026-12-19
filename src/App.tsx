@@ -81,7 +81,6 @@ export function App() {
   const [status, setStatus] = useState<UiMessage>({ key: "statusDemoLoaded" });
   const [loadNonce, setLoadNonce] = useState(0);
   const [dirty, setDirty] = useState(false);
-  const [projectPath, setProjectPath] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [manifestFile, setManifestFile] = useState<{ name: string; json: string } | null>(null);
   const [stemFiles, setStemFiles] = useState<Array<{ name: string; blob: Blob }> | null>(null);
@@ -142,14 +141,13 @@ export function App() {
   }
 
   function loadDemo() {
-    if (loadProjectText(demoJson, { key: "statusDemoLoaded" })) setProjectPath(null);
+    loadProjectText(demoJson, { key: "statusDemoLoaded" });
   }
 
   async function openFile(file: File | undefined) {
     if (!file || exporting || dialogBusy.current) return;
     try {
-      if (loadProjectText(await file.text(), { key: "statusLoaded", params: { name: file.name } }))
-        setProjectPath(null);
+      loadProjectText(await file.text(), { key: "statusLoaded", params: { name: file.name } });
     } catch (error) {
       setStatus({ key: "statusReadFailed", params: { error: String(error) } });
     }
@@ -167,8 +165,7 @@ export function App() {
       }
       dialogBusy.current = false;
       setBusy(false);
-      if (loadProjectText(opened.text, { key: "statusLoaded", params: { name: opened.name } }))
-        setProjectPath(opened.path);
+      loadProjectText(opened.text, { key: "statusLoaded", params: { name: opened.name } });
     } catch (error) {
       setStatus({ key: "statusOpenFailed", params: { error: String(error) } });
     } finally {
@@ -178,8 +175,7 @@ export function App() {
   }
 
   function loadAiProject(text: string) {
-    if (loadProjectText(text, { key: "statusAiProjectLoaded" }, true, "record"))
-      setProjectPath(null);
+    loadProjectText(text, { key: "statusAiProjectLoaded" }, true, "record");
   }
 
   function loadModifiedProject(text: string, summary: string, warnings: number) {
@@ -231,7 +227,7 @@ export function App() {
       return;
     }
     try {
-      const next = await validateJson(jsonText, projectPath ?? undefined);
+      const next = await validateJson(jsonText);
       setReport(next);
       setStatus({ key: next.valid ? "statusProjectValid" : "statusProjectHasErrors" });
       setActiveTab("project");
@@ -277,7 +273,6 @@ export function App() {
       // Saving only refreshes updated_at; it is not an undoable edit.
       setHistory({ ...history, present: stamped });
       setDirty(false);
-      setProjectPath(saved.path);
       setStatus({ key: "statusSaved", params: { path: saved.path } });
     } catch (error) {
       setStatus({ key: "statusSaveFailed", params: { error: String(error) } });
@@ -619,7 +614,6 @@ export function App() {
               resetKey={loadNonce}
               editable={invalidNoteTracks.length === 0}
               active={activeTab === "edit"}
-              projectPath={projectPath}
               onEdit={applyEdit}
               onOpenAiModify={() => setActiveTab("ai-modify")}
               onModifyNoteWithAi={(instruction) => {
@@ -667,7 +661,6 @@ export function App() {
           onInstructionChange={setModifyInstruction}
           onOpenSettings={() => setActiveTab("settings")}
           onLoad={loadModifiedProject}
-          projectPath={projectPath}
           disabled={exporting || busy}
         />
       </div>
@@ -679,7 +672,7 @@ export function App() {
         aria-labelledby="tab-sounds"
         hidden={activeTab !== "sounds"}
       >
-        <SoundSourcesPanel projectPath={projectPath} disabled={exporting || busy} />
+        <SoundSourcesPanel disabled={exporting || busy} />
       </div>
 
       <div

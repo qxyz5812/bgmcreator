@@ -103,6 +103,39 @@ describe("translate", () => {
     expect(translate("zh-Hant", "trackInstrumentLabel", { name: "Lead" })).toBe("Lead 樂器");
   });
 
+  it("translates the sound source import and library location copy in all languages", () => {
+    expect(translate("en", "import")).toBe("Import");
+    expect(translate("en", "importing")).toBe("Importing…");
+    expect(translate("zh-Hans", "import")).toBe("导入");
+    expect(translate("zh-Hans", "importing")).toBe("导入中…");
+    expect(translate("zh-Hant", "import")).toBe("匯入");
+    expect(translate("zh-Hant", "importing")).toBe("匯入中…");
+    expect(translate("en", "soundSourcesImportSucceeded")).toBe("Sound source package imported.");
+    expect(translate("zh-Hans", "soundSourcesImportSucceeded")).toBe("音源包已导入。");
+    expect(translate("zh-Hant", "soundSourcesImportSucceeded")).toBe("音源包已匯入。");
+    expect(translate("en", "soundSourcesImportFailed")).toBe("Import failed.");
+    expect(translate("zh-Hans", "soundSourcesImportFailed")).toBe("导入失败。");
+    expect(translate("zh-Hant", "soundSourcesImportFailed")).toBe("匯入失敗。");
+    expect(translate("zh-Hans", "soundSourcesImportError", { error: "boom" })).toBe(
+      "导入失败：boom",
+    );
+    expect(translate("zh-Hant", "soundSourcesImportError", { error: "boom" })).toBe(
+      "匯入失敗：boom",
+    );
+
+    for (const language of ["en", "zh-Hans", "zh-Hant"] as Language[]) {
+      const copy = `${translate(language, "soundSourcesScanPrefix")}sound-sources${translate(
+        language,
+        "soundSourcesScanSuffix",
+      )}`;
+      expect(copy).toContain("AppImage");
+      expect(copy).toContain("macOS");
+      expect(copy).not.toContain("current project file");
+      expect(copy).not.toContain("当前工程文件");
+      expect(copy).not.toContain("目前專案檔案");
+    }
+  });
+
   it("uses the product subtitle and accurate add-bar copy in all languages", () => {
     expect(translate("zh-Hans", "subtitle")).toBe("AI 辅助 BGM 工作台");
     expect(translate("zh-Hant", "subtitle")).toBe("AI 輔助 BGM 工作台");

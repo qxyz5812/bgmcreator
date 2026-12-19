@@ -17,8 +17,6 @@ type Props = {
   onOpenSettings: () => void;
   /** Called only after the Rust patch command returned a valid project. */
   onLoad: (json: string, summary: string, warnings: number) => void;
-  /** Current project file path; selects the sound sources directory. */
-  projectPath?: string | null;
   /** True while WAV export or a dialog runs; loading would race it. */
   disabled?: boolean;
 };
@@ -30,7 +28,6 @@ export function AiModifyPanel({
   onInstructionChange,
   onOpenSettings,
   onLoad,
-  projectPath = null,
   disabled = false,
 }: Props) {
   const { t } = useI18n();
@@ -53,11 +50,7 @@ export function AiModifyPanel({
     if (!parsed.ok) {
       return { ok: false, output: text, errors: [parsed.error] };
     }
-    const outcome = await applyProjectPatch(
-      projectJson,
-      JSON.stringify(parsed.value),
-      projectPath ?? undefined,
-    );
+    const outcome = await applyProjectPatch(projectJson, JSON.stringify(parsed.value));
     if (!outcome.ok || outcome.json === null) {
       const lines = formatPatchErrors(outcome.report.errors);
       return {

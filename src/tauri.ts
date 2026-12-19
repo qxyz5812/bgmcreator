@@ -33,27 +33,40 @@ export type SoundSourceList = {
   issues: ValidationIssue[];
 };
 
+export type SoundSourceImport = {
+  ok: boolean;
+  directory: string;
+  issues: ValidationIssue[];
+};
+
 /** True inside the Tauri webview, false in a plain browser. */
 export function isTauri(): boolean {
   return "__TAURI_INTERNALS__" in window;
 }
 
-export function validateJson(json: string, projectPath?: string): Promise<ValidationReport> {
-  return invoke<ValidationReport>("validate_project_json", {
-    json,
-    projectPath: projectPath ?? null,
-  });
+export function validateJson(json: string): Promise<ValidationReport> {
+  return invoke<ValidationReport>("validate_project_json", { json });
 }
 
 /** Installed sound sources and load issues; missing fields degrade to empty values. */
-export async function listSoundSources(projectPath?: string): Promise<SoundSourceList> {
-  const list = await invoke<Partial<SoundSourceList> | null>("list_sound_sources", {
-    projectPath: projectPath ?? null,
-  });
+export async function listSoundSources(): Promise<SoundSourceList> {
+  const list = await invoke<Partial<SoundSourceList> | null>("list_sound_sources");
   return {
     directory: typeof list?.directory === "string" ? list.directory : "",
     sources: Array.isArray(list?.sources) ? list.sources : [],
     issues: Array.isArray(list?.issues) ? list.issues : [],
+  };
+}
+
+/** Import one sound source package folder; missing fields degrade to a failed result. */
+export async function importSoundSource(sourceDir: string): Promise<SoundSourceImport> {
+  const result = await invoke<Partial<SoundSourceImport> | null>("import_sound_source", {
+    sourceDir,
+  });
+  return {
+    ok: result?.ok === true,
+    directory: typeof result?.directory === "string" ? result.directory : "",
+    issues: Array.isArray(result?.issues) ? result.issues : [],
   };
 }
 
@@ -64,16 +77,8 @@ export type PatchOutcome = {
   report: ValidationReport;
 };
 
-export function applyProjectPatch(
-  json: string,
-  patch: string,
-  projectPath?: string,
-): Promise<PatchOutcome> {
-  return invoke<PatchOutcome>("apply_project_patch", {
-    json,
-    patch,
-    projectPath: projectPath ?? null,
-  });
+export function applyProjectPatch(json: string, patch: string): Promise<PatchOutcome> {
+  return invoke<PatchOutcome>("apply_project_patch", { json, patch });
 }
 
 const PROJECT_FILTER = { name: "Project", extensions: ["json"] };

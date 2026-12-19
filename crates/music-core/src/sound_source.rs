@@ -96,6 +96,491 @@ pub fn app_sound_sources(dir: Option<&Path>) -> (SoundSourceIndex, Vec<Validatio
     (index, issues)
 }
 
+/// Result of importing one sound source package into the library (contract §10.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SoundSourceImportResult {
+    pub ok: bool,
+    pub issues: Vec<ValidationIssue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackageEntryKind {
+    File,
+    Dir,
+}
+
+#[derive(Debug, Clone)]
+struct PackageEntry {
+    /// Relative path with `/` separators, never absolute (contract §10.3).
+    rel: String,
+    rel_path: PathBuf,
+    path: PathBuf,
+    kind: PackageEntryKind,
+}
+
+/// Validate and copy a sound source package folder into the app-level library directory
+/// (contract §10.2, §10.3).
+///
+/// Every check is read-only. The library directory is created only after all checks pass,
+/// and an I/O failure while copying removes the files this import created (best-effort).
+/// Issues carry package-relative paths only; no absolute path is ever included.
+pub fn import_sound_source(package_dir: &Path, library_dir: &Path) -> SoundSourceImportResult {
+    match fs::metadata(package_dir) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => {
+            return import_failure(vec![issue(
+                "E_LOAD_FAILED",
+                "",
+                "selected sound source package is not a directory",
+                "在文件夹选择框中选中音源包文件夹本身后重试。",
+            )]);
+        }
+        Err(error) => {
+            return import_failure(vec![issue(
+                "E_LOAD_FAILED",
+                "",
+                format!("sound source package directory is missing or unreadable: {error}"),
+                "确认所选文件夹存在、为目录且可读后重试。",
+            )]);
+        }
+    }
+
+    let mut entries = Vec::new();
+    let mut issues = Vec::new();
+    walk_package(package_dir, "", Path::new(""), &mut entries, &mut issues);
+    // Symlink / non-UTF-8 / unreadable entries reject the whole package; the entry list
+    // may be incomplete, so stop here.
+    if !issues.is_empty() {
+        return import_failure(issues);
+    }
+    entries.sort_by(|a, b| a.rel.cmp(&b.rel));
+
+    // Validate the existing library directory and collect IDs already in its index
+    // (built-ins included).
+    match fs::read_dir(library_dir) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return import_failure(vec![issue(
+                "E_LOAD_FAILED",
+                "",
+                format!("failed to read the sound source library directory: {error}"),
+                "确认音源库目录可读后重试；未导入任何文件。",
+            )]);
+        }
+    }
+    let installed_ids: HashSet<String> = app_sound_sources(Some(library_dir))
+        .0
+        .summaries()
+        .into_iter()
+        .map(|summary| summary.id)
+        .collect();
+
+    let root_manifests: Vec<&PackageEntry> = entries
+        .iter()
+        .filter(|entry| {
+            entry.kind == PackageEntryKind::File
+                && !entry.rel.contains('/')
+                && entry.rel.ends_with(".source.json")
+        })
+        .collect();
+    if root_manifests.is_empty() {
+        return import_failure(vec![issue(
+            "E_FORMAT_UNSUPPORTED",
+            "",
+            "sound source package contains no *.source.json manifest at its root",
+            "把至少一个 *.source.json manifest 放在所选文件夹的根目录后重试。",
+        )]);
+    }
+
+    let mut seen_package_ids: HashSet<String> = HashSet::new();
+    for manifest_entry in root_manifests {
+        let manifest_rel = manifest_entry.rel.clone();
+        let text = match fs::read_to_string(&manifest_entry.path) {
+            Ok(text) => text,
+            Err(error) => {
+                issues.push(issue(
+                    "E_LOAD_FAILED",
+                    manifest_rel.clone(),
+                    format!("failed to read manifest '{manifest_rel}': {error}"),
+                    "确认 manifest 文件存在、可读且为 UTF-8 文本后重试。",
+                ));
+                continue;
+            }
+        };
+        let manifest: Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                issues.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    manifest_rel.clone(),
+                    format!("manifest '{manifest_rel}' is not valid JSON: {error}"),
+                    "修复该 manifest 的 JSON 语法后重新导入。",
+                ));
+                continue;
+            }
+        };
+        let report = validate_sound_source(&manifest);
+        if !report.valid {
+            // Keep the primary validation code, preferring a missing license over
+            // unrelated shape errors (contract §10.3).
+            let primary = report
+                .errors
+                .iter()
+                .find(|error| error.code == "E_LICENSE_MISSING")
+                .or_else(|| report.errors.first());
+            let code = primary
+                .map(|error| error.code.as_str())
+                .unwrap_or("E_FORMAT_UNSUPPORTED");
+            let detail = primary
+                .map(|error| error.message.as_str())
+                .unwrap_or("invalid manifest");
+            issues.push(issue(
+                code,
+                manifest_rel.clone(),
+                format!("manifest '{manifest_rel}' is invalid: {detail}"),
+                "按 docs/contracts/sound-source.md §3 修复该 manifest 后重新导入。",
+            ));
+            continue;
+        }
+
+        let source_type = manifest
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if source_type != "synth" {
+            let raw_path = manifest
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match normalize_package_resource_path(raw_path) {
+                Ok(normalized) => {
+                    if let Some(resource_issue) =
+                        check_package_resource(package_dir, &manifest_rel, source_type, &normalized)
+                    {
+                        issues.push(resource_issue);
+                    }
+                }
+                Err(problem) => issues.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    manifest_rel.clone(),
+                    format!("resource path '{raw_path}' is invalid: {problem}"),
+                    "把 path 改成音源包内的相对路径，且不要使用 .. 或绝对路径。",
+                )),
+            }
+        }
+
+        if let Some(id) = manifest.get("id").and_then(Value::as_str) {
+            if !seen_package_ids.insert(id.to_owned()) {
+                issues.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    manifest_rel.clone(),
+                    format!("duplicate sound source id '{id}' in the package"),
+                    "source_id 必须全局唯一；重命名或移除包内重复的 manifest。",
+                ));
+            } else if installed_ids.contains(id) {
+                issues.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    manifest_rel.clone(),
+                    format!(
+                        "sound source id '{id}' conflicts with an installed or built-in source"
+                    ),
+                    "换一个唯一的 source_id，或先移除音源库中同 id 的音源。",
+                ));
+            }
+        }
+    }
+
+    // Target conflicts: every package entry (files, directories and intermediate
+    // directories) maps to `<library>/<relative path>`; any existing target rejects.
+    for entry in &entries {
+        let target = library_dir.join(&entry.rel_path);
+        if fs::symlink_metadata(&target).is_ok() {
+            issues.push(issue(
+                "E_FORMAT_UNSUPPORTED",
+                entry.rel.clone(),
+                format!(
+                    "target path '{}' already exists in the sound source library",
+                    entry.rel
+                ),
+                "移除或重命名音源库中已存在的文件/目录后重试；导入不会覆盖已有内容。",
+            ));
+        }
+    }
+
+    if !issues.is_empty() {
+        return import_failure(issues);
+    }
+
+    match copy_package_entries(library_dir, &entries) {
+        Ok(()) => SoundSourceImportResult {
+            ok: true,
+            issues: Vec::new(),
+        },
+        Err(error_issue) => import_failure(vec![error_issue]),
+    }
+}
+
+fn import_failure(issues: Vec<ValidationIssue>) -> SoundSourceImportResult {
+    SoundSourceImportResult { ok: false, issues }
+}
+
+fn join_relative(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+fn walk_package(
+    dir_path: &Path,
+    rel_dir: &str,
+    rel_dir_path: &Path,
+    entries: &mut Vec<PackageEntry>,
+    issues: &mut Vec<ValidationIssue>,
+) {
+    let read_dir = match fs::read_dir(dir_path) {
+        Ok(read_dir) => read_dir,
+        Err(error) => {
+            issues.push(issue(
+                "E_LOAD_FAILED",
+                rel_dir.to_owned(),
+                if rel_dir.is_empty() {
+                    format!("failed to read the sound source package: {error}")
+                } else {
+                    format!("failed to read package directory '{rel_dir}': {error}")
+                },
+                "确认所选文件夹存在、为目录且可读后重试。",
+            ));
+            return;
+        }
+    };
+
+    let mut children = Vec::new();
+    for child in read_dir {
+        match child {
+            Ok(child) => children.push(child),
+            Err(error) => issues.push(issue(
+                "E_LOAD_FAILED",
+                rel_dir.to_owned(),
+                format!("failed to read a package directory entry: {error}"),
+                "确认所选文件夹存在、为目录且可读后重试。",
+            )),
+        }
+    }
+    children.sort_by_key(|child| child.file_name());
+
+    for child in children {
+        let name_os = child.file_name();
+        let Some(name) = name_os.to_str() else {
+            let lossy = name_os.to_string_lossy();
+            let rel = join_relative(rel_dir, &lossy);
+            issues.push(issue(
+                "E_FORMAT_UNSUPPORTED",
+                rel,
+                "package entry name is not valid UTF-8",
+                "把该条目改成有效 UTF-8 的文件名或目录名后重试。",
+            ));
+            continue;
+        };
+        let rel = join_relative(rel_dir, name);
+        let rel_path = rel_dir_path.join(name);
+        let file_type = match child.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                issues.push(issue(
+                    "E_LOAD_FAILED",
+                    rel.clone(),
+                    format!("failed to inspect package entry '{rel}': {error}"),
+                    "确认所选文件夹可读后重试。",
+                ));
+                continue;
+            }
+        };
+        if file_type.is_symlink() {
+            issues.push(issue(
+                "E_FORMAT_UNSUPPORTED",
+                rel.clone(),
+                format!("package entry '{rel}' is a symbolic link"),
+                "移除符号链接，改为放入真实文件或目录后重试。",
+            ));
+            continue;
+        }
+        if file_type.is_dir() {
+            entries.push(PackageEntry {
+                rel: rel.clone(),
+                rel_path: rel_path.clone(),
+                path: child.path(),
+                kind: PackageEntryKind::Dir,
+            });
+            walk_package(&child.path(), &rel, &rel_path, entries, issues);
+        } else if file_type.is_file() {
+            entries.push(PackageEntry {
+                rel,
+                rel_path,
+                path: child.path(),
+                kind: PackageEntryKind::File,
+            });
+        } else {
+            issues.push(issue(
+                "E_FORMAT_UNSUPPORTED",
+                rel.clone(),
+                format!("package entry '{rel}' is not a regular file or directory"),
+                "只保留普通文件和目录后重试。",
+            ));
+        }
+    }
+}
+
+/// Normalize a manifest `path` into a safe package-relative `/`-separated path.
+fn normalize_package_resource_path(raw: &str) -> Result<String, &'static str> {
+    let mut segments = Vec::new();
+    for component in Path::new(raw).components() {
+        match component {
+            std::path::Component::Normal(segment) => {
+                let Some(segment) = segment.to_str() else {
+                    return Err("path is not valid UTF-8");
+                };
+                segments.push(segment);
+            }
+            std::path::Component::CurDir => {}
+            _ => return Err("path escapes the package directory"),
+        }
+    }
+    if segments.is_empty() {
+        return Err("path is empty");
+    }
+    Ok(segments.join("/"))
+}
+
+fn check_package_resource(
+    package_dir: &Path,
+    manifest_rel: &str,
+    source_type: &str,
+    normalized: &str,
+) -> Option<ValidationIssue> {
+    let target = package_dir.join(normalized);
+    let metadata = match fs::symlink_metadata(&target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(issue(
+                "E_FORMAT_UNSUPPORTED",
+                manifest_rel,
+                format!("resource path '{normalized}' does not exist in the package"),
+                "把 path 指向的文件或目录放进音源包，或修正 manifest 的 path。",
+            ));
+        }
+        Err(error) => {
+            return Some(issue(
+                "E_LOAD_FAILED",
+                manifest_rel,
+                format!("failed to inspect resource path '{normalized}': {error}"),
+                "确认音源包中的资源文件或目录可读后重试。",
+            ));
+        }
+    };
+    let file_type = metadata.file_type();
+    let matches_type = !file_type.is_symlink()
+        && match source_type {
+            "sf2" => file_type.is_file(),
+            "sfz" => file_type.is_file() || file_type.is_dir(),
+            "wav-folder" => file_type.is_dir(),
+            _ => false,
+        };
+    if matches_type {
+        return None;
+    }
+    let expected = match source_type {
+        "sf2" => "a regular file",
+        "sfz" => "a regular file or directory",
+        "wav-folder" => "a directory",
+        _ => "a supported resource",
+    };
+    Some(issue(
+        "E_FORMAT_UNSUPPORTED",
+        manifest_rel,
+        format!("resource path '{normalized}' must be {expected} for type '{source_type}'"),
+        "修正 manifest 的 path，或替换包内对应资源后重试。",
+    ))
+}
+
+fn copy_package_entries(
+    library_dir: &Path,
+    entries: &[PackageEntry],
+) -> Result<(), ValidationIssue> {
+    let library_existed = fs::symlink_metadata(library_dir).is_ok();
+    if !library_existed {
+        if let Err(error) = fs::create_dir_all(library_dir) {
+            return Err(issue(
+                "E_LOAD_FAILED",
+                "",
+                format!("failed to create the sound source library directory: {error}"),
+                "确认音源库目录可写（例如不要把应用安装在只读目录），然后重试导入。",
+            ));
+        }
+    }
+    let created_root = !library_existed;
+    let mut created_files = Vec::new();
+    let mut created_dirs = Vec::new();
+    for entry in entries {
+        let target = library_dir.join(&entry.rel_path);
+        match entry.kind {
+            PackageEntryKind::Dir => {
+                if let Err(error) = fs::create_dir(&target) {
+                    cleanup_import(library_dir, created_root, &created_files, &created_dirs);
+                    return Err(issue(
+                        "E_LOAD_FAILED",
+                        entry.rel.clone(),
+                        format!(
+                            "failed to create directory '{}' in the sound source library: {error}",
+                            entry.rel
+                        ),
+                        "确认音源库目录可写且磁盘空间充足后重试；本次导入已创建的内容会被清理。",
+                    ));
+                }
+                created_dirs.push(target);
+            }
+            PackageEntryKind::File => {
+                created_files.push(target.clone());
+                if let Err(error) = fs::copy(&entry.path, &target) {
+                    cleanup_import(library_dir, created_root, &created_files, &created_dirs);
+                    return Err(issue(
+                        "E_LOAD_FAILED",
+                        entry.rel.clone(),
+                        format!(
+                            "failed to copy '{}' into the sound source library: {error}",
+                            entry.rel
+                        ),
+                        "确认音源库目录可写且磁盘空间充足后重试；本次导入已创建的内容会被清理。",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Best-effort cleanup of paths created by a failed import; never touches pre-existing
+/// content and never overrides the original error.
+fn cleanup_import(
+    library_dir: &Path,
+    created_root: bool,
+    created_files: &[PathBuf],
+    created_dirs: &[PathBuf],
+) {
+    for file in created_files.iter().rev() {
+        let _ = fs::remove_file(file);
+    }
+    if created_root {
+        let _ = fs::remove_dir_all(library_dir);
+    } else {
+        for dir in created_dirs.iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
 /// Validate one parsed SoundSource manifest. Never panics on malformed input.
 pub fn validate_sound_source(value: &Value) -> ValidationReport {
     let mut ctx = Context {

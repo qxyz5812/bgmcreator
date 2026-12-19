@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/api/core", () => core);
 import {
   applyProjectPatch,
   fileName,
+  importSoundSource,
   isSafeExportName,
   listSoundSources,
   openProjectFile,
@@ -63,25 +64,12 @@ describe("isSafeExportName", () => {
 });
 
 describe("validateJson", () => {
-  it("invokes validation with a null project path when none is given", async () => {
+  it("invokes validation with only the JSON text", async () => {
     const report = { valid: true, errors: [], warnings: [] };
     core.invoke.mockResolvedValue(report);
 
     await expect(validateJson("{}")).resolves.toEqual(report);
-    expect(core.invoke).toHaveBeenCalledWith("validate_project_json", {
-      json: "{}",
-      projectPath: null,
-    });
-  });
-
-  it("passes the project path through to the validation command", async () => {
-    core.invoke.mockResolvedValue({ valid: true, errors: [], warnings: [] });
-
-    await validateJson("{}", "/tmp/prj.json");
-    expect(core.invoke).toHaveBeenCalledWith("validate_project_json", {
-      json: "{}",
-      projectPath: "/tmp/prj.json",
-    });
+    expect(core.invoke).toHaveBeenCalledWith("validate_project_json", { json: "{}" });
   });
 });
 
@@ -100,18 +88,6 @@ describe("applyProjectPatch", () => {
     expect(core.invoke).toHaveBeenCalledWith("apply_project_patch", {
       json: '{"id":"prj"}',
       patch: '{"op":"replace_range"}',
-      projectPath: null,
-    });
-  });
-
-  it("passes the project path through to the patch command", async () => {
-    core.invoke.mockResolvedValue({ ok: false, json: null, report: {} });
-
-    await applyProjectPatch("{}", "{}", "/tmp/prj.json");
-    expect(core.invoke).toHaveBeenCalledWith("apply_project_patch", {
-      json: "{}",
-      patch: "{}",
-      projectPath: "/tmp/prj.json",
     });
   });
 
@@ -132,7 +108,7 @@ describe("applyProjectPatch", () => {
 });
 
 describe("listSoundSources", () => {
-  it("invokes the list command and returns the payload", async () => {
+  it("invokes the list command without parameters and returns the payload", async () => {
     const payload = {
       directory: "/data/sound-sources",
       sources: [
@@ -149,16 +125,7 @@ describe("listSoundSources", () => {
     core.invoke.mockResolvedValue(payload);
 
     await expect(listSoundSources()).resolves.toEqual(payload);
-    expect(core.invoke).toHaveBeenCalledWith("list_sound_sources", { projectPath: null });
-  });
-
-  it("passes the project path through to the list command", async () => {
-    core.invoke.mockResolvedValue({ directory: "/p/sound-sources", sources: [], issues: [] });
-
-    await listSoundSources("/tmp/prj.json");
-    expect(core.invoke).toHaveBeenCalledWith("list_sound_sources", {
-      projectPath: "/tmp/prj.json",
-    });
+    expect(core.invoke).toHaveBeenCalledWith("list_sound_sources");
   });
 
   it("degrades missing fields to empty values", async () => {
@@ -173,6 +140,56 @@ describe("listSoundSources", () => {
     await expect(listSoundSources()).resolves.toEqual({
       directory: "",
       sources: [],
+      issues: [],
+    });
+  });
+});
+
+describe("importSoundSource", () => {
+  it("invokes the import command with the picked folder and returns the payload", async () => {
+    const payload = {
+      ok: true,
+      directory: "/data/sound-sources",
+      issues: [],
+    };
+    core.invoke.mockResolvedValue(payload);
+
+    await expect(importSoundSource("/tmp/MyPack")).resolves.toEqual(payload);
+    expect(core.invoke).toHaveBeenCalledWith("import_sound_source", {
+      sourceDir: "/tmp/MyPack",
+    });
+  });
+
+  it("keeps failure issues and passes them through", async () => {
+    const issues = [
+      {
+        code: "E_FORMAT_UNSUPPORTED",
+        path: "example.source.json",
+        message: "resource path 'GM_Basic.sf2' does not exist in the package",
+        hint: "把资源放进音源包。",
+      },
+    ];
+    core.invoke.mockResolvedValue({ ok: false, directory: "/data/sound-sources", issues });
+
+    await expect(importSoundSource("/tmp/Broken")).resolves.toEqual({
+      ok: false,
+      directory: "/data/sound-sources",
+      issues,
+    });
+  });
+
+  it("degrades missing or malformed fields to a failed empty result", async () => {
+    core.invoke.mockResolvedValue(null);
+    await expect(importSoundSource("/tmp/MyPack")).resolves.toEqual({
+      ok: false,
+      directory: "",
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({ ok: "yes", directory: 3, issues: "nope" });
+    await expect(importSoundSource("/tmp/MyPack")).resolves.toEqual({
+      ok: false,
+      directory: "",
       issues: [],
     });
   });

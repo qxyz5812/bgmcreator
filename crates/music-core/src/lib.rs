@@ -21,11 +21,11 @@ pub use project::{
 pub use provider::{Handle, PresetInfo, ProviderError, SoundSourceProvider};
 pub use save::{save_project_json, write_atomically, SaveError};
 pub use sound_source::{
-    app_sound_sources, builtin_sound_sources, export_blocked_by_license,
+    app_sound_sources, builtin_sound_sources, export_blocked_by_license, import_sound_source,
     unresolved_instrument_warnings, unresolved_instrument_warnings_with_providers,
     validate_project_with_available_sources, validate_project_with_sources, validate_sound_source,
-    ResolvedInstrument, SoundSourceIndex, SoundSourcePresetSummary, SoundSourceSummary,
-    BUILTIN_SYNTH_MANIFEST,
+    ResolvedInstrument, SoundSourceImportResult, SoundSourceIndex, SoundSourcePresetSummary,
+    SoundSourceSummary, BUILTIN_SYNTH_MANIFEST,
 };
 pub use synth::BuiltinSynth;
 pub use validation::{validate_document, ValidationIssue, ValidationReport, SCHEMA_JSON};
