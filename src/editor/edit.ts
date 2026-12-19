@@ -1,4 +1,15 @@
-import type { Note, NotePatch, ProjectView } from "../project";
+import {
+  barTicks,
+  TRACK_ROLES,
+  type AddBarPatch,
+  type AddTrackPatch,
+  type Note,
+  type NotePatch,
+  type ProjectView,
+  type SetInstrumentPatch,
+} from "../project";
+
+export { TRACK_ROLES };
 
 export type SnapMode = "floor" | "nearest";
 
@@ -202,13 +213,129 @@ export function previewPitch(
   return Math.min(range.max, Math.max(range.min, basePitch - Math.round(deltaRows)));
 }
 
-/** Stable note id for edits; matches the schema's id character class. */
-export function newNoteId(): string {
+function randomIdPart(): string {
   const random =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : Math.random().toString(36).slice(2);
-  return `n_${random.replace(/[^A-Za-z0-9_.-]/g, "")}`;
+  return random.replace(/[^A-Za-z0-9_.-]/g, "") || Date.now().toString(36);
+}
+
+/** Stable note id for edits; matches the schema's id character class. */
+export function newNoteId(): string {
+  return `n_${randomIdPart()}`;
+}
+
+/** Track id matching the schema pattern and length cap, avoiding ids the caller knows. */
+export function newTrackId(usedIds: ReadonlySet<string> = new Set()): string {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const id = `t_${randomIdPart()}`.slice(0, 64);
+    if (!usedIds.has(id)) return id;
+  }
+  // Random ids kept colliding (stubbed or tiny space): add a numeric suffix instead.
+  let counter = 1;
+  let id = "";
+  do {
+    id = `t_${randomIdPart()}_${counter++}`.slice(0, 64);
+  } while (usedIds.has(id));
+  return id;
+}
+
+const TRACK_NAME_MAX = 120;
+const INSTRUMENT_FIELD_MAX = 64;
+const TRACK_ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+export type NewTrackInput = { name: string; role: string; sourceId: string; preset: string };
+export type AddTrackResult = { patch: AddTrackPatch; trackId: string };
+
+function projectIds(project: ProjectView): Set<string> {
+  const ids = new Set<string>([project.id]);
+  for (const track of project.tracks) {
+    ids.add(track.id);
+    for (const note of track.notes) if (note.id) ids.add(note.id);
+  }
+  const adaptive = project.adaptive;
+  if (adaptive) {
+    const blocks: Array<Array<{ id: string }> | undefined> = [
+      adaptive.stems,
+      adaptive.layers,
+      adaptive.segments,
+      adaptive.parameters,
+      adaptive.transitions,
+    ];
+    for (const block of blocks) {
+      if (!block) continue;
+      for (const item of block) ids.add(item.id);
+    }
+  }
+  return ids;
+}
+
+/** Build an empty track patch from the manual form; null when any field is invalid. */
+export function addTrackPatch(
+  project: ProjectView,
+  input: NewTrackInput,
+  trackId?: string,
+): AddTrackResult | null {
+  const name = input.name.trim();
+  const role = input.role.trim();
+  const sourceId = input.sourceId.trim();
+  const preset = input.preset.trim();
+  if (
+    !name ||
+    name.length > TRACK_NAME_MAX ||
+    !(TRACK_ROLES as readonly string[]).includes(role) ||
+    !sourceId ||
+    sourceId.length > INSTRUMENT_FIELD_MAX ||
+    !preset ||
+    preset.length > INSTRUMENT_FIELD_MAX
+  ) {
+    return null;
+  }
+  const id = trackId ?? newTrackId(projectIds(project));
+  if (!TRACK_ID_PATTERN.test(id)) return null;
+  const track = {
+    id,
+    name,
+    role,
+    instrument_ref: { source_id: sourceId, preset },
+    notes: [],
+  };
+  return { patch: { kind: "add_track", track }, trackId: id };
+}
+
+/** Build a no-op-free instrument change patch; null when unchanged or invalid. */
+export function setInstrumentPatch(
+  project: ProjectView,
+  trackId: string,
+  input: { sourceId: string; preset: string },
+): SetInstrumentPatch | null {
+  const track = project.tracks.find((item) => item.id === trackId);
+  if (!track) return null;
+  const sourceId = input.sourceId.trim();
+  const preset = input.preset.trim();
+  if (
+    !sourceId ||
+    sourceId.length > INSTRUMENT_FIELD_MAX ||
+    !preset ||
+    preset.length > INSTRUMENT_FIELD_MAX
+  ) {
+    return null;
+  }
+  if (track.instrument_ref.source_id === sourceId && track.instrument_ref.preset === preset) {
+    return null;
+  }
+  return { kind: "set_instrument", trackId, instrument_ref: { source_id: sourceId, preset } };
+}
+
+/** Append one bar; loop extension is decided by the raw JSON's old loop end. */
+export function addBarPatch(project: ProjectView): AddBarPatch | null {
+  const ticks = barTicks(project);
+  if (ticks === null) return null;
+  if (!Number.isSafeInteger(project.length_ticks) || project.length_ticks < 1) return null;
+  const length = project.length_ticks + ticks;
+  if (!Number.isSafeInteger(length) || length <= project.length_ticks) return null;
+  return { kind: "add_bar", length_ticks: length };
 }
 
 /** Bar:Beat:Tick label for a tick position (1-based bar/beat, 0-based tick in beat). */

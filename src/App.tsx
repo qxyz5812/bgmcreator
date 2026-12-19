@@ -29,7 +29,7 @@ import {
   findUnparsedNoteTracks,
   parseProject,
   stampUpdatedAt,
-  type NotePatch,
+  type ProjectPatch,
   type ProjectView,
   type Track,
 } from "./project";
@@ -179,18 +179,19 @@ export function App() {
     loadProjectText(text, { key: "statusVersionRestored" }, true, "record");
   }
 
-  function applyEdit(patch: NotePatch) {
+  function applyEdit(patch: ProjectPatch): boolean {
     const next = applyProjectToJson(jsonText, patch);
     if (next === null) {
       setStatus({ key: "statusEditRejected" });
-      return;
+      return false;
     }
-    if (next === jsonText) return; // no-op edit: keep the project clean
+    if (next === jsonText) return true; // no-op edit: keep the project clean
     setHistory(record(history, next));
     setReport(null);
     setStatus({ key: "statusProjectEdited" });
     setDirty(true);
     setAiNotice(null);
+    return true;
   }
 
   function undoEdit() {
@@ -588,6 +589,7 @@ export function App() {
               resetKey={loadNonce}
               editable={invalidNoteTracks.length === 0}
               active={activeTab === "edit"}
+              projectPath={projectPath}
               onEdit={applyEdit}
               onOpenAiModify={() => setActiveTab("ai-modify")}
               onModifyNoteWithAi={(instruction) => {

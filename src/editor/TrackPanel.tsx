@@ -1,24 +1,213 @@
+import { useState, type FormEvent } from "react";
+
 import { defaultTrackSetting, type TrackSetting } from "../audio/schedule";
 import { useI18n } from "../i18n";
-import type { ProjectView } from "../project";
+import type { InstrumentRef, ProjectView } from "../project";
+import { TRACK_ROLES, type NewTrackInput } from "./edit";
+import {
+  decodeInstrumentValue,
+  encodeInstrumentValue,
+  type InstrumentOption,
+} from "./instruments";
 import { trackColor } from "./view";
 
 type Props = {
   project: ProjectView;
   settings: Record<string, TrackSetting>;
   selectedTrackId: string | null;
+  editable: boolean;
+  instrumentOptions: InstrumentOption[];
   onSelect: (trackId: string) => void;
   onChange: (trackId: string, patch: Partial<TrackSetting>) => void;
+  onAddTrack: (input: NewTrackInput) => boolean;
+  onChangeInstrument: (trackId: string, instrument: InstrumentRef) => boolean;
 };
 
-export function TrackPanel({ project, settings, selectedTrackId, onSelect, onChange }: Props) {
+export function TrackPanel({
+  project,
+  settings,
+  selectedTrackId,
+  editable,
+  instrumentOptions,
+  onSelect,
+  onChange,
+  onAddTrack,
+  onChangeInstrument,
+}: Props) {
   const { t } = useI18n();
+  const [addOpen, setAddOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newRole, setNewRole] = useState("melody");
+  const [newInstrumentValue, setNewInstrumentValue] = useState("");
+  const [newSourceId, setNewSourceId] = useState("");
+  const [newPreset, setNewPreset] = useState("");
+  const [instrumentEdit, setInstrumentEdit] = useState<{
+    trackId: string;
+    sourceId: string;
+    preset: string;
+  } | null>(null);
+
+  const hasInstrumentOptions = instrumentOptions.length > 0;
+  const optionValues = instrumentOptions.map((option) => ({
+    option,
+    value: encodeInstrumentValue(option.sourceId, option.presetId),
+  }));
+  const defaultInstrumentValue = optionValues[0]?.value ?? "";
+  const selectedInstrumentValue = optionValues.some(
+    ({ value }) => value === newInstrumentValue,
+  )
+    ? newInstrumentValue
+    : defaultInstrumentValue;
+  const selectedInstrument = decodeInstrumentValue(selectedInstrumentValue);
+  const trimmedName = newName.trim();
+  const trimmedSource = newSourceId.trim();
+  const trimmedPreset = newPreset.trim();
+  const canCreate =
+    editable &&
+    trimmedName.length > 0 &&
+    trimmedName.length <= 120 &&
+    (TRACK_ROLES as readonly string[]).includes(newRole) &&
+    (hasInstrumentOptions
+      ? selectedInstrument !== null &&
+        selectedInstrument.source_id.length <= 64 &&
+        selectedInstrument.preset.length <= 64
+      : trimmedSource.length > 0 &&
+        trimmedSource.length <= 64 &&
+        trimmedPreset.length > 0 &&
+        trimmedPreset.length <= 64);
+
+  function resetAddForm() {
+    setNewName("");
+    setNewRole("melody");
+    setNewInstrumentValue("");
+    setNewSourceId("");
+    setNewPreset("");
+  }
+
+  function toggleAddForm() {
+    if (addOpen) resetAddForm();
+    setAddOpen(!addOpen);
+  }
+
+  function submitAddTrack(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canCreate) return;
+    const instrument = hasInstrumentOptions
+      ? selectedInstrument
+      : { source_id: trimmedSource, preset: trimmedPreset };
+    if (!instrument) return;
+    const ok = onAddTrack({
+      name: trimmedName,
+      role: newRole,
+      sourceId: instrument.source_id,
+      preset: instrument.preset,
+    });
+    if (!ok) return;
+    resetAddForm();
+    setAddOpen(false);
+  }
+
   return (
     <section className="tracks">
-      <h2>{t("tracksHeading")}</h2>
+      <div className="tracks-head">
+        <h2>{t("tracksHeading")}</h2>
+        <button type="button" onClick={toggleAddForm} disabled={!editable}>
+          {t("addTrack")}
+        </button>
+      </div>
+      {addOpen && (
+        <form className="track-add-form" onSubmit={submitAddTrack}>
+          <label>
+            {t("trackNameLabel")}
+            <input
+              aria-label={t("trackNameLabel")}
+              maxLength={120}
+              value={newName}
+              onChange={(event) => setNewName(event.target.value)}
+            />
+          </label>
+          <label>
+            {t("roleLabel")}
+            <select
+              aria-label={t("roleLabel")}
+              value={newRole}
+              onChange={(event) => setNewRole(event.target.value)}
+            >
+              {TRACK_ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </select>
+          </label>
+          {hasInstrumentOptions ? (
+            <label>
+              {t("instrumentLabel")}
+              <select
+                aria-label={t("instrumentLabel")}
+                value={selectedInstrumentValue}
+                onChange={(event) => setNewInstrumentValue(event.target.value)}
+              >
+                {optionValues.map(({ option, value }) => (
+                  <option key={value} value={value}>
+                    {`${option.sourceName} / ${option.presetName}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <>
+              <label>
+                {t("sourceIdLabel")}
+                <input
+                  aria-label={t("sourceIdLabel")}
+                  maxLength={64}
+                  value={newSourceId}
+                  onChange={(event) => setNewSourceId(event.target.value)}
+                />
+              </label>
+              <label>
+                {t("presetLabel")}
+                <input
+                  aria-label={t("presetLabel")}
+                  maxLength={64}
+                  value={newPreset}
+                  onChange={(event) => setNewPreset(event.target.value)}
+                />
+              </label>
+            </>
+          )}
+          <div className="track-add-actions">
+            <button type="submit" disabled={!canCreate}>
+              {t("create")}
+            </button>
+            <button type="button" onClick={toggleAddForm}>
+              {t("cancel")}
+            </button>
+          </div>
+        </form>
+      )}
       <ul className="track-list">
         {project.tracks.map((track, index) => {
           const setting = settings[track.id] ?? defaultTrackSetting(track);
+          const currentInstrument = track.instrument_ref;
+          const currentValue = encodeInstrumentValue(
+            currentInstrument.source_id,
+            currentInstrument.preset,
+          );
+          const currentInOptions = optionValues.some(({ value }) => value === currentValue);
+          const draft = instrumentEdit?.trackId === track.id ? instrumentEdit : null;
+          const draftSource = draft?.sourceId.trim() ?? "";
+          const draftPreset = draft?.preset.trim() ?? "";
+          const canApply =
+            editable &&
+            draft !== null &&
+            draftSource.length > 0 &&
+            draftSource.length <= 64 &&
+            draftPreset.length > 0 &&
+            draftPreset.length <= 64 &&
+            (draftSource !== currentInstrument.source_id ||
+              draftPreset !== currentInstrument.preset);
           return (
             <li
               key={track.id}
@@ -30,11 +219,100 @@ export function TrackPanel({ project, settings, selectedTrackId, onSelect, onCha
               </button>
               <div className="track-meta">
                 <span>{track.role}</span>
-                <span>
-                  {track.instrument_ref.source_id} / {track.instrument_ref.preset}
-                </span>
                 <span>{t("notesCount", { count: track.notes.length })}</span>
               </div>
+              {hasInstrumentOptions ? (
+                <div className="track-instrument">
+                  <select
+                    aria-label={t("trackInstrumentLabel", { name: track.name })}
+                    value={currentValue}
+                    disabled={!editable}
+                    onChange={(event) => {
+                      const next = decodeInstrumentValue(event.target.value);
+                      if (next) onChangeInstrument(track.id, next);
+                    }}
+                  >
+                    {!currentInOptions && (
+                      <option value={currentValue}>
+                        {`${currentInstrument.source_id} / ${currentInstrument.preset} ${t(
+                          "instrumentUnavailable",
+                        )}`}
+                      </option>
+                    )}
+                    {optionValues.map(({ option, value }) => (
+                      <option key={value} value={value}>
+                        {`${option.sourceName} / ${option.presetName}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="track-instrument">
+                  <div className="track-instrument-line">
+                    <span>
+                      {currentInstrument.source_id} / {currentInstrument.preset}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!editable}
+                      onClick={() =>
+                        setInstrumentEdit({
+                          trackId: track.id,
+                          sourceId: currentInstrument.source_id,
+                          preset: currentInstrument.preset,
+                        })
+                      }
+                    >
+                      {t("changeInstrument")}
+                    </button>
+                  </div>
+                  {draft && (
+                    <form
+                      className="track-instrument-edit"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!canApply) return;
+                        const ok = onChangeInstrument(track.id, {
+                          source_id: draftSource,
+                          preset: draftPreset,
+                        });
+                        if (ok) setInstrumentEdit(null);
+                      }}
+                    >
+                      <label>
+                        {t("sourceIdLabel")}
+                        <input
+                          aria-label={t("sourceIdLabel")}
+                          maxLength={64}
+                          value={draft.sourceId}
+                          onChange={(event) =>
+                            setInstrumentEdit({ ...draft, sourceId: event.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        {t("presetLabel")}
+                        <input
+                          aria-label={t("presetLabel")}
+                          maxLength={64}
+                          value={draft.preset}
+                          onChange={(event) =>
+                            setInstrumentEdit({ ...draft, preset: event.target.value })
+                          }
+                        />
+                      </label>
+                      <div className="track-add-actions">
+                        <button type="submit" disabled={!canApply}>
+                          {t("apply")}
+                        </button>
+                        <button type="button" onClick={() => setInstrumentEdit(null)}>
+                          {t("cancel")}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
               <div className="track-mix">
                 <label>
                   <input

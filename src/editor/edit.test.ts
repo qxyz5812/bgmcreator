@@ -1,26 +1,45 @@
+import Ajv2020 from "ajv/dist/2020";
+import addFormats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 
 import demo from "../../crates/music-core/tests/fixtures/demo.json";
+import schema from "../../schemas/music-project.schema.json";
 import {
   applyProjectToJson,
   findUnparsedNoteTracks,
   parseProject,
   type NotePatch,
+  type ProjectPatch,
 } from "../project";
 import {
+  addBarPatch,
   addNote,
   addNotePatch,
+  addTrackPatch,
   barBeatTick,
   deleteNote,
   moveNote,
   newNoteId,
+  newTrackId,
   previewPitch,
   resizeNote,
+  setInstrumentPatch,
   setNoteVelocity,
   snapTick,
+  TRACK_ROLES,
   updateNote,
   updateNotePatch,
 } from "./edit";
+
+const ajv = new Ajv2020({ allErrors: true, strict: false });
+addFormats(ajv);
+const validateSchema = ajv.compile(schema);
+
+function expectSchemaValid(value: unknown) {
+  const valid = validateSchema(value);
+  if (!valid) throw new Error(`Schema errors:\n${JSON.stringify(validateSchema.errors, null, 2)}`);
+  expect(valid).toBe(true);
+}
 
 const project = parseProject(JSON.stringify(demo)).project;
 if (!project) throw new Error("demo fixture must parse");
@@ -289,5 +308,266 @@ describe("note ids and no-change edits", () => {
     expect(moveNote(project, LEAD, 0, 0, 0, SNAP)).toBe(project);
     expect(resizeNote(project, LEAD, 0, 720, SNAP)).toBe(project);
     expect(updateNotePatch(project, LEAD, 0, { velocity: 96 })).toBeNull();
+  });
+});
+
+describe("manual edit patch builders", () => {
+  it("generates schema-valid track ids without duplicates", () => {
+    const ids = new Set<string>();
+    for (let index = 0; index < 50; index++) {
+      const id = newTrackId(ids);
+      expect(id).toMatch(/^t_[A-Za-z0-9_.-]+$/);
+      expect(id.length).toBeLessThanOrEqual(64);
+      expect(ids.has(id)).toBe(false);
+      ids.add(id);
+    }
+    expect(ids.size).toBe(50);
+  });
+
+  it("validates and trims new track input", () => {
+    const result = addTrackPatch(
+      project,
+      { name: " Lead 2 ", role: "melody", sourceId: " synth_8bit ", preset: " square_lead " },
+      "t_new",
+    );
+    expect(result).not.toBeNull();
+    expect(result!.trackId).toBe("t_new");
+    expect(result!.patch).toEqual({
+      kind: "add_track",
+      track: {
+        id: "t_new",
+        name: "Lead 2",
+        role: "melody",
+        instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
+        notes: [],
+      },
+    });
+    expect(TRACK_ROLES).toEqual([
+      "melody",
+      "harmony",
+      "bass",
+      "rhythm",
+      "pad",
+      "percussion",
+      "other",
+    ]);
+  });
+
+  it("rejects invalid new track fields", () => {
+    const ok = { name: "Lead", role: "melody", sourceId: "synth_8bit", preset: "square_lead" };
+    expect(addTrackPatch(project, { ...ok, name: "   " })).toBeNull();
+    expect(addTrackPatch(project, { ...ok, name: "a".repeat(121) })).toBeNull();
+    expect(addTrackPatch(project, { ...ok, role: "drums" })).toBeNull();
+    expect(addTrackPatch(project, { ...ok, sourceId: " " })).toBeNull();
+    expect(addTrackPatch(project, { ...ok, preset: "" })).toBeNull();
+    expect(addTrackPatch(project, { ...ok, sourceId: "s".repeat(65) })).toBeNull();
+    expect(addTrackPatch(project, { ...ok, preset: "p".repeat(65) })).toBeNull();
+    expect(addTrackPatch(project, ok, "bad id")).toBeNull();
+  });
+
+  it("builds instrument changes only when valid and different", () => {
+    expect(
+      setInstrumentPatch(project, "nope", { sourceId: "synth_8bit", preset: "square_lead" }),
+    ).toBeNull();
+    expect(setInstrumentPatch(project, LEAD, { sourceId: " ", preset: "square_lead" })).toBeNull();
+    expect(setInstrumentPatch(project, LEAD, { sourceId: "synth_8bit", preset: "" })).toBeNull();
+    expect(
+      setInstrumentPatch(project, LEAD, { sourceId: "s".repeat(65), preset: "x" }),
+    ).toBeNull();
+    expect(
+      setInstrumentPatch(project, LEAD, { sourceId: "sf2_gm_basic", preset: "flute" }),
+    ).toBeNull();
+    expect(
+      setInstrumentPatch(project, LEAD, { sourceId: " sf2_gm_basic ", preset: " flute " }),
+    ).toBeNull();
+    expect(
+      setInstrumentPatch(project, LEAD, { sourceId: " synth_8bit ", preset: " square_lead " }),
+    ).toEqual({
+      kind: "set_instrument",
+      trackId: LEAD,
+      instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
+    });
+  });
+
+  it("builds a one-bar append and rejects unusable timing", () => {
+    expect(addBarPatch(project)).toEqual({ kind: "add_bar", length_ticks: LENGTH + 1920 });
+    expect(
+      addBarPatch({ ...project, time_signature: { numerator: 1, denominator: 7 } }),
+    ).toBeNull();
+    expect(
+      addBarPatch({ ...project, length_ticks: Number.MAX_SAFE_INTEGER - 10 }),
+    ).toBeNull();
+  });
+});
+
+describe("applyProjectToJson track/instrument/bar patches", () => {
+  const rawText = JSON.stringify(demo, null, 2);
+
+  it("appends a minimal empty track and preserves the rest", () => {
+    const raw = JSON.parse(rawText);
+    raw.x_top = { keep: true };
+    const text = JSON.stringify(raw, null, 2);
+    const result = addTrackPatch(
+      project,
+      { name: "  Lead 2 ", role: "melody", sourceId: "synth_8bit", preset: "square_lead" },
+      "t_new",
+    )!;
+    const output = applyProjectToJson(text, result.patch)!;
+    const after = JSON.parse(output);
+    expect(after.tracks).toHaveLength(4);
+    expect(after.tracks[3]).toEqual({
+      id: "t_new",
+      name: "Lead 2",
+      role: "melody",
+      instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
+      notes: [],
+    });
+    expect(after.x_top).toEqual({ keep: true });
+    expect(after.harmony.chords).toHaveLength(4);
+    expect(after.tracks[0]).toEqual(raw.tracks[0]);
+    expect(output).toBe(JSON.stringify(after, null, 2));
+    expectSchemaValid(JSON.parse(applyProjectToJson(rawText, result.patch)!));
+  });
+
+  it("rejects duplicate ids across tracks, notes, sections and harmony", () => {
+    const invalidId = (id: string) =>
+      applyProjectToJson(rawText, {
+        kind: "add_track",
+        track: {
+          id,
+          name: "Dup",
+          role: "other",
+          instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
+          notes: [],
+        },
+      });
+    expect(invalidId("t_lead")).toBeNull();
+    expect(invalidId("n_1")).toBeNull();
+    expect(invalidId("sec_a")).toBeNull();
+    expect(invalidId("ch_1")).toBeNull();
+  });
+
+  it("rejects malformed add_track payloads", () => {
+    const base = {
+      id: "t_ok",
+      name: "OK",
+      role: "melody",
+      instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
+      notes: [],
+    };
+    expect(
+      applyProjectToJson(rawText, { kind: "add_track", track: { ...base, id: "bad id" } }),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(rawText, { kind: "add_track", track: { ...base, name: "  " } }),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(rawText, { kind: "add_track", track: { ...base, role: "drums" } }),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(rawText, {
+        kind: "add_track",
+        track: { ...base, instrument_ref: { source_id: "", preset: "x" } },
+      }),
+    ).toBeNull();
+  });
+
+  it("changes only the target track instrument_ref and keeps unknown fields", () => {
+    const raw = JSON.parse(rawText);
+    raw.tracks[1].x_track = "keep";
+    const text = JSON.stringify(raw, null, 2);
+    const patch = setInstrumentPatch(project, "t_pad", {
+      sourceId: "synth_8bit",
+      preset: "square_lead",
+    })!;
+    const output = applyProjectToJson(text, patch)!;
+    const after = JSON.parse(output);
+    expect(after.tracks[1].instrument_ref).toEqual({
+      source_id: "synth_8bit",
+      preset: "square_lead",
+    });
+    expect(after.tracks[1].x_track).toBe("keep");
+    expect(after.tracks[1].notes).toEqual(raw.tracks[1].notes);
+    expect(after.tracks[0]).toEqual(raw.tracks[0]);
+    expect(after.tracks[2]).toEqual(raw.tracks[2]);
+    expect(after.length_ticks).toBe(raw.length_ticks);
+    expectSchemaValid(JSON.parse(applyProjectToJson(rawText, patch)!));
+  });
+
+  it("treats a same-value set_instrument as a byte-stable no-op", () => {
+    const patch: ProjectPatch = {
+      kind: "set_instrument",
+      trackId: LEAD,
+      instrument_ref: { source_id: "sf2_gm_basic", preset: "flute" },
+    };
+    expect(applyProjectToJson(rawText, patch)).toBe(rawText);
+    expect(
+      applyProjectToJson(rawText, {
+        kind: "set_instrument",
+        trackId: "nope",
+        instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
+      }),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(rawText, {
+        kind: "set_instrument",
+        trackId: LEAD,
+        instrument_ref: { source_id: " ", preset: "flute" },
+      }),
+    ).toBeNull();
+  });
+
+  it("adds a bar and extends a full-range loop to the new end", () => {
+    const patch = addBarPatch(project)!;
+    const output = applyProjectToJson(rawText, patch)!;
+    const after = JSON.parse(output);
+    expect(after.length_ticks).toBe(LENGTH + 1920);
+    expect(after.loop).toEqual({ start_tick: 0, end_tick: LENGTH + 1920 });
+    expect(after.sections).toEqual(demo.sections);
+    expect(after.harmony).toEqual(demo.harmony);
+    expect(after.tracks).toEqual(demo.tracks);
+    expect(output).toBe(JSON.stringify(after, null, 2));
+    expectSchemaValid(after);
+  });
+
+  it("leaves a partial loop untouched and does not create a loop when missing", () => {
+    const partial = JSON.parse(rawText);
+    partial.loop.end_tick = 3840;
+    partial.x_top = "keep";
+    const partialAfter = JSON.parse(
+      applyProjectToJson(JSON.stringify(partial, null, 2), {
+        kind: "add_bar",
+        length_ticks: LENGTH + 1920,
+      })!,
+    );
+    expect(partialAfter.length_ticks).toBe(LENGTH + 1920);
+    expect(partialAfter.loop).toEqual({ start_tick: 0, end_tick: 3840 });
+    expect(partialAfter.x_top).toBe("keep");
+
+    const linear = JSON.parse(rawText);
+    delete linear.loop;
+    const linearAfter = JSON.parse(
+      applyProjectToJson(JSON.stringify(linear, null, 2), {
+        kind: "add_bar",
+        length_ticks: LENGTH + 1920,
+      })!,
+    );
+    expect(linearAfter.length_ticks).toBe(LENGTH + 1920);
+    expect("loop" in linearAfter).toBe(false);
+    expectSchemaValid(linearAfter);
+  });
+
+  it("rejects invalid add_bar lengths", () => {
+    expect(applyProjectToJson(rawText, { kind: "add_bar", length_ticks: LENGTH })).toBeNull();
+    expect(applyProjectToJson(rawText, { kind: "add_bar", length_ticks: LENGTH - 1 })).toBeNull();
+    expect(applyProjectToJson(rawText, { kind: "add_bar", length_ticks: LENGTH + 1.5 })).toBeNull();
+    const raw = JSON.parse(rawText);
+    raw.length_ticks = "bad";
+    expect(
+      applyProjectToJson(JSON.stringify(raw), {
+        kind: "add_bar",
+        length_ticks: LENGTH + 1920,
+      }),
+    ).toBeNull();
   });
 });

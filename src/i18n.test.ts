@@ -93,6 +93,16 @@ describe("translate", () => {
     expect(translate("zh-Hans", "fieldLoop")).toBe("Loop");
   });
 
+  it("translates manual edit controls in all three languages", () => {
+    expect(translate("en", "addTrack")).toBe("Add track");
+    expect(translate("zh-Hans", "addTrack")).toBe("添加轨道");
+    expect(translate("zh-Hant", "addTrack")).toBe("新增軌道");
+    expect(translate("zh-Hans", "addBarTitle")).toContain("Loop");
+    expect(translate("zh-Hant", "addBarTitle")).toContain("Loop");
+    expect(translate("zh-Hans", "trackInstrumentLabel", { name: "Lead" })).toBe("Lead 乐器");
+    expect(translate("zh-Hant", "trackInstrumentLabel", { name: "Lead" })).toBe("Lead 樂器");
+  });
+
   it("replaces placeholders for counts, filenames, track names and paths", () => {
     expect(translate("zh-Hans", "aiNotice", { summary: "Tempo 120 → 130 BPM", warnings: 2 }))
       .toBe("AI 修改已应用：Tempo 120 → 130 BPM · 2 条警告。");

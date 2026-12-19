@@ -96,6 +96,34 @@ export type NotePatch =
   | { kind: "update"; trackId: string; noteIndex: number; note: Note }
   | { kind: "delete"; trackId: string; noteIndex: number };
 
+/** Schema role enum, shared with the manual track form. */
+export const TRACK_ROLES = [
+  "melody",
+  "harmony",
+  "bass",
+  "rhythm",
+  "pad",
+  "percussion",
+  "other",
+] as const;
+export type TrackRole = (typeof TRACK_ROLES)[number];
+
+export type AddTrackPatch = {
+  kind: "add_track";
+  track: { id: string; name: string; role: string; instrument_ref: InstrumentRef; notes: Note[] };
+};
+
+export type SetInstrumentPatch = {
+  kind: "set_instrument";
+  trackId: string;
+  instrument_ref: InstrumentRef;
+};
+
+export type AddBarPatch = { kind: "add_bar"; length_ticks: number };
+
+/** Every edit the Edit page can apply to the raw project JSON. */
+export type ProjectPatch = NotePatch | AddTrackPatch | SetInstrumentPatch | AddBarPatch;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -437,20 +465,134 @@ function definedNoteFields(note: Note): Record<string, unknown> {
   return Object.fromEntries(Object.entries(note).filter(([, value]) => value !== undefined));
 }
 
+const SAFE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** Trimmed instrument_ref that fits the schema (1–64 chars each), or null. */
+function cleanInstrumentRef(raw: unknown): InstrumentRef | null {
+  if (!isRecord(raw)) return null;
+  const sourceId = stringField(raw, "source_id")?.trim() ?? "";
+  const preset = stringField(raw, "preset")?.trim() ?? "";
+  if (!sourceId || !preset || sourceId.length > 64 || preset.length > 64) return null;
+  return { source_id: sourceId, preset };
+}
+
+/** Every string `id` anywhere in the raw document, to reject cross-category duplicates. */
+function collectIds(value: unknown, ids: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectIds(item, ids);
+    return;
+  }
+  if (!isRecord(value)) return;
+  const id = value["id"];
+  if (typeof id === "string") ids.add(id);
+  for (const child of Object.values(value)) collectIds(child, ids);
+}
+
+function addTrackToJson(
+  value: Record<string, unknown>,
+  tracks: unknown[],
+  patch: AddTrackPatch,
+): string | null {
+  if (!isRecord(patch.track)) return null;
+  const id = stringField(patch.track, "id");
+  const name = stringField(patch.track, "name")?.trim() ?? "";
+  const role = stringField(patch.track, "role");
+  const instrumentRef = cleanInstrumentRef(patch.track["instrument_ref"]);
+  const rawNotes = patch.track["notes"];
+  if (
+    !id ||
+    !SAFE_ID.test(id) ||
+    !name ||
+    name.length > 120 ||
+    !role ||
+    !(TRACK_ROLES as readonly string[]).includes(role) ||
+    !instrumentRef ||
+    !Array.isArray(rawNotes) ||
+    rawNotes.some((note) => !isRecord(note))
+  ) {
+    return null;
+  }
+  const ids = new Set<string>();
+  collectIds(value, ids);
+  if (ids.has(id)) return null;
+  tracks.push({
+    id,
+    name,
+    role,
+    instrument_ref: instrumentRef,
+    notes: rawNotes.map((note) => definedNoteFields(note as Note)),
+  });
+  return JSON.stringify(value, null, 2);
+}
+
+function setInstrumentInJson(
+  text: string,
+  value: Record<string, unknown>,
+  tracks: unknown[],
+  patch: SetInstrumentPatch,
+): string | null {
+  const rawTrack = tracks.find(
+    (raw): raw is Record<string, unknown> => isRecord(raw) && raw["id"] === patch.trackId,
+  );
+  if (!rawTrack) return null;
+  const instrumentRef = cleanInstrumentRef(patch.instrument_ref);
+  if (!instrumentRef) return null;
+  const current = rawTrack["instrument_ref"];
+  if (
+    isRecord(current) &&
+    current["source_id"] === instrumentRef.source_id &&
+    current["preset"] === instrumentRef.preset
+  ) {
+    return text;
+  }
+  rawTrack["instrument_ref"] = instrumentRef;
+  return JSON.stringify(value, null, 2);
+}
+
+function addBarToJson(value: Record<string, unknown>, patch: AddBarPatch): string | null {
+  const oldLength = value["length_ticks"];
+  const newLength = patch.length_ticks;
+  if (
+    typeof oldLength !== "number" ||
+    !Number.isSafeInteger(oldLength) ||
+    oldLength < 1 ||
+    typeof newLength !== "number" ||
+    !Number.isSafeInteger(newLength) ||
+    newLength <= oldLength
+  ) {
+    return null;
+  }
+  value["length_ticks"] = newLength;
+  const loop = value["loop"];
+  if (isRecord(loop) && loop["end_tick"] === oldLength) loop["end_tick"] = newLength;
+  return JSON.stringify(value, null, 2);
+}
+
 /**
- * Apply one note-level patch to the raw project JSON. Only the addressed track's
- * `notes` array is touched, so unparsed notes and unknown fields survive verbatim.
- * Returns null when the text or target track/note cannot be used.
+ * Apply one edit patch to the raw project JSON. Note patches touch only the addressed
+ * track's `notes` array; track/instrument/length patches touch only their target field.
+ * Unparsed notes and unknown fields survive verbatim. Returns null when the text or
+ * patch cannot be applied.
  */
-export function applyProjectToJson(text: string, patch: NotePatch): string | null {
+export function applyProjectToJson(text: string, patch: ProjectPatch): string | null {
   let value: unknown;
   try {
     value = JSON.parse(text) as unknown;
   } catch {
     return null;
   }
-  if (!isRecord(value) || !Array.isArray(value["tracks"])) return null;
-  const rawTrack = value["tracks"].find(
+  if (!isRecord(value)) return null;
+
+  if (patch.kind === "add_bar") return addBarToJson(value, patch);
+
+  const tracks = value["tracks"];
+  if (!Array.isArray(tracks)) return null;
+  if (patch.kind === "add_track") return addTrackToJson(value, tracks, patch);
+  if (patch.kind === "set_instrument") {
+    return setInstrumentInJson(text, value, tracks, patch);
+  }
+
+  const rawTrack = tracks.find(
     (raw): raw is Record<string, unknown> => isRecord(raw) && raw["id"] === patch.trackId,
   );
   if (!rawTrack || !Array.isArray(rawTrack["notes"])) return null;

@@ -518,6 +518,98 @@ select {
   color: #5fd18a;
 }
 
+.tracks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.tracks-head h2 {
+  margin: 0;
+}
+
+.tracks-head button,
+.track-instrument button,
+.track-add-actions button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.track-add-form,
+.track-instrument-edit {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid #232d3b;
+  border-radius: 6px;
+  background: #131923;
+}
+
+.track-add-form label,
+.track-instrument-edit label {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  color: #8b98a9;
+}
+
+.track-add-form input,
+.track-add-form select,
+.track-instrument-edit input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #33404f;
+  background: #0d1219;
+  color: inherit;
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.track-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.track-instrument {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 6px 0;
+  font-size: 12px;
+  color: #8b98a9;
+}
+
+.track-instrument select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+.track-instrument-edit {
+  margin: 4px 0 0;
+}
+
+.track-instrument-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.track-instrument-line span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 900px) {
   .editor-grid {
     grid-template-columns: 1fr;

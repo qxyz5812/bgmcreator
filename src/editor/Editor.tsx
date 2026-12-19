@@ -10,8 +10,16 @@ import {
   trackMix,
   type TrackSetting,
 } from "../audio/schedule";
-import { barTicks, type NotePatch, type ProjectView } from "../project";
+import {
+  barTicks,
+  type InstrumentRef,
+  type ProjectPatch,
+  type ProjectView,
+} from "../project";
 import { useI18n } from "../i18n";
+import { isTauri, listSoundSources } from "../tauri";
+import { addBarPatch, addTrackPatch, setInstrumentPatch, type NewTrackInput } from "./edit";
+import { flattenInstrumentOptions, type InstrumentOption } from "./instruments";
 import { Inspector } from "./Inspector";
 import { PianoRoll } from "./PianoRoll";
 import { TrackPanel } from "./TrackPanel";
@@ -33,7 +41,9 @@ type Props = {
   editable: boolean;
   /** False while the Edit tab is hidden; key handlers must stand down then. */
   active: boolean;
-  onEdit: (patch: NotePatch) => void;
+  /** Current project file path; selects the sound sources directory. */
+  projectPath?: string | null;
+  onEdit: (patch: ProjectPatch) => boolean;
   /** Switch the shell to the AI Modify page. */
   onOpenAiModify: () => void;
   /** Switch to AI Modify with the given instruction prefill. */
@@ -48,6 +58,7 @@ export function Editor({
   resetKey,
   editable,
   active,
+  projectPath = null,
   onEdit,
   onOpenAiModify,
   onModifyNoteWithAi,
@@ -57,6 +68,7 @@ export function Editor({
   const [settings, setSettings] = useState<Record<string, TrackSetting>>(() =>
     defaultTrackSettings(project),
   );
+  const [instrumentOptions, setInstrumentOptions] = useState<InstrumentOption[]>([]);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(
     project.tracks[0]?.id ?? null,
   );
@@ -101,6 +113,25 @@ export function Editor({
     );
   }, [project, loopOn, settings]);
 
+  // Instrument options come from the desktop sound source list; browser/failure stays empty.
+  useEffect(() => {
+    if (!isTauri()) {
+      setInstrumentOptions([]);
+      return;
+    }
+    let stale = false;
+    listSoundSources(projectPath ?? undefined)
+      .then((list) => {
+        if (!stale) setInstrumentOptions(flattenInstrumentOptions(list.sources));
+      })
+      .catch(() => {
+        if (!stale) setInstrumentOptions([]);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [projectPath]);
+
   useEffect(() => {
     if (!playing) return;
     let frame = 0;
@@ -119,18 +150,38 @@ export function Editor({
   }, [playing]);
 
   // Editing while audio runs would keep scheduling stale notes; stop and rewind instead.
-  function applyPatch(patch: NotePatch) {
+  function applyPatch(patch: ProjectPatch): boolean {
     if (playing) {
       playerRef.current?.stop();
       setPlaying(false);
       setPlayhead(0);
     }
-    onEdit(patch);
+    return onEdit(patch);
   }
 
   function selectTrack(trackId: string) {
     setSelectedTrackId(trackId);
     setSelectedNote(null);
+  }
+
+  function handleAddTrack(input: NewTrackInput): boolean {
+    if (!editable) return false;
+    const result = addTrackPatch(project, input);
+    if (!result) return false;
+    if (!applyPatch(result.patch)) return false;
+    setSelectedTrackId(result.trackId);
+    setSelectedNote(null);
+    return true;
+  }
+
+  function handleChangeInstrument(trackId: string, instrument: InstrumentRef): boolean {
+    if (!editable) return false;
+    const patch = setInstrumentPatch(project, trackId, {
+      sourceId: instrument.source_id,
+      preset: instrument.preset,
+    });
+    if (!patch) return false;
+    return applyPatch(patch);
   }
 
   function deleteSelectedNote() {
@@ -204,6 +255,7 @@ export function Editor({
     project.ppq,
   );
   const totalSeconds = ticksToSeconds(project.length_ticks, project.ppq, project.tempo);
+  const barPatch = addBarPatch(project);
 
   return (
     <section className="panel editor">
@@ -214,6 +266,16 @@ export function Editor({
         </button>
         <button onClick={stop} disabled={!playing}>
           {t("stop")}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (barPatch) applyPatch(barPatch);
+          }}
+          disabled={!editable || barPatch === null}
+          title={t("addBarTitle")}
+        >
+          {t("addBar")}
         </button>
         <button type="button" onClick={onOpenAiModify}>
           {t("aiModifyHeading")}
@@ -254,8 +316,12 @@ export function Editor({
           project={project}
           settings={settings}
           selectedTrackId={selectedTrackId}
+          editable={editable}
+          instrumentOptions={instrumentOptions}
           onSelect={selectTrack}
           onChange={updateTrack}
+          onAddTrack={handleAddTrack}
+          onChangeInstrument={handleChangeInstrument}
         />
         <section className="roll">
           <h2>Piano roll</h2>
