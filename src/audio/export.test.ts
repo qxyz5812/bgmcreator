@@ -370,6 +370,25 @@ describe("renderProject", () => {
       expect(osc.stops[0]).toBeGreaterThan(osc.starts[0]);
     }
   });
+
+  it("renders each synth_8bit preset with its own oscillator waveform", async () => {
+    const [track] = demoProject.tracks;
+    const cases = [
+      ["square_lead", "square"],
+      ["triangle_bass", "triangle"],
+      ["noise_perc", "sawtooth"],
+    ] as const;
+    for (const [preset, expected] of cases) {
+      const project: ProjectView = {
+        ...demoProject,
+        tracks: [{ ...track, instrument_ref: { source_id: "synth_8bit", preset } }],
+      };
+      await renderProject(project, {});
+      const context = lastContext();
+      expect(context.oscillators.length).toBeGreaterThan(0);
+      for (const osc of context.oscillators) expect(osc.type).toBe(expected);
+    }
+  });
 });
 
 describe("exportProject", () => {

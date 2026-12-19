@@ -72,6 +72,8 @@ function makeProject(options: {
   tempo: number;
   length: number;
   loop?: { start_tick: number; end_tick: number };
+  role?: string;
+  instrument?: { source_id: string; preset: string };
 }): ProjectView {
   return {
     schema_version: "1.0",
@@ -88,8 +90,8 @@ function makeProject(options: {
       {
         id: "t",
         name: "Test",
-        role: "melody",
-        instrument_ref: { source_id: "s", preset: "p" },
+        role: options.role ?? "melody",
+        instrument_ref: options.instrument ?? { source_id: "s", preset: "p" },
         mixer: { gain_db: 0 },
         notes: options.notes.map((note) => ({ ...note, velocity: 100 })),
       },
@@ -261,5 +263,37 @@ describe("AudioPlayer", () => {
     player.dispose();
     expect(context.closed).toBe(true);
     expect(player.playing).toBe(false);
+  });
+
+  it.each([
+    ["square_lead", "square"],
+    ["triangle_bass", "triangle"],
+    ["noise_perc", "sawtooth"],
+  ] as const)("uses the synth_8bit %s waveform", (preset, expected) => {
+    const project = makeProject({
+      tempo: 60,
+      length: 1920,
+      notes: [{ pitch: 60, start_tick: 0, duration_ticks: 240 }],
+      role: "melody",
+      instrument: { source_id: "synth_8bit", preset },
+    });
+    const player = new AudioPlayer();
+    player.start(buildSchedule(project, { loop: false }), { t: 1 });
+    expect(context.oscillators).toHaveLength(1);
+    expect(context.oscillators[0].type).toBe(expected);
+  });
+
+  it("falls back to the role waveform for an unknown sound source", () => {
+    const project = makeProject({
+      tempo: 60,
+      length: 1920,
+      notes: [{ pitch: 60, start_tick: 0, duration_ticks: 240 }],
+      role: "pad",
+      instrument: { source_id: "sf2_general", preset: "square_lead" },
+    });
+    const player = new AudioPlayer();
+    player.start(buildSchedule(project, { loop: false }), { t: 1 });
+    expect(context.oscillators).toHaveLength(1);
+    expect(context.oscillators[0].type).toBe("sine");
   });
 });

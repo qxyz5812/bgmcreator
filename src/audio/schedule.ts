@@ -13,6 +13,8 @@ export type ScheduleNote = {
   frequency: number;
   velocity: number;
   role: string;
+  sourceId: string;
+  preset: string;
   /** Seconds from the start of the pass. */
   start: number;
   end: number;
@@ -64,9 +66,36 @@ const WAVEFORMS: Record<string, OscillatorType> = {
   percussion: "square",
 };
 
+function ownLookup<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 /** Simple synth stand-in until real sound sources land (phase 2). */
 export function waveformForRole(role: string): OscillatorType {
-  return WAVEFORMS[role] ?? "sine";
+  return ownLookup(WAVEFORMS, role) ?? "sine";
+}
+
+const INSTRUMENT_WAVEFORMS: Record<string, Record<string, OscillatorType>> = {
+  synth_8bit: {
+    square_lead: "square",
+    triangle_bass: "triangle",
+    // Preview approximation: the real Rust synth renders noise for noise_perc.
+    // Replace when the real 8-bit synth/samples land.
+    noise_perc: "sawtooth",
+  },
+};
+
+/**
+ * Instrument-aware waveform; unknown sources/presets fall back to the role.
+ * SF2/SFZ/WAV sources still use the role-based placeholder until real playback lands.
+ */
+export function waveformForInstrument(
+  sourceId: string,
+  preset: string,
+  role: string,
+): OscillatorType {
+  const presets = ownLookup(INSTRUMENT_WAVEFORMS, sourceId);
+  return (presets && ownLookup(presets, preset)) ?? waveformForRole(role);
 }
 
 /** Solo wins over mute: any soloed track plays, muted tracks are dropped otherwise. */
@@ -178,6 +207,8 @@ function makePass(
         frequency: midiToFrequency(note.pitch),
         velocity: note.velocity,
         role: track.role,
+        sourceId: track.instrument_ref.source_id,
+        preset: track.instrument_ref.preset,
         start: ticksToSeconds(offset, project.ppq, project.tempo),
         end: ticksToSeconds(offset + note.duration_ticks, project.ppq, project.tempo),
       });

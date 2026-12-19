@@ -9,6 +9,8 @@ import {
   midiToFrequency,
   ticksToSeconds,
   trackMix,
+  waveformForInstrument,
+  waveformForRole,
 } from "./schedule";
 
 const demoProject = parseProject(JSON.stringify(demo)).project;
@@ -114,6 +116,54 @@ describe("buildSchedule", () => {
     });
     expect(new Set(schedule.first.notes.map((note) => note.trackId))).toEqual(new Set(["t_pad"]));
     expect(schedule.first.notes).toHaveLength(4);
+  });
+
+  it("copies each track's instrument source and preset into its notes", () => {
+    const project: ProjectView = {
+      ...demoProject,
+      tracks: demoProject.tracks.map((track) =>
+        track.id === "t_lead"
+          ? { ...track, instrument_ref: { source_id: "synth_8bit", preset: "square_lead" } }
+          : track,
+      ),
+    };
+    const notes = buildSchedule(project, { loop: false }).first.notes;
+    const lead = notes.find((note) => note.trackId === "t_lead");
+    expect(lead?.sourceId).toBe("synth_8bit");
+    expect(lead?.preset).toBe("square_lead");
+    const padTrack = demoProject.tracks.find((track) => track.id === "t_pad")!;
+    const pad = notes.find((note) => note.trackId === "t_pad");
+    expect(pad?.sourceId).toBe(padTrack.instrument_ref.source_id);
+    expect(pad?.preset).toBe(padTrack.instrument_ref.preset);
+  });
+});
+
+describe("waveformForInstrument", () => {
+  it.each([
+    ["square_lead", "square"],
+    ["triangle_bass", "triangle"],
+    ["noise_perc", "sawtooth"],
+  ] as const)("maps synth_8bit %s to %s", (preset, expected) => {
+    expect(waveformForInstrument("synth_8bit", preset, "melody")).toBe(expected);
+  });
+
+  it("falls back to the role waveform for sf2, unknown presets and missing sources", () => {
+    expect(waveformForInstrument("sf2_general", "square_lead", "melody")).toBe(
+      waveformForRole("melody"),
+    );
+    expect(waveformForInstrument("synth_8bit", "no_such_preset", "bass")).toBe(
+      waveformForRole("bass"),
+    );
+    expect(waveformForInstrument("", "square_lead", "pad")).toBe("sine");
+  });
+
+  it.each([
+    ["constructor", "name"],
+    ["synth_8bit", "constructor"],
+    ["synth_8bit", "__proto__"],
+    ["synth_8bit", "toString"],
+  ])("ignores Object.prototype keys for %s/%s", (sourceId, preset) => {
+    expect(waveformForInstrument(sourceId, preset, "melody")).toBe(waveformForRole("melody"));
   });
 });
 

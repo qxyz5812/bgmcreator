@@ -1,5 +1,5 @@
 import {
-  waveformForRole,
+  waveformForInstrument,
   type Schedule,
   type ScheduleNote,
 } from "./schedule";
@@ -23,13 +23,13 @@ type Voice = { osc: OscillatorNode; gain: GainNode };
 export function scheduleNote(
   context: BaseAudioContext,
   destination: AudioNode,
-  note: Pick<ScheduleNote, "role" | "frequency" | "velocity">,
+  note: Pick<ScheduleNote, "role" | "sourceId" | "preset" | "frequency" | "velocity">,
   start: number,
   end: number,
 ): Voice {
   const osc = context.createOscillator();
   const gain = context.createGain();
-  osc.type = waveformForRole(note.role);
+  osc.type = waveformForInstrument(note.sourceId, note.preset, note.role);
   osc.frequency.value = note.frequency;
 
   const peak = Math.max(0.0001, (note.velocity / 127) * VOICE_GAIN);
