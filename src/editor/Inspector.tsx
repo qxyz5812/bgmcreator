@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { Note, NotePatch, ProjectView, Track } from "../project";
+import { useI18n } from "../i18n";
 import { barBeatTick, updateNotePatch } from "./edit";
 
 type Selection = { trackId: string; index: number };
@@ -18,6 +19,7 @@ type Draft = { pitch: string; duration: string; velocity: string };
 
 /** Edit the selected note's pitch, duration and velocity. */
 export function Inspector({ project, selection, snap, onChange, onDelete, onModifyWithAi }: Props) {
+  const { t } = useI18n();
   const track = selection ? project.tracks.find((item) => item.id === selection.trackId) : null;
   const note = selection && track ? track.notes[selection.index] : undefined;
   const [draft, setDraft] = useState<Draft>({ pitch: "", duration: "", velocity: "" });
@@ -35,8 +37,8 @@ export function Inspector({ project, selection, snap, onChange, onDelete, onModi
   if (!selection || !track || !note) {
     return (
       <section className="inspector">
-        <h3>Note</h3>
-        <p className="muted">Select a note to edit it.</p>
+        <h3>{t("noteHeading")}</h3>
+        <p className="muted">{t("selectNotePrompt")}</p>
       </section>
     );
   }
@@ -51,14 +53,14 @@ export function Inspector({ project, selection, snap, onChange, onDelete, onModi
 
   return (
     <section className="inspector">
-      <h3>Note</h3>
+      <h3>{t("noteHeading")}</h3>
       <div className="inspector-fields">
         <span className="muted">{track.name}</span>
         <label>
-          pitch
+          {t("pitchField")}
           <input
             type="number"
-            aria-label="Note pitch"
+            aria-label={t("notePitchLabel")}
             min={0}
             max={127}
             value={draft.pitch}
@@ -66,16 +68,16 @@ export function Inspector({ project, selection, snap, onChange, onDelete, onModi
           />
         </label>
         <label>
-          start
-          <span className="muted" aria-label="Note start">
+          {t("startField")}
+          <span className="muted" aria-label={t("noteStartLabel")}>
             {barBeatTick(note.start_tick, project.ppq, project.time_signature)}
           </span>
         </label>
         <label>
-          duration
+          {t("durationField")}
           <input
             type="number"
-            aria-label="Note duration"
+            aria-label={t("noteDurationLabel")}
             min={1}
             step={snap}
             value={draft.duration}
@@ -85,10 +87,10 @@ export function Inspector({ project, selection, snap, onChange, onDelete, onModi
           />
         </label>
         <label>
-          velocity
+          {t("velocityField")}
           <input
             type="number"
-            aria-label="Note velocity"
+            aria-label={t("noteVelocityLabel")}
             min={1}
             max={127}
             value={draft.velocity}
@@ -98,10 +100,10 @@ export function Inspector({ project, selection, snap, onChange, onDelete, onModi
           />
         </label>
         <button type="button" onClick={onDelete}>
-          Delete note
+          {t("deleteNote")}
         </button>
         <button type="button" onClick={() => onModifyWithAi(track, note)}>
-          Modify with AI…
+          {t("modifyWithAi")}
         </button>
       </div>
     </section>

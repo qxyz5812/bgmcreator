@@ -2,6 +2,7 @@ import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { secondsToTicks, ticksToSeconds } from "../audio/schedule";
+import { useI18n } from "../i18n";
 import { barTicks, type Note, type NotePatch, type ProjectView, type Track } from "../project";
 import { addNotePatch, moveNote, newNoteId, previewPitch, resizeNote } from "./edit";
 import { pitchRange, trackColor } from "./view";
@@ -63,6 +64,7 @@ export function PianoRoll({
   onEdit,
   playheadSeconds,
 }: Props) {
+  const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -317,13 +319,17 @@ export function PianoRoll({
           strokeWidth={selected ? 1 : 0}
           style={{ cursor: editableTrack ? "pointer" : "default" }}
           tabIndex={editableTrack ? 0 : -1}
-          aria-label={`${track.name} pitch ${shown.pitch} at tick ${shown.start_tick}`}
+          aria-label={t("noteAriaLabel", {
+            name: track.name,
+            pitch: shown.pitch,
+            tick: shown.start_tick,
+          })}
           onPointerDown={(event) => handleNoteDown(event, track, index)}
           onPointerMove={handleNoteMove}
           onPointerUp={handleNoteUp}
           onPointerCancel={clearDrag}
         >
-          <title>{`${track.name} · pitch ${shown.pitch}`}</title>
+          <title>{t("noteTitle", { name: track.name, pitch: shown.pitch })}</title>
         </rect>,
       );
     });

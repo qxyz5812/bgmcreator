@@ -1,0 +1,715 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+
+export type Language = "en" | "zh-Hans" | "zh-Hant";
+
+export const LANGUAGES: readonly Language[] = ["en", "zh-Hans", "zh-Hant"];
+export const LANGUAGE_STORAGE_KEY = "bgm-tools.ui.language";
+
+const en = {
+  language: "Language",
+  subtitle: "Phase 1 · Project Shell",
+  loadDemo: "Load demo",
+  openJson: "Open JSON",
+  undo: "Undo",
+  redo: "Redo",
+  validate: "Validate",
+  saveJson: "Save JSON",
+  exportWav: "Export WAV",
+  exportStems: "Export Stems",
+  exportMidi: "Export MIDI",
+  exporting: "Exporting…",
+  exportWavTitle: "WAV export uses current mute/solo/volume; pan is not applied in v1.",
+  exportStemsTitle:
+    "Ungrouped stems keep unit track gain and put mixer gain in the manifest default_volume (apply once). Grouped stems (track.stem_id) bake each track's gain into the WAV and use default_volume = 1.0. Stems ignore mute/solo and the current session mix. Import the adaptive manifest in Godot.",
+  exportMidiTitle:
+    "MIDI writes the score only: all tracks, channel 0, loop and section markers. Mute/solo/volume and pan are not applied.",
+  unsavedChanges: "Unsaved changes",
+  manifestLabel: "Manifest: ",
+  stemsLabel: "Stems: ",
+  downloadFile: "Download {name}",
+  browserNotice: "Browser preview: validation runs in the desktop app.",
+  pages: "Pages",
+  aiNotice: "AI modification applied: {summary} · {warnings} warning(s).",
+  dismiss: "Dismiss",
+
+  tabEdit: "Edit",
+  tabAiCreate: "AI Create",
+  tabAiModify: "AI Modify",
+  tabSounds: "Sounds",
+  tabVersions: "Versions",
+  tabSettings: "Settings",
+  tabProject: "Project",
+
+  statusDemoLoaded: "Demo project loaded.",
+  statusLoaded: "Loaded {name}.",
+  statusReadFailed: "Could not read file: {error}",
+  statusOpenCanceled: "Open canceled.",
+  statusOpenFailed: "Could not open file: {error}",
+  statusAiProjectLoaded: "AI project loaded.",
+  statusAiModificationApplied: "AI modification applied.",
+  statusVersionRestored: "Version restored.",
+  statusEditRejected: "Cannot apply edit: project JSON must be an object.",
+  statusProjectEdited: "Project edited.",
+  statusUndidEdit: "Undid edit.",
+  statusRedidEdit: "Redid edit.",
+  statusValidateDesktopOnly: "Validation runs in the desktop app.",
+  statusProjectValid: "Project is valid.",
+  statusProjectHasErrors: "Project has errors; nothing was saved.",
+  statusValidationFailed: "Validation failed: {error}",
+  statusCannotSave: "Cannot save: project JSON must be a JSON object.",
+  statusDownloadStarted: "Download started.",
+  statusSaveCanceled: "Save canceled.",
+  statusSaved: "Saved {path}.",
+  statusSaveFailed: "Save failed: {error}",
+  statusChooseExportDir: "Choose an export folder…",
+  statusExportCanceled: "Export canceled.",
+  statusRendering: "Rendering…",
+  statusExportedToDir: "Exported {files} to {dir}.",
+  statusExported: "Exported {files}.",
+  statusExportFailed: "Export failed: {error}",
+  statusRenderingStems: "Rendering stems…",
+  statusRenderingStemsProgress: "Rendering stems {done}/{total}…",
+  statusStemsExportedToDir: "Exported {manifest} + {count} stem(s) to {dir}.",
+  statusStemsExported: "Exported {manifest} + {count} stem(s).",
+
+  projectHeading: "Project",
+  cannotReadProject: "Cannot read project: {error}",
+  factsTempo: "Tempo",
+  factsTimeSignature: "Time signature",
+  factsKey: "Key",
+  factsLength: "Length",
+  factsLoop: "Loop",
+  factsTracks: "Tracks",
+  ticksCount: "{count} ticks",
+  barsCount: "{count} bars",
+  notesCount: "{count} notes",
+  factsLinear: "linear",
+  colTrack: "Track",
+  colRole: "Role",
+  colInstrument: "Instrument",
+  colNotes: "Notes",
+  colMixer: "Mixer",
+  mixerDefault: "default",
+  mixerPan: "pan {value}",
+
+  validationHeading: "Validation",
+  validationPrompt: "Press Validate to check the current JSON.",
+  validProject: "Valid project",
+  errorCount: "{count} error(s)",
+  warningCount: "{count} warning(s)",
+  errorsHeading: "Errors",
+  warningsHeading: "Warnings",
+  rawJson: "Raw JSON",
+
+  aiProviderHeading: "AI provider",
+  baseUrl: "Base URL",
+  model: "Model",
+  apiKey: "API Key",
+  providerStoredNote: "Stored locally on this device. Desktop only.",
+
+  aiCreateHeading: "AI Create",
+  fieldScene: "Scene / use",
+  fieldStyle: "Style",
+  fieldMood: "Mood",
+  fieldBars: "Bars",
+  fieldTempo: "Tempo (BPM)",
+  fieldLoop: "Loop",
+  fieldInstruments: "Instruments",
+  fieldDescription: "Extra description",
+  placeholderScene: "village / combat / menu",
+  placeholderStyle: "jrpg / orchestral / 8-bit",
+  placeholderMood: "gentle / tense",
+  placeholderInstruments: "flute, strings, bass",
+  placeholderDescription: "night market, soft intro, strong loop seam…",
+  copyPrompt: "Copy prompt",
+  generateWithProvider: "Generate with provider",
+  openSettings: "Open Settings",
+  configureProvider: "Configure the provider in Settings first.",
+  promptFallbackLabel: "Prompt fallback",
+  pasteAiJson: "Paste AI JSON",
+  placeholderPaste: "Paste raw JSON, ```json fences, or text with explanation around it.",
+  loadAiProject: "Load AI project",
+  promptPreview: "Prompt preview",
+  promptCopied: "Prompt copied to clipboard.",
+  clipboardUnavailable: "Clipboard unavailable; select and copy the prompt below.",
+  requestingProvider: "Requesting AI provider…",
+  aiProjectLoadedWithWarnings: "AI project loaded with {warnings} warning(s).",
+  validationFailed: "Validation failed: {error}",
+  couldNotReadProject: "Could not read project: {error}",
+  unsupportedProject: 'Unsupported project: schema_version must be "1.0" and ppq must be 480.',
+  aiProjectLoadedBrowser: "AI project loaded (browser preview; not schema-validated).",
+
+  aiModifyHeading: "AI Modify",
+  aiModifyDesktopOnly: "AI modification runs in the desktop app.",
+  modificationRequest: "Modification request",
+  placeholderModification: "e.g. make the melody in bar 2 more tense",
+  modifyProject: "Modify project",
+  modifying: "Modifying…",
+  modifiedWithSummary: "Modified. {summary} · {warnings} warning(s).",
+  retryingValidation: "Retrying with validation feedback…",
+  modifiedAfterRetry: "Modified after retry. {summary} · {warnings} warning(s).",
+  retriedNote: "(Retried once with validation feedback.)",
+
+  soundSourcesHeading: "Sound sources",
+  soundSourcesDesktopOnly: "Sound sources load in the desktop app.",
+  refresh: "Refresh",
+  refreshing: "Refreshing…",
+  soundSourcesLoadFailed: "Could not load sound sources: {error}",
+  directoryLabel: "Directory: ",
+  unknownValue: "(unknown)",
+  soundSourcesScanPrefix: "Scans ",
+  soundSourcesScanSuffix:
+    " next to the current project file; uses the app data directory when no project file is open.",
+  noSoundSources: "No sound sources installed.",
+  commercialNotAllowed: "Commercial use not allowed; export will be blocked.",
+  commercialUnknown:
+    "Commercial use unknown; export will be blocked until the license is confirmed.",
+  sourceMeta: "{type} · {license} · {count} preset(s)",
+
+  versionsHeading: "Versions",
+  saveVersion: "Save version",
+  versionSaved: "Saved version.",
+  noSavedVersions: "No saved versions.",
+  restore: "Restore",
+  delete: "Delete",
+
+  playbackHeading: "Playback",
+  play: "Play",
+  stop: "Stop",
+  audioUnavailable: "Audio unavailable",
+  invalidNotes: "Project contains invalid notes; fix or validate before editing.",
+
+  tracksHeading: "Tracks",
+  trackMuteLabel: "{name} mute",
+  trackSoloLabel: "{name} solo",
+  trackVolumeLabel: "{name} volume",
+
+  noteHeading: "Note",
+  selectNotePrompt: "Select a note to edit it.",
+  pitchField: "pitch",
+  startField: "start",
+  durationField: "duration",
+  velocityField: "velocity",
+  notePitchLabel: "Note pitch",
+  noteStartLabel: "Note start",
+  noteDurationLabel: "Note duration",
+  noteVelocityLabel: "Note velocity",
+  deleteNote: "Delete note",
+  modifyWithAi: "Modify with AI…",
+
+  noteAriaLabel: "{name} pitch {pitch} at tick {tick}",
+  noteTitle: "{name} · pitch {pitch}",
+};
+
+export type TranslationKey = keyof typeof en;
+export type TranslationParams = Record<string, string | number>;
+export type Translate = (key: TranslationKey, params?: TranslationParams) => string;
+
+type Dictionary = Record<TranslationKey, string>;
+
+const zhHans: Dictionary = {
+  language: "语言",
+  subtitle: "阶段 1 · 工程外壳",
+  loadDemo: "加载示例",
+  openJson: "打开 JSON",
+  undo: "撤销",
+  redo: "重做",
+  validate: "校验",
+  saveJson: "保存 JSON",
+  exportWav: "导出 WAV",
+  exportStems: "导出分轨",
+  exportMidi: "导出 MIDI",
+  exporting: "导出中…",
+  exportWavTitle: "WAV 导出使用当前的 mute/solo/音量；v1 不应用声像。",
+  exportStemsTitle:
+    "未分组的分轨保留轨道单位增益，并将混音器增益写入清单的 default_volume（应用一次）。分组的分轨（track.stem_id）会将各轨道的增益烘焙进 WAV，并使用 default_volume = 1.0。分轨忽略 mute/solo 和当前会话混音。请在 Godot 中导入 adaptive 清单。",
+  exportMidiTitle:
+    "MIDI 只写入乐谱：所有轨道、通道 0、Loop 和段落标记。不应用 mute/solo/音量与声像。",
+  unsavedChanges: "未保存的更改",
+  manifestLabel: "清单：",
+  stemsLabel: "分轨：",
+  downloadFile: "下载 {name}",
+  browserNotice: "浏览器预览：校验在桌面应用中运行。",
+  pages: "页面",
+  aiNotice: "AI 修改已应用：{summary} · {warnings} 条警告。",
+  dismiss: "关闭",
+
+  tabEdit: "编辑",
+  tabAiCreate: "AI 创建",
+  tabAiModify: "AI 修改",
+  tabSounds: "音源",
+  tabVersions: "版本",
+  tabSettings: "设置",
+  tabProject: "工程",
+
+  statusDemoLoaded: "已加载示例工程。",
+  statusLoaded: "已加载 {name}。",
+  statusReadFailed: "无法读取文件：{error}",
+  statusOpenCanceled: "已取消打开。",
+  statusOpenFailed: "无法打开文件：{error}",
+  statusAiProjectLoaded: "已加载 AI 工程。",
+  statusAiModificationApplied: "AI 修改已应用。",
+  statusVersionRestored: "已恢复版本。",
+  statusEditRejected: "无法应用编辑：工程 JSON 必须是对象。",
+  statusProjectEdited: "工程已编辑。",
+  statusUndidEdit: "已撤销编辑。",
+  statusRedidEdit: "已重做编辑。",
+  statusValidateDesktopOnly: "校验在桌面应用中运行。",
+  statusProjectValid: "工程有效。",
+  statusProjectHasErrors: "工程存在错误；未保存任何内容。",
+  statusValidationFailed: "校验失败：{error}",
+  statusCannotSave: "无法保存：工程 JSON 必须是 JSON 对象。",
+  statusDownloadStarted: "已开始下载。",
+  statusSaveCanceled: "已取消保存。",
+  statusSaved: "已保存到 {path}。",
+  statusSaveFailed: "保存失败：{error}",
+  statusChooseExportDir: "请选择导出文件夹…",
+  statusExportCanceled: "已取消导出。",
+  statusRendering: "渲染中…",
+  statusExportedToDir: "已导出 {files} 至 {dir}。",
+  statusExported: "已导出 {files}。",
+  statusExportFailed: "导出失败：{error}",
+  statusRenderingStems: "正在渲染分轨…",
+  statusRenderingStemsProgress: "正在渲染分轨 {done}/{total}…",
+  statusStemsExportedToDir: "已导出 {manifest} + {count} 个分轨至 {dir}。",
+  statusStemsExported: "已导出 {manifest} + {count} 个分轨。",
+
+  projectHeading: "工程",
+  cannotReadProject: "无法读取工程：{error}",
+  factsTempo: "速度",
+  factsTimeSignature: "拍号",
+  factsKey: "调性",
+  factsLength: "长度",
+  factsLoop: "Loop",
+  factsTracks: "轨道",
+  ticksCount: "{count} 个 tick",
+  barsCount: "{count} 小节",
+  notesCount: "{count} 个音符",
+  factsLinear: "线性",
+  colTrack: "轨道",
+  colRole: "角色",
+  colInstrument: "乐器",
+  colNotes: "音符",
+  colMixer: "混音器",
+  mixerDefault: "默认",
+  mixerPan: "声像 {value}",
+
+  validationHeading: "校验",
+  validationPrompt: "按“校验”检查当前 JSON。",
+  validProject: "工程有效",
+  errorCount: "{count} 个错误",
+  warningCount: "{count} 条警告",
+  errorsHeading: "错误",
+  warningsHeading: "警告",
+  rawJson: "原始 JSON",
+
+  aiProviderHeading: "AI 提供商",
+  baseUrl: "基础 URL",
+  model: "模型",
+  apiKey: "API 密钥",
+  providerStoredNote: "仅存储在此设备本地。仅桌面端可用。",
+
+  aiCreateHeading: "AI 创建",
+  fieldScene: "场景 / 用途",
+  fieldStyle: "风格",
+  fieldMood: "情绪",
+  fieldBars: "小节数",
+  fieldTempo: "速度（BPM）",
+  fieldLoop: "Loop",
+  fieldInstruments: "乐器",
+  fieldDescription: "补充描述",
+  placeholderScene: "村庄 / 战斗 / 菜单",
+  placeholderStyle: "日式 RPG / 管弦乐 / 8-bit",
+  placeholderMood: "温柔 / 紧张",
+  placeholderInstruments: "长笛、弦乐、贝斯",
+  placeholderDescription: "夜市、柔和前奏、明显的 Loop 衔接…",
+  copyPrompt: "复制提示词",
+  generateWithProvider: "使用提供商生成",
+  openSettings: "打开设置",
+  configureProvider: "请先在设置中配置提供商。",
+  promptFallbackLabel: "提示词备用文本",
+  pasteAiJson: "粘贴 AI JSON",
+  placeholderPaste: "粘贴原始 JSON、```json 代码块或带解释文字的文本。",
+  loadAiProject: "加载 AI 工程",
+  promptPreview: "提示词预览",
+  promptCopied: "提示词已复制到剪贴板。",
+  clipboardUnavailable: "剪贴板不可用；请选中并复制下方提示词。",
+  requestingProvider: "正在请求 AI 提供商…",
+  aiProjectLoadedWithWarnings: "已加载 AI 工程，共 {warnings} 条警告。",
+  validationFailed: "校验失败：{error}",
+  couldNotReadProject: "无法读取工程：{error}",
+  unsupportedProject: '不支持的工程：schema_version 必须为 "1.0" 且 ppq 必须为 480。',
+  aiProjectLoadedBrowser: "已加载 AI 工程（浏览器预览；未经过 schema 校验）。",
+
+  aiModifyHeading: "AI 修改",
+  aiModifyDesktopOnly: "AI 修改在桌面应用中运行。",
+  modificationRequest: "修改请求",
+  placeholderModification: "例如：让第 2 小节的主旋律更紧张",
+  modifyProject: "修改工程",
+  modifying: "修改中…",
+  modifiedWithSummary: "已修改。{summary} · {warnings} 条警告。",
+  retryingValidation: "正在根据校验反馈重试…",
+  modifiedAfterRetry: "重试后已修改。{summary} · {warnings} 条警告。",
+  retriedNote: "（已根据校验反馈重试一次。）",
+
+  soundSourcesHeading: "音源",
+  soundSourcesDesktopOnly: "音源在桌面应用中加载。",
+  refresh: "刷新",
+  refreshing: "刷新中…",
+  soundSourcesLoadFailed: "无法加载音源：{error}",
+  directoryLabel: "目录：",
+  unknownValue: "（未知）",
+  soundSourcesScanPrefix: "扫描当前工程文件旁的 ",
+  soundSourcesScanSuffix: "；未打开工程文件时使用应用数据目录。",
+  noSoundSources: "未安装任何音源。",
+  commercialNotAllowed: "不允许商业使用；导出将被阻止。",
+  commercialUnknown: "商业使用许可未知；在确认许可证前导出将被阻止。",
+  sourceMeta: "{type} · {license} · {count} 个预设",
+
+  versionsHeading: "版本",
+  saveVersion: "保存版本",
+  versionSaved: "已保存版本。",
+  noSavedVersions: "没有已保存的版本。",
+  restore: "恢复",
+  delete: "删除",
+
+  playbackHeading: "播放",
+  play: "播放",
+  stop: "停止",
+  audioUnavailable: "音频不可用",
+  invalidNotes: "工程包含无效音符；请先修复或校验后再编辑。",
+
+  tracksHeading: "轨道",
+  trackMuteLabel: "{name} 静音",
+  trackSoloLabel: "{name} 独奏",
+  trackVolumeLabel: "{name} 音量",
+
+  noteHeading: "音符",
+  selectNotePrompt: "选择一个音符进行编辑。",
+  pitchField: "音高",
+  startField: "起点",
+  durationField: "时值",
+  velocityField: "Velocity",
+  notePitchLabel: "音符音高",
+  noteStartLabel: "音符起点",
+  noteDurationLabel: "音符时值",
+  noteVelocityLabel: "音符 Velocity",
+  deleteNote: "删除音符",
+  modifyWithAi: "使用 AI 修改…",
+
+  noteAriaLabel: "{name} 音高 {pitch}，tick {tick}",
+  noteTitle: "{name} · 音高 {pitch}",
+};
+
+const zhHant: Dictionary = {
+  language: "語言",
+  subtitle: "階段 1 · 專案外殼",
+  loadDemo: "載入範例",
+  openJson: "開啟 JSON",
+  undo: "復原",
+  redo: "重做",
+  validate: "驗證",
+  saveJson: "儲存 JSON",
+  exportWav: "匯出 WAV",
+  exportStems: "匯出分軌",
+  exportMidi: "匯出 MIDI",
+  exporting: "匯出中…",
+  exportWavTitle: "WAV 匯出使用目前的 mute/solo/音量；v1 不套用聲像。",
+  exportStemsTitle:
+    "未分組的分軌保留軌道單位增益，並將混音器增益寫入清單的 default_volume（套用一次）。分組的分軌（track.stem_id）會將各軌道的增益烘焙進 WAV，並使用 default_volume = 1.0。分軌忽略 mute/solo 和目前工作階段混音。請在 Godot 中匯入 adaptive 清單。",
+  exportMidiTitle:
+    "MIDI 只寫入樂譜：所有軌道、通道 0、Loop 和段落標記。不套用 mute/solo/音量與聲像。",
+  unsavedChanges: "未儲存的變更",
+  manifestLabel: "清單：",
+  stemsLabel: "分軌：",
+  downloadFile: "下載 {name}",
+  browserNotice: "瀏覽器預覽：驗證在桌面應用程式中執行。",
+  pages: "頁面",
+  aiNotice: "AI 修改已套用：{summary} · {warnings} 則警告。",
+  dismiss: "關閉",
+
+  tabEdit: "編輯",
+  tabAiCreate: "AI 創作",
+  tabAiModify: "AI 修改",
+  tabSounds: "音源",
+  tabVersions: "版本",
+  tabSettings: "設定",
+  tabProject: "專案",
+
+  statusDemoLoaded: "已載入範例專案。",
+  statusLoaded: "已載入 {name}。",
+  statusReadFailed: "無法讀取檔案：{error}",
+  statusOpenCanceled: "已取消開啟。",
+  statusOpenFailed: "無法開啟檔案：{error}",
+  statusAiProjectLoaded: "已載入 AI 專案。",
+  statusAiModificationApplied: "AI 修改已套用。",
+  statusVersionRestored: "已還原版本。",
+  statusEditRejected: "無法套用編輯：專案 JSON 必須是物件。",
+  statusProjectEdited: "專案已編輯。",
+  statusUndidEdit: "已復原編輯。",
+  statusRedidEdit: "已重做編輯。",
+  statusValidateDesktopOnly: "驗證在桌面應用程式中執行。",
+  statusProjectValid: "專案有效。",
+  statusProjectHasErrors: "專案有錯誤；未儲存任何內容。",
+  statusValidationFailed: "驗證失敗：{error}",
+  statusCannotSave: "無法儲存：專案 JSON 必須是 JSON 物件。",
+  statusDownloadStarted: "已開始下載。",
+  statusSaveCanceled: "已取消儲存。",
+  statusSaved: "已儲存至 {path}。",
+  statusSaveFailed: "儲存失敗：{error}",
+  statusChooseExportDir: "請選擇匯出資料夾…",
+  statusExportCanceled: "已取消匯出。",
+  statusRendering: "渲染中…",
+  statusExportedToDir: "已匯出 {files} 至 {dir}。",
+  statusExported: "已匯出 {files}。",
+  statusExportFailed: "匯出失敗：{error}",
+  statusRenderingStems: "正在渲染分軌…",
+  statusRenderingStemsProgress: "正在渲染分軌 {done}/{total}…",
+  statusStemsExportedToDir: "已匯出 {manifest} + {count} 個分軌至 {dir}。",
+  statusStemsExported: "已匯出 {manifest} + {count} 個分軌。",
+
+  projectHeading: "專案",
+  cannotReadProject: "無法讀取專案：{error}",
+  factsTempo: "速度",
+  factsTimeSignature: "拍號",
+  factsKey: "調性",
+  factsLength: "長度",
+  factsLoop: "Loop",
+  factsTracks: "軌道",
+  ticksCount: "{count} 個 tick",
+  barsCount: "{count} 小節",
+  notesCount: "{count} 個音符",
+  factsLinear: "線性",
+  colTrack: "軌道",
+  colRole: "角色",
+  colInstrument: "樂器",
+  colNotes: "音符",
+  colMixer: "混音器",
+  mixerDefault: "預設",
+  mixerPan: "聲像 {value}",
+
+  validationHeading: "驗證",
+  validationPrompt: "按「驗證」檢查目前 JSON。",
+  validProject: "專案有效",
+  errorCount: "{count} 個錯誤",
+  warningCount: "{count} 則警告",
+  errorsHeading: "錯誤",
+  warningsHeading: "警告",
+  rawJson: "原始 JSON",
+
+  aiProviderHeading: "AI 供應商",
+  baseUrl: "基礎 URL",
+  model: "模型",
+  apiKey: "API 金鑰",
+  providerStoredNote: "僅儲存於此裝置本機。僅桌面端可用。",
+
+  aiCreateHeading: "AI 創作",
+  fieldScene: "場景 / 用途",
+  fieldStyle: "風格",
+  fieldMood: "情緒",
+  fieldBars: "小節數",
+  fieldTempo: "速度（BPM）",
+  fieldLoop: "Loop",
+  fieldInstruments: "樂器",
+  fieldDescription: "補充描述",
+  placeholderScene: "村莊 / 戰鬥 / 選單",
+  placeholderStyle: "日式 RPG / 管弦樂 / 8-bit",
+  placeholderMood: "溫柔 / 緊張",
+  placeholderInstruments: "長笛、弦樂、貝斯",
+  placeholderDescription: "夜市、柔和前奏、明顯的 Loop 銜接…",
+  copyPrompt: "複製提示詞",
+  generateWithProvider: "使用供應商生成",
+  openSettings: "開啟設定",
+  configureProvider: "請先在設定中設定供應商。",
+  promptFallbackLabel: "提示詞備用文字",
+  pasteAiJson: "貼上 AI JSON",
+  placeholderPaste: "貼上原始 JSON、```json 程式碼區塊或含說明文字的文本。",
+  loadAiProject: "載入 AI 專案",
+  promptPreview: "提示詞預覽",
+  promptCopied: "提示詞已複製到剪貼簿。",
+  clipboardUnavailable: "剪貼簿無法使用；請選取並複製下方提示詞。",
+  requestingProvider: "正在請求 AI 供應商…",
+  aiProjectLoadedWithWarnings: "已載入 AI 專案，共 {warnings} 則警告。",
+  validationFailed: "驗證失敗：{error}",
+  couldNotReadProject: "無法讀取專案：{error}",
+  unsupportedProject: '不支援的專案：schema_version 必須為 "1.0" 且 ppq 必須為 480。',
+  aiProjectLoadedBrowser: "已載入 AI 專案（瀏覽器預覽；未經過 schema 驗證）。",
+
+  aiModifyHeading: "AI 修改",
+  aiModifyDesktopOnly: "AI 修改在桌面應用程式中執行。",
+  modificationRequest: "修改請求",
+  placeholderModification: "例如：讓第 2 小節的主旋律更緊張",
+  modifyProject: "修改專案",
+  modifying: "修改中…",
+  modifiedWithSummary: "已修改。{summary} · {warnings} 則警告。",
+  retryingValidation: "正在根據驗證回饋重試…",
+  modifiedAfterRetry: "重試後已修改。{summary} · {warnings} 則警告。",
+  retriedNote: "（已根據驗證回饋重試一次。）",
+
+  soundSourcesHeading: "音源",
+  soundSourcesDesktopOnly: "音源在桌面應用程式中載入。",
+  refresh: "重新整理",
+  refreshing: "重新整理中…",
+  soundSourcesLoadFailed: "無法載入音源：{error}",
+  directoryLabel: "目錄：",
+  unknownValue: "（未知）",
+  soundSourcesScanPrefix: "掃描目前專案檔案旁的 ",
+  soundSourcesScanSuffix: "；未開啟專案檔案時使用應用程式資料目錄。",
+  noSoundSources: "未安裝任何音源。",
+  commercialNotAllowed: "不允許商業使用；匯出將被阻止。",
+  commercialUnknown: "商業使用授權未知；在確認授權前匯出將被阻止。",
+  sourceMeta: "{type} · {license} · {count} 個預設",
+
+  versionsHeading: "版本",
+  saveVersion: "儲存版本",
+  versionSaved: "已儲存版本。",
+  noSavedVersions: "沒有已儲存的版本。",
+  restore: "還原",
+  delete: "刪除",
+
+  playbackHeading: "播放",
+  play: "播放",
+  stop: "停止",
+  audioUnavailable: "音訊無法使用",
+  invalidNotes: "專案包含無效音符；請先修正或驗證後再編輯。",
+
+  tracksHeading: "軌道",
+  trackMuteLabel: "{name} 靜音",
+  trackSoloLabel: "{name} 獨奏",
+  trackVolumeLabel: "{name} 音量",
+
+  noteHeading: "音符",
+  selectNotePrompt: "選取一個音符進行編輯。",
+  pitchField: "音高",
+  startField: "起點",
+  durationField: "時值",
+  velocityField: "Velocity",
+  notePitchLabel: "音符音高",
+  noteStartLabel: "音符起點",
+  noteDurationLabel: "音符時值",
+  noteVelocityLabel: "音符 Velocity",
+  deleteNote: "刪除音符",
+  modifyWithAi: "使用 AI 修改…",
+
+  noteAriaLabel: "{name} 音高 {pitch}，tick {tick}",
+  noteTitle: "{name} · 音高 {pitch}",
+};
+
+const dictionaries: Record<Language, Dictionary> = {
+  en,
+  "zh-Hans": zhHans,
+  "zh-Hant": zhHant,
+};
+
+export type LanguageStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+};
+
+function defaultStorage(): LanguageStorage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function isLanguage(value: unknown): value is Language {
+  return value === "en" || value === "zh-Hans" || value === "zh-Hant";
+}
+
+export function loadLanguage(storage: LanguageStorage | null = defaultStorage()): Language {
+  try {
+    const value = storage?.getItem(LANGUAGE_STORAGE_KEY) ?? null;
+    return isLanguage(value) ? value : "en";
+  } catch {
+    return "en";
+  }
+}
+
+export function saveLanguage(
+  language: Language,
+  storage: LanguageStorage | null = defaultStorage(),
+): void {
+  try {
+    storage?.setItem(LANGUAGE_STORAGE_KEY, language);
+  } catch {
+    // Storage may be unavailable (private mode, quota); keep the in-memory choice.
+  }
+}
+
+export function translate(
+  language: Language,
+  key: TranslationKey,
+  params?: TranslationParams,
+): string {
+  const safeLanguage: Language = isLanguage(language) ? language : "en";
+  const dictionary: Record<string, string | undefined> = dictionaries[safeLanguage] ?? en;
+  const template = dictionary[key] ?? en[key] ?? key;
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
+  );
+}
+
+/** A message stored in state as a descriptor so it re-renders when the language changes. */
+export type UiMessage =
+  | { key: TranslationKey; params?: TranslationParams }
+  | { raw: string; suffixKey?: TranslationKey };
+
+export function formatMessage(t: Translate, message: UiMessage): string {
+  if ("key" in message) return t(message.key, message.params);
+  return message.suffixKey ? `${message.raw}\n${t(message.suffixKey)}` : message.raw;
+}
+
+type I18nContextValue = {
+  language: Language;
+  setLanguage: (language: Language) => void;
+  t: Translate;
+};
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+export function LanguageProvider({
+  children,
+  initialLanguage,
+}: {
+  children: ReactNode;
+  initialLanguage?: Language;
+}) {
+  const [language, setLanguageState] = useState<Language>(
+    () => initialLanguage ?? loadLanguage(),
+  );
+
+  useEffect(() => {
+    if (typeof document !== "undefined") document.documentElement.lang = language;
+  }, [language]);
+
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      language,
+      setLanguage: (next: Language) => {
+        if (!isLanguage(next)) return;
+        setLanguageState(next);
+        saveLanguage(next);
+      },
+      t: (key, params) => translate(language, key, params),
+    }),
+    [language],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nContextValue {
+  const value = useContext(I18nContext);
+  if (!value) throw new Error("useI18n must be used inside LanguageProvider");
+  return value;
+}

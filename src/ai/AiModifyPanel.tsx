@@ -1,6 +1,7 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { useState } from "react";
 
+import { formatMessage, useI18n, type UiMessage } from "../i18n";
 import { applyProjectPatch, isTauri } from "../tauri";
 import { summarizeProjectChange } from "./changeSummary";
 import { parseAiPatch } from "./parse";
@@ -32,8 +33,9 @@ export function AiModifyPanel({
   projectPath = null,
   disabled = false,
 }: Props) {
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { t } = useI18n();
+  const [status, setStatus] = useState<UiMessage | null>(null);
+  const [error, setError] = useState<UiMessage | null>(null);
   const [generating, setGenerating] = useState(false);
   const desktop = isTauri();
   const providerReady =
@@ -72,36 +74,42 @@ export function AiModifyPanel({
     if (request === "") return;
     if (!providerReady) {
       setError(null);
-      setStatus("Configure the provider in Settings first.");
+      setStatus({ key: "configureProvider" });
       return;
     }
     setGenerating(true);
     setError(null);
-    setStatus("Requesting AI provider…");
+    setStatus({ key: "requestingProvider" });
     try {
       const first = await attempt(buildPatchPrompt(projectJson, request));
       if (first.ok) {
         const summary = summarizeProjectChange(projectJson, first.json);
         onLoad(first.json, summary, first.warnings);
         setError(null);
-        setStatus(`Modified. ${summary} · ${first.warnings} warning(s).`);
+        setStatus({
+          key: "modifiedWithSummary",
+          params: { summary, warnings: first.warnings },
+        });
         return;
       }
       // Parse or validation failed: retry exactly once with the concrete errors.
-      setStatus("Retrying with validation feedback…");
+      setStatus({ key: "retryingValidation" });
       const repair = buildPatchRepairPrompt(projectJson, request, first.output, first.errors);
       const second = await attempt(repair);
       if (second.ok) {
         const summary = summarizeProjectChange(projectJson, second.json);
         onLoad(second.json, summary, second.warnings);
         setError(null);
-        setStatus(`Modified after retry. ${summary} · ${second.warnings} warning(s).`);
+        setStatus({
+          key: "modifiedAfterRetry",
+          params: { summary, warnings: second.warnings },
+        });
         return;
       }
-      setError(`${second.errors.join("\n")}\n(Retried once with validation feedback.)`);
+      setError({ raw: second.errors.join("\n"), suffixKey: "retriedNote" });
       setStatus(null);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError({ raw: failure instanceof Error ? failure.message : String(failure) });
       setStatus(null);
     } finally {
       setGenerating(false);
@@ -110,18 +118,18 @@ export function AiModifyPanel({
 
   return (
     <details className="panel ai-modify" open>
-      <summary>AI Modify</summary>
+      <summary>{t("aiModifyHeading")}</summary>
       {!desktop ? (
-        <p className="muted">AI modification runs in the desktop app.</p>
+        <p className="muted">{t("aiModifyDesktopOnly")}</p>
       ) : (
         <div className="ai-form">
           <label className="ai-wide">
-            Modification request
+            {t("modificationRequest")}
             <textarea
               rows={3}
               value={instruction}
               onChange={(event) => onInstructionChange(event.target.value)}
-              placeholder="e.g. make the melody in bar 2 more tense"
+              placeholder={t("placeholderModification")}
             />
           </label>
           <div className="ai-actions">
@@ -129,19 +137,19 @@ export function AiModifyPanel({
               onClick={() => void modify()}
               disabled={disabled || generating || !instruction.trim()}
             >
-              {generating ? "Modifying…" : "Modify project"}
+              {generating ? t("modifying") : t("modifyProject")}
             </button>
           </div>
           {!providerReady && (
             <div className="ai-actions">
-              <p className="ai-provider-note">Configure the provider in Settings first.</p>
+              <p className="ai-provider-note">{t("configureProvider")}</p>
               <button type="button" onClick={onOpenSettings}>
-                Open Settings
+                {t("openSettings")}
               </button>
             </div>
           )}
-          {status && <p className="status">{status}</p>}
-          {error && <p className="error ai-error">{error}</p>}
+          {status && <p className="status">{formatMessage(t, status)}</p>}
+          {error && <p className="error ai-error">{formatMessage(t, error)}</p>}
         </div>
       )}
     </details>

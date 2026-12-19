@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { formatMessage, useI18n, type Translate, type UiMessage } from "./i18n";
 import {
   isTauri,
   listSoundSources,
@@ -14,12 +15,12 @@ type Props = {
   disabled?: boolean;
 };
 
-function exportWarning(commercialUse: string): string | null {
+function exportWarning(commercialUse: string, t: Translate): string | null {
   if (commercialUse === "not_allowed") {
-    return "Commercial use not allowed; export will be blocked.";
+    return t("commercialNotAllowed");
   }
   if (commercialUse === "unknown") {
-    return "Commercial use unknown; export will be blocked until the license is confirmed.";
+    return t("commercialUnknown");
   }
   return null;
 }
@@ -39,10 +40,11 @@ function IssueList({ issues }: { issues: ValidationIssue[] }) {
 }
 
 export function SoundSourcesPanel({ projectPath = null, disabled = false }: Props) {
+  const { t } = useI18n();
   const desktop = isTauri();
   const [list, setList] = useState<SoundSourceList | null>(null);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<UiMessage | null>(null);
   const requestRef = useRef(0);
 
   async function load() {
@@ -55,7 +57,7 @@ export function SoundSourcesPanel({ projectPath = null, disabled = false }: Prop
       setList(next);
     } catch (error) {
       if (request !== requestRef.current) return;
-      setMessage(`Could not load sound sources: ${String(error)}`);
+      setMessage({ key: "soundSourcesLoadFailed", params: { error: String(error) } });
     } finally {
       if (request === requestRef.current) setLoading(false);
     }
@@ -69,42 +71,48 @@ export function SoundSourcesPanel({ projectPath = null, disabled = false }: Prop
   if (!desktop) {
     return (
       <section className="panel">
-        <h2>Sound sources</h2>
-        <p className="muted">Sound sources load in the desktop app.</p>
+        <h2>{t("soundSourcesHeading")}</h2>
+        <p className="muted">{t("soundSourcesDesktopOnly")}</p>
       </section>
     );
   }
 
   return (
     <section className="panel">
-      <h2>Sound sources</h2>
+      <h2>{t("soundSourcesHeading")}</h2>
       <div className="toolbar">
         <button onClick={() => void load()} disabled={disabled || loading}>
-          {loading ? "Refreshing…" : "Refresh"}
+          {loading ? t("refreshing") : t("refresh")}
         </button>
       </div>
-      {message && <p className="error">{message}</p>}
+      {message && <p className="error">{formatMessage(t, message)}</p>}
       {list && (
         <>
           <p className="muted">
-            Directory: <code>{list.directory || "(unknown)"}</code>
+            {t("directoryLabel")}
+            <code>{list.directory || t("unknownValue")}</code>
           </p>
           <p className="muted">
-            Scans <code>sound-sources</code> next to the current project file; uses the app
-            data directory when no project file is open.
+            {t("soundSourcesScanPrefix")}
+            <code>sound-sources</code>
+            {t("soundSourcesScanSuffix")}
           </p>
           {list.sources.length === 0 ? (
-            <p className="muted">No sound sources installed.</p>
+            <p className="muted">{t("noSoundSources")}</p>
           ) : (
             <ul className="issues">
               {list.sources.map((source) => {
-                const warning = exportWarning(source.commercial_use);
+                const warning = exportWarning(source.commercial_use, t);
                 return (
                   <li key={source.id}>
                     <strong>{source.name}</strong>{" "}
                     <span className="path">{source.id}</span>
                     <p className="muted">
-                      {source.type} · {source.commercial_use} · {source.presets.length} preset(s)
+                      {t("sourceMeta", {
+                        type: source.type,
+                        license: source.commercial_use,
+                        count: source.presets.length,
+                      })}
                     </p>
                     {warning && <p className="error">{warning}</p>}
                   </li>

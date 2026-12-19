@@ -1,4 +1,5 @@
 import { defaultTrackSetting, type TrackSetting } from "../audio/schedule";
+import { useI18n } from "../i18n";
 import type { ProjectView } from "../project";
 import { trackColor } from "./view";
 
@@ -11,9 +12,10 @@ type Props = {
 };
 
 export function TrackPanel({ project, settings, selectedTrackId, onSelect, onChange }: Props) {
+  const { t } = useI18n();
   return (
     <section className="tracks">
-      <h2>Tracks</h2>
+      <h2>{t("tracksHeading")}</h2>
       <ul className="track-list">
         {project.tracks.map((track, index) => {
           const setting = settings[track.id] ?? defaultTrackSetting(track);
@@ -31,13 +33,13 @@ export function TrackPanel({ project, settings, selectedTrackId, onSelect, onCha
                 <span>
                   {track.instrument_ref.source_id} / {track.instrument_ref.preset}
                 </span>
-                <span>{track.notes.length} notes</span>
+                <span>{t("notesCount", { count: track.notes.length })}</span>
               </div>
               <div className="track-mix">
                 <label>
                   <input
                     type="checkbox"
-                    aria-label={`${track.name} mute`}
+                    aria-label={t("trackMuteLabel", { name: track.name })}
                     checked={setting.mute}
                     onChange={(event) => onChange(track.id, { mute: event.target.checked })}
                   />
@@ -46,7 +48,7 @@ export function TrackPanel({ project, settings, selectedTrackId, onSelect, onCha
                 <label>
                   <input
                     type="checkbox"
-                    aria-label={`${track.name} solo`}
+                    aria-label={t("trackSoloLabel", { name: track.name })}
                     checked={setting.solo}
                     onChange={(event) => onChange(track.id, { solo: event.target.checked })}
                   />
@@ -56,7 +58,7 @@ export function TrackPanel({ project, settings, selectedTrackId, onSelect, onCha
                   vol
                   <input
                     type="range"
-                    aria-label={`${track.name} volume`}
+                    aria-label={t("trackVolumeLabel", { name: track.name })}
                     min={0}
                     max={100}
                     value={Math.round(setting.volume * 100)}

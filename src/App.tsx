@@ -13,6 +13,14 @@ import { exportMidi, exportProject, exportStems } from "./audio/export";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
 import { createHistory, record, redo, undo } from "./history";
+import {
+  formatMessage,
+  isLanguage,
+  useI18n,
+  type Translate,
+  type TranslationKey,
+  type UiMessage,
+} from "./i18n";
 import { VersionsPanel } from "./VersionsPanel";
 import { SoundSourcesPanel } from "./SoundSourcesPanel";
 import {
@@ -42,14 +50,14 @@ const textEncoder = new TextEncoder();
 
 type Tab = "edit" | "ai-create" | "ai-modify" | "sounds" | "versions" | "settings" | "project";
 
-const TABS: Array<{ id: Tab; label: string }> = [
-  { id: "edit", label: "Edit" },
-  { id: "ai-create", label: "AI Create" },
-  { id: "ai-modify", label: "AI Modify" },
-  { id: "sounds", label: "Sounds" },
-  { id: "versions", label: "Versions" },
-  { id: "settings", label: "Settings" },
-  { id: "project", label: "Project" },
+const TABS: Array<{ id: Tab; label: TranslationKey }> = [
+  { id: "edit", label: "tabEdit" },
+  { id: "ai-create", label: "tabAiCreate" },
+  { id: "ai-modify", label: "tabAiModify" },
+  { id: "sounds", label: "tabSounds" },
+  { id: "versions", label: "tabVersions" },
+  { id: "settings", label: "tabSettings" },
+  { id: "project", label: "tabProject" },
 ];
 
 function exportFile(name: string, text: string): ExportFile {
@@ -67,9 +75,10 @@ function downloadBlob(blob: Blob, filename: string): void {
 }
 
 export function App() {
+  const { language, setLanguage, t } = useI18n();
   const [history, setHistory] = useState(() => createHistory(demoJson));
   const [report, setReport] = useState<ValidationReport | null>(null);
-  const [status, setStatus] = useState("Demo project loaded.");
+  const [status, setStatus] = useState<UiMessage>({ key: "statusDemoLoaded" });
   const [loadNonce, setLoadNonce] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [projectPath, setProjectPath] = useState<string | null>(null);
@@ -96,7 +105,7 @@ export function App() {
   // Reset history for a new project; AI loads stay undoable because they modify the open project.
   function loadProjectText(
     text: string,
-    nextStatus: string,
+    nextStatus: UiMessage,
     dirty = false,
     historyAction: "reset" | "record" = "reset",
   ): boolean {
@@ -120,15 +129,16 @@ export function App() {
   }
 
   function loadDemo() {
-    if (loadProjectText(demoJson, "Demo project loaded.")) setProjectPath(null);
+    if (loadProjectText(demoJson, { key: "statusDemoLoaded" })) setProjectPath(null);
   }
 
   async function openFile(file: File | undefined) {
     if (!file || exporting || dialogBusy.current) return;
     try {
-      if (loadProjectText(await file.text(), `Loaded ${file.name}.`)) setProjectPath(null);
+      if (loadProjectText(await file.text(), { key: "statusLoaded", params: { name: file.name } }))
+        setProjectPath(null);
     } catch (error) {
-      setStatus(`Could not read file: ${String(error)}`);
+      setStatus({ key: "statusReadFailed", params: { error: String(error) } });
     }
   }
 
@@ -139,14 +149,15 @@ export function App() {
     try {
       const opened = await openProjectFile();
       if (opened === null) {
-        setStatus("Open canceled.");
+        setStatus({ key: "statusOpenCanceled" });
         return;
       }
       dialogBusy.current = false;
       setBusy(false);
-      if (loadProjectText(opened.text, `Loaded ${opened.name}.`)) setProjectPath(opened.path);
+      if (loadProjectText(opened.text, { key: "statusLoaded", params: { name: opened.name } }))
+        setProjectPath(opened.path);
     } catch (error) {
-      setStatus(`Could not open file: ${String(error)}`);
+      setStatus({ key: "statusOpenFailed", params: { error: String(error) } });
     } finally {
       dialogBusy.current = false;
       setBusy(false);
@@ -154,29 +165,30 @@ export function App() {
   }
 
   function loadAiProject(text: string) {
-    if (loadProjectText(text, "AI project loaded.", true, "record")) setProjectPath(null);
+    if (loadProjectText(text, { key: "statusAiProjectLoaded" }, true, "record"))
+      setProjectPath(null);
   }
 
   function loadModifiedProject(text: string, summary: string, warnings: number) {
-    if (!loadProjectText(text, "AI modification applied.", true, "record")) return;
+    if (!loadProjectText(text, { key: "statusAiModificationApplied" }, true, "record")) return;
     setAiNotice({ summary, warnings });
     setActiveTab("edit");
   }
 
   function restoreVersion(text: string) {
-    loadProjectText(text, "Version restored.", true, "record");
+    loadProjectText(text, { key: "statusVersionRestored" }, true, "record");
   }
 
   function applyEdit(patch: NotePatch) {
     const next = applyProjectToJson(jsonText, patch);
     if (next === null) {
-      setStatus("Cannot apply edit: project JSON must be an object.");
+      setStatus({ key: "statusEditRejected" });
       return;
     }
     if (next === jsonText) return; // no-op edit: keep the project clean
     setHistory(record(history, next));
     setReport(null);
-    setStatus("Project edited.");
+    setStatus({ key: "statusProjectEdited" });
     setDirty(true);
     setAiNotice(null);
   }
@@ -185,7 +197,7 @@ export function App() {
     if (exporting || busy || history.past.length === 0) return;
     setHistory(undo(history));
     setReport(null);
-    setStatus("Undid edit.");
+    setStatus({ key: "statusUndidEdit" });
     setDirty(true);
     setAiNotice(null);
   }
@@ -194,23 +206,23 @@ export function App() {
     if (exporting || busy || history.future.length === 0) return;
     setHistory(redo(history));
     setReport(null);
-    setStatus("Redid edit.");
+    setStatus({ key: "statusRedidEdit" });
     setDirty(true);
     setAiNotice(null);
   }
 
   async function validate() {
     if (!desktop) {
-      setStatus("Validation runs in the desktop app.");
+      setStatus({ key: "statusValidateDesktopOnly" });
       return;
     }
     try {
       const next = await validateJson(jsonText, projectPath ?? undefined);
       setReport(next);
-      setStatus(next.valid ? "Project is valid." : "Project has errors; nothing was saved.");
+      setStatus({ key: next.valid ? "statusProjectValid" : "statusProjectHasErrors" });
       setActiveTab("project");
     } catch (error) {
-      setStatus(`Validation failed: ${String(error)}`);
+      setStatus({ key: "statusValidationFailed", params: { error: String(error) } });
     }
   }
 
@@ -218,7 +230,7 @@ export function App() {
     if (exporting || dialogBusy.current) return;
     const stamped = stampUpdatedAt(jsonText);
     if (stamped === null) {
-      setStatus("Cannot save: project JSON must be a JSON object.");
+      setStatus({ key: "statusCannotSave" });
       return;
     }
     if (!desktop) {
@@ -231,7 +243,7 @@ export function App() {
       URL.revokeObjectURL(url);
       // Saving only refreshes updated_at; it is not an undoable edit.
       setHistory({ ...history, present: stamped });
-      setStatus("Download started.");
+      setStatus({ key: "statusDownloadStarted" });
       setDirty(false);
       return;
     }
@@ -240,21 +252,21 @@ export function App() {
     try {
       const saved = await saveProjectFile(stamped, `${parsed.project?.id || "project"}.json`);
       if (saved === null) {
-        setStatus("Save canceled.");
+        setStatus({ key: "statusSaveCanceled" });
         return;
       }
       setReport(saved.report);
       if (saved.report.errors.length > 0) {
-        setStatus("Project has errors; nothing was saved.");
+        setStatus({ key: "statusProjectHasErrors" });
         return;
       }
       // Saving only refreshes updated_at; it is not an undoable edit.
       setHistory({ ...history, present: stamped });
       setDirty(false);
       setProjectPath(saved.path);
-      setStatus(`Saved ${saved.path}.`);
+      setStatus({ key: "statusSaved", params: { path: saved.path } });
     } catch (error) {
-      setStatus(`Save failed: ${String(error)}`);
+      setStatus({ key: "statusSaveFailed", params: { error: String(error) } });
     } finally {
       dialogBusy.current = false;
       setBusy(false);
@@ -268,14 +280,14 @@ export function App() {
     try {
       let dir: string | null = null;
       if (desktop) {
-        setStatus("Choose an export folder…");
+        setStatus({ key: "statusChooseExportDir" });
         dir = await pickExportDirectory();
         if (dir === null) {
-          setStatus("Export canceled.");
+          setStatus({ key: "statusExportCanceled" });
           return;
         }
       }
-      setStatus("Rendering…");
+      setStatus({ key: "statusRendering" });
       // Let the disabled button and status paint before the offline render blocks.
       await new Promise((resolve) => setTimeout(resolve, 0));
       editorRef.current?.stop();
@@ -286,7 +298,10 @@ export function App() {
           { name: result.wavFile, data: result.wav },
           exportFile(result.manifestFile, result.manifestJson),
         ]);
-        setStatus(`Exported ${result.wavFile} + ${result.manifestFile} to ${dir}.`);
+        setStatus({
+          key: "statusExportedToDir",
+          params: { files: `${result.wavFile} + ${result.manifestFile}`, dir },
+        });
       } else {
         downloadBlob(new Blob([result.wav], { type: "audio/wav" }), result.wavFile);
         // Browsers may allow only one automatic download; give the WAV a head start
@@ -297,10 +312,16 @@ export function App() {
           result.manifestFile,
         );
         setManifestFile({ name: result.manifestFile, json: result.manifestJson });
-        setStatus(`Exported ${result.wavFile} + ${result.manifestFile}.`);
+        setStatus({
+          key: "statusExported",
+          params: { files: `${result.wavFile} + ${result.manifestFile}` },
+        });
       }
     } catch (error) {
-      setStatus(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+      setStatus({
+        key: "statusExportFailed",
+        params: { error: error instanceof Error ? error.message : String(error) },
+      });
     } finally {
       setExporting(false);
     }
@@ -314,28 +335,30 @@ export function App() {
     try {
       let dir: string | null = null;
       if (desktop) {
-        setStatus("Choose an export folder…");
+        setStatus({ key: "statusChooseExportDir" });
         dir = await pickExportDirectory();
         if (dir === null) {
-          setStatus("Export canceled.");
+          setStatus({ key: "statusExportCanceled" });
           return;
         }
       }
-      setStatus("Rendering stems…");
+      setStatus({ key: "statusRenderingStems" });
       // Let the disabled buttons and status paint before the offline render blocks.
       await new Promise((resolve) => setTimeout(resolve, 0));
       editorRef.current?.stop();
       const result = await exportStems(project, {
-        onProgress: (done, total) => setStatus(`Rendering stems ${done}/${total}…`),
+        onProgress: (done, total) =>
+          setStatus({ key: "statusRenderingStemsProgress", params: { done, total } }),
       });
       if (dir !== null) {
         await writeExportFiles(dir, [
           ...result.stems.map((stem) => ({ name: stem.file, data: stem.wav })),
           exportFile(result.manifestFile, result.manifestJson),
         ]);
-        setStatus(
-          `Exported ${result.manifestFile} + ${result.stems.length} stem(s) to ${dir}.`,
-        );
+        setStatus({
+          key: "statusStemsExportedToDir",
+          params: { manifest: result.manifestFile, count: result.stems.length, dir },
+        });
       } else {
         const files = [
           {
@@ -354,10 +377,16 @@ export function App() {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
         setStemFiles(files);
-        setStatus(`Exported ${result.manifestFile} + ${result.stems.length} stem(s).`);
+        setStatus({
+          key: "statusStemsExported",
+          params: { manifest: result.manifestFile, count: result.stems.length },
+        });
       }
     } catch (error) {
-      setStatus(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+      setStatus({
+        key: "statusExportFailed",
+        params: { error: error instanceof Error ? error.message : String(error) },
+      });
     } finally {
       setExporting(false);
     }
@@ -370,23 +399,26 @@ export function App() {
     try {
       let dir: string | null = null;
       if (desktop) {
-        setStatus("Choose an export folder…");
+        setStatus({ key: "statusChooseExportDir" });
         dir = await pickExportDirectory();
         if (dir === null) {
-          setStatus("Export canceled.");
+          setStatus({ key: "statusExportCanceled" });
           return;
         }
       }
       const result = exportMidi(project);
       if (dir !== null) {
         await writeExportFiles(dir, [{ name: result.file, data: result.midi }]);
-        setStatus(`Exported ${result.file} to ${dir}.`);
+        setStatus({ key: "statusExportedToDir", params: { files: result.file, dir } });
       } else {
         downloadBlob(new Blob([result.midi], { type: "audio/midi" }), result.file);
-        setStatus(`Exported ${result.file}.`);
+        setStatus({ key: "statusExported", params: { files: result.file } });
       }
     } catch (error) {
-      setStatus(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+      setStatus({
+        key: "statusExportFailed",
+        params: { error: error instanceof Error ? error.message : String(error) },
+      });
     } finally {
       setExporting(false);
     }
@@ -395,50 +427,69 @@ export function App() {
   return (
     <main className="app">
       <header>
-        <h1>BGM Tools</h1>
-        <p className="subtitle">Phase 1 · Project Shell</p>
+        <div className="header-top">
+          <div>
+            <h1>BGM Tools</h1>
+            <p className="subtitle">{t("subtitle")}</p>
+          </div>
+          <label className="language-select">
+            <span>{t("language")}</span>
+            <select
+              aria-label={t("language")}
+              value={language}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (isLanguage(next)) setLanguage(next);
+              }}
+            >
+              <option value="en">English</option>
+              <option value="zh-Hans">简体中文</option>
+              <option value="zh-Hant">繁體中文</option>
+            </select>
+          </label>
+        </div>
         <div className="toolbar">
           <button onClick={loadDemo} disabled={exporting || busy}>
-            Load demo
+            {t("loadDemo")}
           </button>
           <button
             onClick={() => (desktop ? void openNative() : fileInput.current?.click())}
             disabled={exporting || busy}
           >
-            Open JSON
+            {t("openJson")}
           </button>
           <button onClick={undoEdit} disabled={exporting || busy || history.past.length === 0}>
-            Undo
+            {t("undo")}
           </button>
           <button onClick={redoEdit} disabled={exporting || busy || history.future.length === 0}>
-            Redo
+            {t("redo")}
           </button>
           <button onClick={validate} disabled={busy}>
-            Validate
+            {t("validate")}
           </button>
           <button onClick={() => void save()} disabled={exporting || busy}>
-            Save JSON
+            {t("saveJson")}
           </button>
           <button
             onClick={() => void exportWav()}
             disabled={exporting || busy || !parsed.project}
-            title="WAV export uses current mute/solo/volume; pan is not applied in v1."
+            title={t("exportWavTitle")}
           >
-            {exporting ? "Exporting…" : "Export WAV"}
+            {exporting ? t("exporting") : t("exportWav")}
           </button>
           <button
             onClick={() => void exportStemPackage()}
             disabled={exporting || busy || !parsed.project}
-            title="Ungrouped stems keep unit track gain and put mixer gain in the manifest default_volume (apply once). Grouped stems (track.stem_id) bake each track's gain into the WAV and use default_volume = 1.0. Stems ignore mute/solo and the current session mix. Import the adaptive manifest in Godot."
+            title={t("exportStemsTitle")}
           >
-            {exporting ? "Exporting…" : "Export Stems"}
+            {exporting ? t("exporting") : t("exportStems")}
           </button>
           <button
             onClick={() => void exportMidiFile()}
             disabled={exporting || busy || !parsed.project}
-            title="MIDI writes the score only: all tracks, channel 0, loop and section markers. Mute/solo/volume and pan are not applied."
+            title={t("exportMidiTitle")}
           >
-            {exporting ? "Exporting…" : "Export MIDI"}
+            {exporting ? t("exporting") : t("exportMidi")}
           </button>
           <input
             ref={fileInput}
@@ -452,12 +503,12 @@ export function App() {
           />
         </div>
         <p className="status">
-          {status}
-          {dirty && <span className="dirty"> · Unsaved changes</span>}
+          {formatMessage(t, status)}
+          {dirty && <span className="dirty"> · {t("unsavedChanges")}</span>}
         </p>
         {manifestFile && (
           <p className="status">
-            Manifest:{" "}
+            {t("manifestLabel")}
             <button
               onClick={() =>
                 downloadBlob(
@@ -466,28 +517,24 @@ export function App() {
                 )
               }
             >
-              Download {manifestFile.name}
+              {t("downloadFile", { name: manifestFile.name })}
             </button>
           </p>
         )}
         {stemFiles && (
           <p className="status">
-            Stems:{" "}
+            {t("stemsLabel")}
             {stemFiles.map((file) => (
               <button key={file.name} onClick={() => downloadBlob(file.blob, file.name)}>
-                Download {file.name}
+                {t("downloadFile", { name: file.name })}
               </button>
             ))}
           </p>
         )}
-        {!desktop && (
-          <p className="notice">
-            Browser preview: validation runs in the desktop app.
-          </p>
-        )}
+        {!desktop && <p className="notice">{t("browserNotice")}</p>}
       </header>
 
-      <div className="tabs" role="tablist" aria-label="Pages">
+      <div className="tabs" role="tablist" aria-label={t("pages")}>
         {TABS.map((tab) => (
           <button
             key={tab.id}
@@ -499,7 +546,7 @@ export function App() {
             className={activeTab === tab.id ? "tab active" : "tab"}
             onClick={() => setActiveTab(tab.id)}
           >
-            {tab.label}
+            {t(tab.label)}
           </button>
         ))}
       </div>
@@ -514,7 +561,7 @@ export function App() {
         {aiNotice && (
           <div className="ai-notice">
             <p>
-              AI modification applied: {aiNotice.summary} · {aiNotice.warnings} warning(s).
+              {t("aiNotice", { summary: aiNotice.summary, warnings: aiNotice.warnings })}
             </p>
             <button
               type="button"
@@ -524,10 +571,10 @@ export function App() {
               }}
               disabled={exporting || busy}
             >
-              Undo
+              {t("undo")}
             </button>
             <button type="button" onClick={() => setAiNotice(null)}>
-              Dismiss
+              {t("dismiss")}
             </button>
           </div>
         )}
@@ -551,8 +598,10 @@ export function App() {
           </>
         ) : (
           <section className="panel">
-            <h2>Project</h2>
-            <p className="error">Cannot read project: {parsed.error}</p>
+            <h2>{t("projectHeading")}</h2>
+            <p className="error">
+              {t("cannotReadProject", { error: parsed.error ?? "" })}
+            </p>
           </section>
         )}
       </div>
@@ -635,7 +684,7 @@ export function App() {
         {parsed.project && <ProjectPanel project={parsed.project} />}
         <ValidationPanel report={report} desktop={desktop} />
         <details className="panel">
-          <summary>Raw JSON</summary>
+          <summary>{t("rawJson")}</summary>
           <pre>{jsonText}</pre>
         </details>
       </div>
@@ -644,6 +693,7 @@ export function App() {
 }
 
 function ProjectFacts({ project }: { project: ProjectView }) {
+  const { t } = useI18n();
   const ticks = barTicks(project);
   const bars = ticks ? project.length_ticks / ticks : null;
   const notes = project.tracks.reduce((total, track) => total + track.notes.length, 0);
@@ -651,37 +701,40 @@ function ProjectFacts({ project }: { project: ProjectView }) {
   return (
     <dl className="facts">
       <div>
-        <dt>Tempo</dt>
+        <dt>{t("factsTempo")}</dt>
         <dd>{project.tempo} BPM</dd>
       </div>
       <div>
-        <dt>Time signature</dt>
+        <dt>{t("factsTimeSignature")}</dt>
         <dd>
           {project.time_signature.numerator}/{project.time_signature.denominator}
         </dd>
       </div>
       <div>
-        <dt>Key</dt>
+        <dt>{t("factsKey")}</dt>
         <dd>
           {project.key.tonic} {project.key.mode}
         </dd>
       </div>
       <div>
-        <dt>Length</dt>
+        <dt>{t("factsLength")}</dt>
         <dd>
-          {project.length_ticks} ticks{bars !== null && ` · ${bars} bars`}
+          {t("ticksCount", { count: project.length_ticks })}
+          {bars !== null && ` · ${t("barsCount", { count: bars })}`}
         </dd>
       </div>
       <div>
-        <dt>Loop</dt>
+        <dt>{t("factsLoop")}</dt>
         <dd>
-          {project.loop ? `${project.loop.start_tick} → ${project.loop.end_tick}` : "linear"}
+          {project.loop
+            ? `${project.loop.start_tick} → ${project.loop.end_tick}`
+            : t("factsLinear")}
         </dd>
       </div>
       <div>
-        <dt>Tracks</dt>
+        <dt>{t("factsTracks")}</dt>
         <dd>
-          {project.tracks.length} · {notes} notes
+          {project.tracks.length} · {t("notesCount", { count: notes })}
         </dd>
       </div>
     </dl>
@@ -698,6 +751,7 @@ function ProjectSummary({ project }: { project: ProjectView }) {
 }
 
 function ProjectPanel({ project }: { project: ProjectView }) {
+  const { t } = useI18n();
   return (
     <section className="panel">
       <h2>{project.title}</h2>
@@ -706,11 +760,11 @@ function ProjectPanel({ project }: { project: ProjectView }) {
       <table>
         <thead>
           <tr>
-            <th>Track</th>
-            <th>Role</th>
-            <th>Instrument</th>
-            <th>Notes</th>
-            <th>Mixer</th>
+            <th>{t("colTrack")}</th>
+            <th>{t("colRole")}</th>
+            <th>{t("colInstrument")}</th>
+            <th>{t("colNotes")}</th>
+            <th>{t("colMixer")}</th>
           </tr>
         </thead>
         <tbody>
@@ -724,7 +778,7 @@ function ProjectPanel({ project }: { project: ProjectView }) {
                 {track.instrument_ref.source_id} / {track.instrument_ref.preset}
               </td>
               <td>{track.notes.length}</td>
-              <td>{mixerSummary(track)}</td>
+              <td>{mixerSummary(track, t)}</td>
             </tr>
           ))}
         </tbody>
@@ -733,15 +787,15 @@ function ProjectPanel({ project }: { project: ProjectView }) {
   );
 }
 
-function mixerSummary(track: Track): string {
+function mixerSummary(track: Track, t: Translate): string {
   const mixer = track.mixer;
-  if (!mixer) return "default";
+  if (!mixer) return t("mixerDefault");
   const parts: string[] = [];
   if (mixer.gain_db !== undefined) parts.push(`${mixer.gain_db} dB`);
-  if (mixer.pan !== undefined) parts.push(`pan ${mixer.pan}`);
+  if (mixer.pan !== undefined) parts.push(t("mixerPan", { value: mixer.pan }));
   if (mixer.mute) parts.push("mute");
   if (mixer.solo) parts.push("solo");
-  return parts.length > 0 ? parts.join(" · ") : "default";
+  return parts.length > 0 ? parts.join(" · ") : t("mixerDefault");
 }
 
 function ValidationPanel({
@@ -751,23 +805,28 @@ function ValidationPanel({
   report: ValidationReport | null;
   desktop: boolean;
 }) {
+  const { t } = useI18n();
   return (
     <section className="panel">
-      <h2>Validation</h2>
-      {!desktop && <p className="muted">Validation runs in the desktop app.</p>}
+      <h2>{t("validationHeading")}</h2>
+      {!desktop && <p className="muted">{t("statusValidateDesktopOnly")}</p>}
       {report === null ? (
         desktop ? (
-          <p className="muted">Press Validate to check the current JSON.</p>
+          <p className="muted">{t("validationPrompt")}</p>
         ) : null
       ) : (
         <>
           <p className={report.valid ? "ok" : "error"}>
-            {report.valid ? "Valid project" : `${report.errors.length} error(s)`} ·{" "}
-            {report.warnings.length} warning(s)
+            {report.valid
+              ? t("validProject")
+              : t("errorCount", { count: report.errors.length })}{" "}
+            · {t("warningCount", { count: report.warnings.length })}
           </p>
-          {report.errors.length > 0 && <IssueList title="Errors" issues={report.errors} />}
+          {report.errors.length > 0 && (
+            <IssueList title={t("errorsHeading")} issues={report.errors} />
+          )}
           {report.warnings.length > 0 && (
-            <IssueList title="Warnings" issues={report.warnings} />
+            <IssueList title={t("warningsHeading")} issues={report.warnings} />
           )}
         </>
       )}

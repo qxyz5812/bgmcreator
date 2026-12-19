@@ -27,6 +27,22 @@ header h1 {
   letter-spacing: 0.02em;
 }
 
+.header-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.language-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  color: #8b98a9;
+  font-size: 13px;
+}
+
 .subtitle {
   margin: 4px 0 16px;
   color: #8b98a9;

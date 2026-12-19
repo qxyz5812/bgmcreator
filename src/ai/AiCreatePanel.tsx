@@ -1,6 +1,7 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { formatMessage, useI18n, type UiMessage } from "../i18n";
 import { parseProject } from "../project";
 import { isTauri, validateJson } from "../tauri";
 import { parseAiProject } from "./parse";
@@ -22,10 +23,11 @@ export function AiCreatePanel({
   onLoad,
   disabled = false,
 }: Props) {
+  const { t } = useI18n();
   const [brief, setBrief] = useState<AiBrief>(DEFAULT_BRIEF);
   const [paste, setPaste] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<UiMessage | null>(null);
+  const [message, setMessage] = useState<UiMessage | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const [generating, setGenerating] = useState(false);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
@@ -49,18 +51,18 @@ export function AiCreatePanel({
       await navigator.clipboard.writeText(prompt);
       setCopyFailed(false);
       setError(null);
-      setMessage("Prompt copied to clipboard.");
+      setMessage({ key: "promptCopied" });
     } catch {
       setCopyFailed(true);
       setError(null);
-      setMessage("Clipboard unavailable; select and copy the prompt below.");
+      setMessage({ key: "clipboardUnavailable" });
     }
   }
 
   async function loadFromText(text: string) {
     const parsed = parseAiProject(text);
     if (!parsed.ok) {
-      setError(parsed.error);
+      setError({ raw: parsed.error });
       setMessage(null);
       return;
     }
@@ -70,11 +72,11 @@ export function AiCreatePanel({
       try {
         const report = await validateJson(json);
         if (report.errors.length > 0) {
-          setError(
-            report.errors
+          setError({
+            raw: report.errors
               .map((issue) => `${issue.code} ${issue.path || "/"} — ${issue.message}`)
               .join("\n"),
-          );
+          });
           setMessage(null);
           return;
         }
@@ -82,11 +84,11 @@ export function AiCreatePanel({
         onLoad(json);
         setMessage(
           report.warnings.length > 0
-            ? `AI project loaded with ${report.warnings.length} warning(s).`
-            : "AI project loaded.",
+            ? { key: "aiProjectLoadedWithWarnings", params: { warnings: report.warnings.length } }
+            : { key: "statusAiProjectLoaded" },
         );
       } catch (failure) {
-        setError(`Validation failed: ${String(failure)}`);
+        setError({ key: "validationFailed", params: { error: String(failure) } });
         setMessage(null);
       }
       return;
@@ -94,30 +96,30 @@ export function AiCreatePanel({
 
     const view = parseProject(json);
     if (!view.project) {
-      setError(`Could not read project: ${view.error}`);
+      setError({ key: "couldNotReadProject", params: { error: view.error ?? "" } });
       setMessage(null);
       return;
     }
     if (view.project.schema_version !== "1.0" || view.project.ppq !== 480) {
-      setError('Unsupported project: schema_version must be "1.0" and ppq must be 480.');
+      setError({ key: "unsupportedProject" });
       setMessage(null);
       return;
     }
     setError(null);
     onLoad(json);
-    setMessage("AI project loaded (browser preview; not schema-validated).");
+    setMessage({ key: "aiProjectLoadedBrowser" });
   }
 
   async function generate() {
     setGenerating(true);
     setError(null);
-    setMessage("Requesting AI provider…");
+    setMessage({ key: "requestingProvider" });
     try {
       const text = await requestAiProject(provider, prompt, (url, init) => tauriFetch(url, init));
       setPaste(text);
       await loadFromText(text);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError({ raw: failure instanceof Error ? failure.message : String(failure) });
       setMessage(null);
     } finally {
       setGenerating(false);
@@ -126,34 +128,34 @@ export function AiCreatePanel({
 
   return (
     <details className="panel ai-create" open>
-      <summary>AI Create</summary>
+      <summary>{t("aiCreateHeading")}</summary>
       <div className="ai-form">
         <label>
-          Scene / use
+          {t("fieldScene")}
           <input
             value={brief.scene}
             onChange={(event) => update("scene", event.target.value)}
-            placeholder="village / combat / menu"
+            placeholder={t("placeholderScene")}
           />
         </label>
         <label>
-          Style
+          {t("fieldStyle")}
           <input
             value={brief.style}
             onChange={(event) => update("style", event.target.value)}
-            placeholder="jrpg / orchestral / 8-bit"
+            placeholder={t("placeholderStyle")}
           />
         </label>
         <label>
-          Mood
+          {t("fieldMood")}
           <input
             value={brief.mood}
             onChange={(event) => update("mood", event.target.value)}
-            placeholder="gentle / tense"
+            placeholder={t("placeholderMood")}
           />
         </label>
         <label>
-          Bars
+          {t("fieldBars")}
           <input
             type="number"
             min={1}
@@ -168,7 +170,7 @@ export function AiCreatePanel({
           />
         </label>
         <label>
-          Tempo (BPM)
+          {t("fieldTempo")}
           <input
             type="number"
             min={20}
@@ -188,42 +190,42 @@ export function AiCreatePanel({
             checked={brief.loop}
             onChange={(event) => update("loop", event.target.checked)}
           />
-          Loop
+          {t("fieldLoop")}
         </label>
         <label>
-          Instruments
+          {t("fieldInstruments")}
           <input
             value={brief.instruments}
             onChange={(event) => update("instruments", event.target.value)}
-            placeholder="flute, strings, bass"
+            placeholder={t("placeholderInstruments")}
           />
         </label>
         <label className="ai-wide">
-          Extra description
+          {t("fieldDescription")}
           <textarea
             value={brief.description}
             onChange={(event) => update("description", event.target.value)}
-            placeholder="night market, soft intro, strong loop seam…"
+            placeholder={t("placeholderDescription")}
           />
         </label>
       </div>
 
       <div className="ai-actions">
-        <button onClick={() => void copyPrompt()}>Copy prompt</button>
+        <button onClick={() => void copyPrompt()}>{t("copyPrompt")}</button>
         {desktop && (
           <button
             onClick={() => void generate()}
             disabled={disabled || generating || !providerReady}
           >
-            Generate with provider
+            {t("generateWithProvider")}
           </button>
         )}
       </div>
       {!providerReady && (
         <div className="ai-actions">
-          <p className="ai-provider-note">Configure the provider in Settings first.</p>
+          <p className="ai-provider-note">{t("configureProvider")}</p>
           <button type="button" onClick={onOpenSettings}>
-            Open Settings
+            {t("openSettings")}
           </button>
         </div>
       )}
@@ -234,31 +236,31 @@ export function AiCreatePanel({
           readOnly
           rows={10}
           value={prompt}
-          aria-label="Prompt fallback"
+          aria-label={t("promptFallbackLabel")}
         />
       )}
 
       <div className="ai-paste">
         <label>
-          Paste AI JSON
+          {t("pasteAiJson")}
           <textarea
             rows={8}
             value={paste}
             onChange={(event) => setPaste(event.target.value)}
-            placeholder="Paste raw JSON, ```json fences, or text with explanation around it."
+            placeholder={t("placeholderPaste")}
           />
         </label>
         <div className="ai-actions">
           <button onClick={() => void loadFromText(paste)} disabled={disabled || !paste.trim()}>
-            Load AI project
+            {t("loadAiProject")}
           </button>
         </div>
       </div>
-      {message && <p className="status">{message}</p>}
-      {error && <p className="error ai-error">{error}</p>}
+      {message && <p className="status">{formatMessage(t, message)}</p>}
+      {error && <p className="error ai-error">{formatMessage(t, error)}</p>}
 
       <details className="ai-preview-details">
-        <summary>Prompt preview</summary>
+        <summary>{t("promptPreview")}</summary>
         <textarea className="ai-preview" readOnly rows={14} value={prompt} />
       </details>
     </details>

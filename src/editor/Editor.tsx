@@ -11,6 +11,7 @@ import {
   type TrackSetting,
 } from "../audio/schedule";
 import { barTicks, type NotePatch, type ProjectView } from "../project";
+import { useI18n } from "../i18n";
 import { Inspector } from "./Inspector";
 import { PianoRoll } from "./PianoRoll";
 import { TrackPanel } from "./TrackPanel";
@@ -52,6 +53,7 @@ export function Editor({
   onModifyNoteWithAi,
   ref,
 }: Props) {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<Record<string, TrackSetting>>(() =>
     defaultTrackSettings(project),
   );
@@ -205,16 +207,16 @@ export function Editor({
 
   return (
     <section className="panel editor">
-      <h2>Playback</h2>
+      <h2>{t("playbackHeading")}</h2>
       <div className="transport">
         <button onClick={play} disabled={playing}>
-          Play
+          {t("play")}
         </button>
         <button onClick={stop} disabled={!playing}>
-          Stop
+          {t("stop")}
         </button>
         <button type="button" onClick={onOpenAiModify}>
-          AI Modify
+          {t("aiModifyHeading")}
         </button>
         <label className="toggle">
           <input
@@ -245,7 +247,7 @@ export function Editor({
         <span>
           {playhead.toFixed(2)}s / {totalSeconds.toFixed(2)}s
         </span>
-        {audioError && <span className="error">Audio unavailable</span>}
+        {audioError && <span className="error">{t("audioUnavailable")}</span>}
       </div>
       <div className="editor-grid">
         <TrackPanel
@@ -257,11 +259,7 @@ export function Editor({
         />
         <section className="roll">
           <h2>Piano roll</h2>
-          {!editable && (
-            <p className="error">
-              Project contains invalid notes; fix or validate before editing.
-            </p>
-          )}
+          {!editable && <p className="error">{t("invalidNotes")}</p>}
           <PianoRoll
             project={project}
             selectedTrackId={selectedTrackId}

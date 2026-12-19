@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { formatMessage, useI18n, type UiMessage } from "./i18n";
 import { parseProject } from "./project";
 import {
   addVersion,
@@ -27,8 +28,9 @@ function formatSavedAt(savedAt: string): string {
 }
 
 export function VersionsPanel({ jsonText, onRestore, disabled = false }: Props) {
+  const { t } = useI18n();
   const [versions, setVersions] = useState<ProjectVersion[]>(() => listVersions());
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<UiMessage | null>(null);
 
   function saveVersion() {
     const project = parseProject(jsonText).project;
@@ -39,7 +41,7 @@ export function VersionsPanel({ jsonText, onRestore, disabled = false }: Props) 
       json: jsonText,
     };
     setVersions(addVersion(undefined, version));
-    setMessage("Saved version.");
+    setMessage({ key: "versionSaved" });
   }
 
   function deleteVersion(id: string) {
@@ -48,15 +50,15 @@ export function VersionsPanel({ jsonText, onRestore, disabled = false }: Props) 
 
   return (
     <section className="panel">
-      <h2>Versions</h2>
+      <h2>{t("versionsHeading")}</h2>
       <div className="toolbar">
         <button onClick={saveVersion} disabled={disabled}>
-          Save version
+          {t("saveVersion")}
         </button>
       </div>
-      {message && <p className="status">{message}</p>}
+      {message && <p className="status">{formatMessage(t, message)}</p>}
       {versions.length === 0 ? (
-        <p className="muted">No saved versions.</p>
+        <p className="muted">{t("noSavedVersions")}</p>
       ) : (
         <ul className="issues">
           {versions.map((version) => (
@@ -64,10 +66,10 @@ export function VersionsPanel({ jsonText, onRestore, disabled = false }: Props) 
               <span className="path">{formatSavedAt(version.saved_at)}</span>
               <p>{version.title}</p>
               <button onClick={() => onRestore(version.json)} disabled={disabled}>
-                Restore
+                {t("restore")}
               </button>{" "}
               <button onClick={() => deleteVersion(version.id)} disabled={disabled}>
-                Delete
+                {t("delete")}
               </button>
             </li>
           ))}

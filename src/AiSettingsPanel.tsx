@@ -1,4 +1,5 @@
 import type { AiProviderSettings } from "./ai/provider";
+import { useI18n } from "./i18n";
 
 type Props = {
   provider: AiProviderSettings;
@@ -6,6 +7,7 @@ type Props = {
 };
 
 export function AiSettingsPanel({ provider, onChange }: Props) {
+  const { t } = useI18n();
   function update<K extends keyof AiProviderSettings>(
     key: K,
     value: AiProviderSettings[K],
@@ -15,10 +17,10 @@ export function AiSettingsPanel({ provider, onChange }: Props) {
 
   return (
     <section className="panel">
-      <h2>AI provider</h2>
+      <h2>{t("aiProviderHeading")}</h2>
       <div className="ai-form">
         <label>
-          Base URL
+          {t("baseUrl")}
           <input
             value={provider.baseUrl}
             onChange={(event) => update("baseUrl", event.target.value)}
@@ -26,7 +28,7 @@ export function AiSettingsPanel({ provider, onChange }: Props) {
           />
         </label>
         <label>
-          Model
+          {t("model")}
           <input
             value={provider.model}
             onChange={(event) => update("model", event.target.value)}
@@ -34,7 +36,7 @@ export function AiSettingsPanel({ provider, onChange }: Props) {
           />
         </label>
         <label>
-          API Key
+          {t("apiKey")}
           <input
             type="password"
             autoComplete="off"
@@ -43,7 +45,7 @@ export function AiSettingsPanel({ provider, onChange }: Props) {
           />
         </label>
       </div>
-      <p className="ai-provider-note">Stored locally on this device. Desktop only.</p>
+      <p className="ai-provider-note">{t("providerStoredNote")}</p>
     </section>
   );
 }
