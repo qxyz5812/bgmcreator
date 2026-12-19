@@ -375,17 +375,24 @@ describe("manual edit patch builders", () => {
       setInstrumentPatch(project, LEAD, { sourceId: "s".repeat(65), preset: "x" }),
     ).toBeNull();
     expect(
-      setInstrumentPatch(project, LEAD, { sourceId: "sf2_gm_basic", preset: "flute" }),
-    ).toBeNull();
-    expect(
-      setInstrumentPatch(project, LEAD, { sourceId: " sf2_gm_basic ", preset: " flute " }),
+      setInstrumentPatch(project, LEAD, { sourceId: "synth_8bit", preset: "square_lead" }),
     ).toBeNull();
     expect(
       setInstrumentPatch(project, LEAD, { sourceId: " synth_8bit ", preset: " square_lead " }),
+    ).toBeNull();
+    expect(
+      setInstrumentPatch(project, LEAD, { sourceId: "sf2_gm_basic", preset: "flute" }),
     ).toEqual({
       kind: "set_instrument",
       trackId: LEAD,
-      instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
+      instrument_ref: { source_id: "sf2_gm_basic", preset: "flute" },
+    });
+    expect(
+      setInstrumentPatch(project, LEAD, { sourceId: " synth_8bit ", preset: " triangle_bass " }),
+    ).toEqual({
+      kind: "set_instrument",
+      trackId: LEAD,
+      instrument_ref: { source_id: "synth_8bit", preset: "triangle_bass" },
     });
   });
 
@@ -498,7 +505,7 @@ describe("applyProjectToJson track/instrument/bar patches", () => {
     const patch: ProjectPatch = {
       kind: "set_instrument",
       trackId: LEAD,
-      instrument_ref: { source_id: "sf2_gm_basic", preset: "flute" },
+      instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
     };
     expect(applyProjectToJson(rawText, patch)).toBe(rawText);
     expect(

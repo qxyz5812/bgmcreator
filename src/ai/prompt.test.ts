@@ -59,6 +59,20 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("Output exactly one JSON object");
   });
 
+  it("points instrument_ref at the built-in synth presets", () => {
+    expect(prompt).toContain("synth_8bit");
+    for (const preset of ["square_lead", "triangle_bass", "noise_perc"]) {
+      expect(prompt).toContain(preset);
+    }
+    const example = exampleFrom(prompt) as {
+      tracks: { instrument_ref: { source_id: string; preset: string } }[];
+    };
+    expect(example.tracks.map((track) => track.instrument_ref)).toEqual([
+      { source_id: "synth_8bit", preset: "square_lead" },
+      { source_id: "synth_8bit", preset: "triangle_bass" },
+    ]);
+  });
+
   it("states the key enum, section and harmony shapes", () => {
     expect(prompt).toContain("key = {tonic, mode}");
     expect(prompt).toContain("C / C# / Db");

@@ -37,7 +37,7 @@
     {
       "id": "t_lead",
       "name": "长笛",
-      "instrument_ref": { "source_id": "sf2_gm_basic", "preset": "flute" },
+      "instrument_ref": { "source_id": "synth_8bit", "preset": "square_lead" },
       "role": "melody",
       "range": { "min_pitch": 60, "max_pitch": 84 },
       "mixer": { "gain_db": -2, "pan": 0.1 },
@@ -52,7 +52,7 @@
     {
       "id": "t_pad",
       "name": "弦乐铺底",
-      "instrument_ref": { "source_id": "sf2_gm_basic", "preset": "string_ensemble" },
+      "instrument_ref": { "source_id": "synth_8bit", "preset": "triangle_bass" },
       "role": "pad",
       "mixer": { "gain_db": -8, "pan": -0.2 },
       "notes": [
@@ -65,7 +65,7 @@
     {
       "id": "t_bass",
       "name": "低音",
-      "instrument_ref": { "source_id": "sf2_gm_basic", "preset": "acoustic_bass" },
+      "instrument_ref": { "source_id": "synth_8bit", "preset": "triangle_bass" },
       "role": "bass",
       "range": { "min_pitch": 28, "max_pitch": 48 },
       "mixer": { "gain_db": -4, "pan": 0 },

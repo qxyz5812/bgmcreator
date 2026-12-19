@@ -342,6 +342,20 @@ fn demo_project() -> Project {
         .expect("demo fixture is a valid project")
 }
 
+fn sf2_demo_project() -> Project {
+    let mut project = demo_project();
+    for (track, preset) in
+        project
+            .tracks
+            .iter_mut()
+            .zip(["flute", "string_ensemble", "acoustic_bass"])
+    {
+        track.instrument_ref.source_id = "sf2_gm_basic".to_owned();
+        track.instrument_ref.preset = preset.to_owned();
+    }
+    project
+}
+
 #[test]
 fn fixtures_enter_the_index_and_resolve_to_presets() {
     let (index, issues) = SoundSourceIndex::from_manifests(&[sf2(), synth()]);
@@ -423,9 +437,7 @@ fn duplicate_source_id_keeps_the_first_and_reports_once() {
 
 #[test]
 fn demo_project_tracks_resolve_without_warnings() {
-    let (index, _) = SoundSourceIndex::from_manifests(&[sf2()]);
-    let warnings = unresolved_instrument_warnings(&demo_project(), &index);
-    // sf2_gm_basic is commercial_use = unknown, which blocks export only.
+    let warnings = unresolved_instrument_warnings(&demo_project(), &builtin_sound_sources());
     assert!(warnings.is_empty(), "got {warnings:?}");
 }
 
@@ -437,14 +449,21 @@ fn empty_index_warns_once_per_track_in_order() {
     for (i, warning) in warnings.iter().enumerate() {
         assert_eq!(warning.code, "W_INSTRUMENT_UNRESOLVED");
         assert_eq!(warning.path, format!("/tracks/{i}/instrument_ref"));
-        assert!(warning.message.contains("sf2_gm_basic"));
+        assert!(warning.message.contains("synth_8bit"));
         assert!(warning.hint.is_some());
+    }
+
+    let sf2_warnings = unresolved_instrument_warnings(&sf2_demo_project(), &index);
+    assert_eq!(sf2_warnings.len(), 3, "got {sf2_warnings:?}");
+    for warning in &sf2_warnings {
+        assert_eq!(warning.code, "W_INSTRUMENT_UNRESOLVED");
+        assert!(warning.message.contains("sf2_gm_basic"));
     }
 }
 
 #[test]
 fn broken_preset_warns_only_for_that_track() {
-    let (index, _) = SoundSourceIndex::from_manifests(&[sf2()]);
+    let index = builtin_sound_sources();
     let mut project = demo_project();
     project.tracks[1].instrument_ref.preset = "ghost_preset".to_owned();
     let warnings = unresolved_instrument_warnings(&project, &index);
@@ -470,6 +489,18 @@ fn demo_value() -> Value {
     serde_json::from_str(include_str!("fixtures/demo.json")).expect("demo fixture is valid JSON")
 }
 
+fn sf2_demo_value() -> Value {
+    let mut value = demo_value();
+    for (i, preset) in ["flute", "string_ensemble", "acoustic_bass"]
+        .iter()
+        .enumerate()
+    {
+        value["tracks"][i]["instrument_ref"] =
+            json!({ "source_id": "sf2_gm_basic", "preset": preset });
+    }
+    value
+}
+
 #[test]
 fn builtin_manifest_is_valid_and_exportable() {
     let manifest: Value =
@@ -492,11 +523,28 @@ fn builtin_index_resolves_its_presets() {
 }
 
 #[test]
-fn validate_project_with_builtin_sources_warns_for_uninstalled_demo_sources() {
+fn validate_project_with_builtin_sources_resolves_demo_sources() {
     let index = builtin_sound_sources();
     let report = validate_project_with_sources(&demo_value(), &index);
 
     // Instrument resolution only adds warnings; validity and errors are unaffected.
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert!(report.errors.is_empty());
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "W_INSTRUMENT_UNRESOLVED"),
+        "got {:?}",
+        report.warnings
+    );
+}
+
+#[test]
+fn validate_project_with_builtin_sources_warns_for_uninstalled_sf2_sources() {
+    let index = builtin_sound_sources();
+    let report = validate_project_with_sources(&sf2_demo_value(), &index);
+
     assert!(report.valid, "errors: {:?}", report.errors);
     assert!(report.errors.is_empty());
 
@@ -515,7 +563,7 @@ fn validate_project_with_builtin_sources_warns_for_uninstalled_demo_sources() {
 
 #[test]
 fn validate_project_with_sources_keeps_existing_warnings() {
-    let mut value = demo_value();
+    let mut value = sf2_demo_value();
     value["tracks"][0]["notes"] = json!([]);
     let base = validate_document(&value);
     assert!(
@@ -713,34 +761,33 @@ fn resolve_playable_gates_on_available_provider_types() {
 
 #[test]
 fn provider_aware_warnings_gate_unavailable_types() {
-    let project = demo_project();
     let builtin = builtin_sound_sources();
 
-    // Demo tracks use sf2_gm_basic, which the builtin index does not contain.
-    let warnings = unresolved_instrument_warnings_with_providers(&project, &builtin, &["synth"]);
+    // Default demo tracks use synth_8bit, which resolves when the synth provider is available.
+    let project = demo_project();
+    assert!(
+        unresolved_instrument_warnings_with_providers(&project, &builtin, &["synth"]).is_empty()
+    );
+    let gated = unresolved_instrument_warnings_with_providers(&project, &builtin, &[]);
+    assert_eq!(gated.len(), 3, "got {gated:?}");
+    for (i, warning) in gated.iter().enumerate() {
+        assert_eq!(warning.code, "W_INSTRUMENT_UNRESOLVED");
+        assert_eq!(warning.path, format!("/tracks/{i}/instrument_ref"));
+    }
+
+    // SF2 demo tracks use sf2_gm_basic, which the builtin index does not contain.
+    let sf2_project = sf2_demo_project();
+    let warnings =
+        unresolved_instrument_warnings_with_providers(&sf2_project, &builtin, &["synth"]);
     assert_eq!(warnings.len(), 3, "got {warnings:?}");
     for (i, warning) in warnings.iter().enumerate() {
         assert_eq!(warning.code, "W_INSTRUMENT_UNRESOLVED");
         assert_eq!(warning.path, format!("/tracks/{i}/instrument_ref"));
     }
 
-    // Re-point the demo at synth_8bit: all resolve with the synth provider.
-    let mut synth_project = demo_project();
-    for (i, preset) in ["square_lead", "triangle_bass", "noise_perc"]
-        .iter()
-        .enumerate()
-    {
-        synth_project.tracks[i].instrument_ref.source_id = "synth_8bit".to_owned();
-        synth_project.tracks[i].instrument_ref.preset = (*preset).to_owned();
-    }
-    assert!(
-        unresolved_instrument_warnings_with_providers(&synth_project, &builtin, &["synth"])
-            .is_empty()
-    );
-
     // Adding the sf2 provider does not help: the builtin index has no sf2 source.
     let still =
-        unresolved_instrument_warnings_with_providers(&project, &builtin, &["sf2", "synth"]);
+        unresolved_instrument_warnings_with_providers(&sf2_project, &builtin, &["sf2", "synth"]);
     assert_eq!(still.len(), 3, "got {still:?}");
 
     // With an sf2 source present and its provider available, sf2 resolves.
@@ -749,13 +796,13 @@ fn provider_aware_warnings_gate_unavailable_types() {
     let (dir_index, dir_issues) = SoundSourceIndex::from_directory(dir.path());
     assert!(dir_issues.is_empty(), "got {dir_issues:?}");
     let resolved =
-        unresolved_instrument_warnings_with_providers(&project, &dir_index, &["sf2", "synth"]);
+        unresolved_instrument_warnings_with_providers(&sf2_project, &dir_index, &["sf2", "synth"]);
     assert!(resolved.is_empty(), "got {resolved:?}");
 }
 
 #[test]
 fn validate_project_with_available_sources_only_gates_provider_types() {
-    let demo = demo_value();
+    let demo = sf2_demo_value();
     let builtin = builtin_sound_sources();
 
     let report = validate_project_with_available_sources(&demo, &builtin, &["synth"]);
@@ -782,12 +829,34 @@ fn validate_project_with_available_sources_only_gates_provider_types() {
         "got {:?}",
         report.warnings
     );
+
+    // The default demo resolves with the builtin synth index and the synth provider.
+    let default_demo = demo_value();
+    let report = validate_project_with_available_sources(&default_demo, &builtin, &["synth"]);
+    assert!(report.valid, "errors: {:?}", report.errors);
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "W_INSTRUMENT_UNRESOLVED"),
+        "got {:?}",
+        report.warnings
+    );
+
+    // Without the synth provider the same tracks are gated.
+    let report = validate_project_with_available_sources(&default_demo, &builtin, &[]);
+    let unresolved = report
+        .warnings
+        .iter()
+        .filter(|warning| warning.code == "W_INSTRUMENT_UNRESOLVED")
+        .count();
+    assert_eq!(unresolved, 3, "got {:?}", report.warnings);
 }
 
 #[test]
 fn provider_gate_is_isolated_from_source_presence() {
     // A single-track demo referencing an sf2 source + a valid preset.
-    let mut value = demo_value();
+    let mut value = sf2_demo_value();
     let first_track = value["tracks"][0].clone();
     value["tracks"] = json!([first_track]);
     let project: Project = serde_json::from_value(value.clone()).expect("valid project");

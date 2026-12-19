@@ -68,6 +68,7 @@ Task: Using the creative brief below, generate a Music Project JSON that can be 
 - ids are globally unique within the project, pattern [A-Za-z0-9_.-]{1,64}; track, section, chord, etc. ids must not repeat.
 - key = {tonic, mode}: tonic must be one of C / C# / Db / D / D# / Eb / E / F / F# / Gb / G / G# / Ab / A / A# / Bb / B; mode must be one of major / minor / dorian / phrygian / lydian / mixolydian / locrian.
 - Track required fields: id, name, instrument_ref {source_id, preset}, role, notes.
+  - The only guaranteed installed sound source is synth_8bit with presets square_lead, triangle_bass, noise_perc; use instrument_ref from these unless the brief explicitly requires another installed source.
   - role must be one of melody / harmony / bass / rhythm / pad / percussion / other.
   - notes may be empty; each note must have integer pitch 0–127, integer start_tick ≥ 0, integer duration_ticks ≥ 1, integer velocity 1–127; optional articulation (normal/staccato/legato/accent/marcato/tenuto).
   - A note's start_tick + duration_ticks must not exceed length_ticks.
@@ -135,7 +136,7 @@ ${exampleLoop}  "metadata": {
     {
       "id": "t_lead",
       "name": "Lead",
-      "instrument_ref": { "source_id": "sf2_gm_basic", "preset": "flute" },
+      "instrument_ref": { "source_id": "synth_8bit", "preset": "square_lead" },
       "role": "melody",
       "notes": [
         { "pitch": 72, "start_tick": 0, "duration_ticks": 720, "velocity": 96 },
@@ -148,7 +149,7 @@ ${exampleLoop}  "metadata": {
     {
       "id": "t_bass",
       "name": "Bass",
-      "instrument_ref": { "source_id": "sf2_gm_basic", "preset": "acoustic_bass" },
+      "instrument_ref": { "source_id": "synth_8bit", "preset": "triangle_bass" },
       "role": "bass",
       "notes": [
         { "pitch": 36, "start_tick": 0, "duration_ticks": 1920, "velocity": 100 },
