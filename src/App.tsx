@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { AiCreatePanel } from "./ai/AiCreatePanel";
@@ -101,6 +101,18 @@ export function App() {
     [jsonText, parsed],
   );
   const desktop = isTauri();
+
+  // Keep native menus only where users paste keys/JSON; suppress them everywhere else.
+  function handleContextMenu(event: ReactMouseEvent<HTMLElement>) {
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+    ) {
+      return;
+    }
+    event.preventDefault();
+  }
 
   // dirty: AI-loaded projects are not on disk yet, so they start unsaved.
   // Reset history for a new project; AI loads stay undoable because they modify the open project.
@@ -439,7 +451,7 @@ export function App() {
   }
 
   return (
-    <main className="app">
+    <main className="app" onContextMenu={handleContextMenu}>
       <header>
         <div className="header-top">
           <div>

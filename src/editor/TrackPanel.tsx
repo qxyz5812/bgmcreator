@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { defaultTrackSetting, type TrackSetting } from "../audio/schedule";
 import { useI18n } from "../i18n";
 import type { InstrumentRef, ProjectView } from "../project";
-import { TRACK_ROLES, type NewTrackInput } from "./edit";
 import {
   decodeInstrumentValue,
   encodeInstrumentValue,
@@ -21,7 +20,6 @@ type Props = {
   instrumentOptions: InstrumentOption[];
   onSelect: (trackId: string) => void;
   onChange: (trackId: string, patch: Partial<TrackSetting>) => void;
-  onAddTrack: (input: NewTrackInput) => boolean;
   onChangeInstrument: (trackId: string, instrument: InstrumentRef) => boolean;
 };
 
@@ -34,17 +32,10 @@ export function TrackPanel({
   instrumentOptions,
   onSelect,
   onChange,
-  onAddTrack,
   onChangeInstrument,
 }: Props) {
   const { t } = useI18n();
   const listRef = useRef<HTMLUListElement>(null);
-  const [addOpen, setAddOpen] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newRole, setNewRole] = useState("melody");
-  const [newInstrumentValue, setNewInstrumentValue] = useState("");
-  const [newSourceId, setNewSourceId] = useState("");
-  const [newPreset, setNewPreset] = useState("");
   const [instrumentEdit, setInstrumentEdit] = useState<{
     trackId: string;
     sourceId: string;
@@ -72,141 +63,12 @@ export function TrackPanel({
     option,
     value: encodeInstrumentValue(option.sourceId, option.presetId),
   }));
-  const defaultInstrumentValue = optionValues[0]?.value ?? "";
-  const selectedInstrumentValue = optionValues.some(
-    ({ value }) => value === newInstrumentValue,
-  )
-    ? newInstrumentValue
-    : defaultInstrumentValue;
-  const selectedInstrument = decodeInstrumentValue(selectedInstrumentValue);
-  const trimmedName = newName.trim();
-  const trimmedSource = newSourceId.trim();
-  const trimmedPreset = newPreset.trim();
-  const canCreate =
-    editable &&
-    trimmedName.length > 0 &&
-    trimmedName.length <= 120 &&
-    (TRACK_ROLES as readonly string[]).includes(newRole) &&
-    (hasInstrumentOptions
-      ? selectedInstrument !== null &&
-        selectedInstrument.source_id.length <= 64 &&
-        selectedInstrument.preset.length <= 64
-      : trimmedSource.length > 0 &&
-        trimmedSource.length <= 64 &&
-        trimmedPreset.length > 0 &&
-        trimmedPreset.length <= 64);
-
-  function resetAddForm() {
-    setNewName("");
-    setNewRole("melody");
-    setNewInstrumentValue("");
-    setNewSourceId("");
-    setNewPreset("");
-  }
-
-  function toggleAddForm() {
-    if (addOpen) resetAddForm();
-    setAddOpen(!addOpen);
-  }
-
-  function submitAddTrack(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!canCreate) return;
-    const instrument = hasInstrumentOptions
-      ? selectedInstrument
-      : { source_id: trimmedSource, preset: trimmedPreset };
-    if (!instrument) return;
-    const ok = onAddTrack({
-      name: trimmedName,
-      role: newRole,
-      sourceId: instrument.source_id,
-      preset: instrument.preset,
-    });
-    if (!ok) return;
-    resetAddForm();
-    setAddOpen(false);
-  }
 
   return (
     <section className="tracks">
       <div className="tracks-head">
         <h2>{t("tracksHeading")}</h2>
-        <button type="button" onClick={toggleAddForm} disabled={!editable}>
-          {t("addTrack")}
-        </button>
       </div>
-      {addOpen && (
-        <form className="track-add-form" onSubmit={submitAddTrack}>
-          <label>
-            {t("trackNameLabel")}
-            <input
-              aria-label={t("trackNameLabel")}
-              maxLength={120}
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-            />
-          </label>
-          <label>
-            {t("roleLabel")}
-            <select
-              aria-label={t("roleLabel")}
-              value={newRole}
-              onChange={(event) => setNewRole(event.target.value)}
-            >
-              {TRACK_ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </select>
-          </label>
-          {hasInstrumentOptions ? (
-            <label>
-              {t("instrumentLabel")}
-              <select
-                aria-label={t("instrumentLabel")}
-                value={selectedInstrumentValue}
-                onChange={(event) => setNewInstrumentValue(event.target.value)}
-              >
-                {optionValues.map(({ option, value }) => (
-                  <option key={value} value={value}>
-                    {`${option.sourceName} / ${option.presetName}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <>
-              <label>
-                {t("sourceIdLabel")}
-                <input
-                  aria-label={t("sourceIdLabel")}
-                  maxLength={64}
-                  value={newSourceId}
-                  onChange={(event) => setNewSourceId(event.target.value)}
-                />
-              </label>
-              <label>
-                {t("presetLabel")}
-                <input
-                  aria-label={t("presetLabel")}
-                  maxLength={64}
-                  value={newPreset}
-                  onChange={(event) => setNewPreset(event.target.value)}
-                />
-              </label>
-            </>
-          )}
-          <div className="track-add-actions">
-            <button type="submit" disabled={!canCreate}>
-              {t("create")}
-            </button>
-            <button type="button" onClick={toggleAddForm}>
-              {t("cancel")}
-            </button>
-          </div>
-        </form>
-      )}
       <ul className="track-list" ref={listRef}>
         {project.tracks.map((track, index) => {
           const setting = settings[track.id] ?? defaultTrackSetting(track);

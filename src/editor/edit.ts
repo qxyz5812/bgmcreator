@@ -5,6 +5,7 @@ import {
   type AddTrackPatch,
   type Note,
   type NotePatch,
+  type ProjectPatch,
   type ProjectView,
   type SetInstrumentPatch,
 } from "../project";
@@ -12,6 +13,9 @@ import {
 export { TRACK_ROLES };
 
 export type SnapMode = "floor" | "nearest";
+export type NoteSelection = { trackId: string; index: number };
+export type NoteUpdate = { index: number; note: Note };
+export type PitchBounds = { min: number; max: number };
 
 /** Round a tick position onto the snap grid; invalid snaps fall back to whole ticks. */
 export function snapTick(tick: number, snap: number, mode: SnapMode = "nearest"): number {
@@ -126,6 +130,99 @@ export function deleteNote(
     trackId,
     track.notes.filter((_, index) => index !== noteIndex),
   );
+}
+
+/** Atomic delete patch for several notes on one track; null for empty or invalid indices. */
+export function deleteNotesPatch(
+  project: ProjectView,
+  trackId: string,
+  indices: readonly number[],
+): ProjectPatch | null {
+  const track = project.tracks.find((item) => item.id === trackId);
+  if (!track || !Array.isArray(indices) || indices.length === 0) return null;
+  const unique = new Set<number>();
+  for (const index of indices) {
+    if (!Number.isInteger(index) || index < 0 || index >= track.notes.length) return null;
+    unique.add(index);
+  }
+  if (unique.size === 0) return null;
+  return {
+    kind: "batch_notes",
+    trackId,
+    deletes: Array.from(unique).sort((a, b) => a - b),
+  };
+}
+
+/**
+ * Move selected notes by one shared, anchor-snapped offset, clamping the whole
+ * group inside `length_ticks` and the frozen pitch bounds without changing spacing.
+ */
+export function moveNotes(
+  project: ProjectView,
+  trackId: string,
+  indices: readonly number[],
+  anchorIndex: number,
+  deltaTick: number,
+  deltaRows: number,
+  snap: number,
+  pitchBounds: PitchBounds,
+): NoteUpdate[] | null {
+  const track = project.tracks.find((item) => item.id === trackId);
+  if (!track || !Array.isArray(indices) || indices.length === 0) return null;
+  if (
+    !Number.isFinite(deltaTick) ||
+    !Number.isFinite(deltaRows) ||
+    !Number.isFinite(pitchBounds.min) ||
+    !Number.isFinite(pitchBounds.max)
+  ) {
+    return null;
+  }
+  const unique = new Set<number>();
+  for (const index of indices) {
+    if (!Number.isInteger(index) || index < 0 || index >= track.notes.length) return null;
+    if (unique.has(index)) return null;
+    unique.add(index);
+  }
+  if (!Number.isInteger(anchorIndex) || !unique.has(anchorIndex)) return null;
+
+  const anchor = track.notes[anchorIndex];
+  const snappedStart = snapTick(anchor.start_tick + deltaTick, snap, "nearest");
+  let tickOffset = snappedStart - anchor.start_tick;
+
+  let minStart = Infinity;
+  let maxEnd = -Infinity;
+  let minPitch = Infinity;
+  let maxPitch = -Infinity;
+  for (const index of indices) {
+    const note = track.notes[index];
+    minStart = Math.min(minStart, note.start_tick);
+    maxEnd = Math.max(maxEnd, note.start_tick + note.duration_ticks);
+    minPitch = Math.min(minPitch, note.pitch);
+    maxPitch = Math.max(maxPitch, note.pitch);
+  }
+  const minTickOffset = -minStart;
+  const maxTickOffset = project.length_ticks - maxEnd;
+  if (minTickOffset > maxTickOffset) return null;
+  tickOffset = clamp(tickOffset, minTickOffset, maxTickOffset);
+
+  const lowerPitch = Math.max(0, Math.min(127, Math.min(pitchBounds.min, pitchBounds.max)));
+  const upperPitch = Math.min(127, Math.max(0, Math.max(pitchBounds.min, pitchBounds.max)));
+  const minPitchOffset = lowerPitch - minPitch;
+  const maxPitchOffset = upperPitch - maxPitch;
+  if (minPitchOffset > maxPitchOffset) return null;
+  const pitchOffset = clamp(-Math.round(deltaRows), minPitchOffset, maxPitchOffset);
+
+  return indices.map((index) => {
+    const note = track.notes[index];
+    return {
+      index,
+      note: {
+        ...note,
+        start_tick: note.start_tick + tickOffset,
+        pitch: note.pitch + pitchOffset,
+      },
+    };
+  });
 }
 
 /** Patch pitch/duration/velocity, clamping each to the schema ranges. */

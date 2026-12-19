@@ -627,7 +627,20 @@ select {
   margin: 0;
 }
 
+.roll-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.roll-head h2 {
+  margin: 0;
+}
+
 .tracks-head button,
+.roll-head button,
 .track-instrument button,
 .track-add-actions button {
   padding: 4px 10px;
@@ -643,6 +656,12 @@ select {
   border: 1px solid #2f3d4e;
   border-radius: 6px;
   background: #111824;
+}
+
+.roll-add-form {
+  width: 100%;
+  max-width: 360px;
+  margin: 0 0 8px auto;
 }
 
 .track-add-form label,
@@ -731,6 +750,11 @@ select {
 
 .roll-hint {
   margin: 0 0 8px;
+}
+
+.roll-help {
+  margin: 0 0 8px;
+  line-height: 1.4;
 }
 
 .track-instrument {

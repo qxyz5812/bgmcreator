@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 
 import { AudioPlayer } from "../audio/player";
 import {
@@ -18,14 +18,20 @@ import {
 } from "../project";
 import { useI18n } from "../i18n";
 import { isTauri, listSoundSources } from "../tauri";
-import { addBarPatch, addTrackPatch, setInstrumentPatch, type NewTrackInput } from "./edit";
+import {
+  addBarPatch,
+  addTrackPatch,
+  deleteNotesPatch,
+  setInstrumentPatch,
+  type NewTrackInput,
+  type NoteSelection,
+} from "./edit";
 import { flattenInstrumentOptions, type InstrumentOption } from "./instruments";
+import { AddTrackForm } from "./AddTrackForm";
 import { Inspector } from "./Inspector";
 import { PianoRoll } from "./PianoRoll";
 import { TrackPanel } from "./TrackPanel";
 import { barBeat } from "./view";
-
-type Selection = { trackId: string; index: number };
 
 /** Session playback/mixer state the shell needs for an export. */
 export type EditorHandle = {
@@ -53,6 +59,23 @@ type Props = {
 
 const SNAP_OPTIONS = [4, 8, 16];
 
+function validSelections(
+  project: ProjectView,
+  selectedTrackId: string | null,
+  selections: NoteSelection[],
+): NoteSelection[] {
+  return selections.filter((selection) => {
+    if (selection.trackId !== selectedTrackId) return false;
+    const track = project.tracks.find((item) => item.id === selection.trackId);
+    return (
+      track !== undefined &&
+      Number.isInteger(selection.index) &&
+      selection.index >= 0 &&
+      selection.index < track.notes.length
+    );
+  });
+}
+
 export function Editor({
   project,
   resetKey,
@@ -72,7 +95,8 @@ export function Editor({
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(
     project.tracks[0]?.id ?? null,
   );
-  const [selectedNote, setSelectedNote] = useState<Selection | null>(null);
+  const [selectedNotes, setSelectedNotes] = useState<NoteSelection[]>([]);
+  const [addTrackOpen, setAddTrackOpen] = useState(false);
   const [snap, setSnap] = useState(16);
   const [loopOn, setLoopOn] = useState(project.loop !== undefined);
   const [playing, setPlaying] = useState(false);
@@ -97,19 +121,27 @@ export function Editor({
     setPlayhead(0);
     setSettings(defaultTrackSettings(project));
     setSelectedTrackId(project.tracks[0]?.id ?? null);
-    setSelectedNote(null);
+    setSelectedNotes([]);
     setLoopOn(project.loop !== undefined);
     // Only a fresh load resets; project edits must not touch session state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
 
-  // After edits/undo the selected track can disappear (e.g. undoing Add track).
+  const activeSelections = useMemo(
+    () => validSelections(project, selectedTrackId, selectedNotes),
+    [project, selectedTrackId, selectedNotes],
+  );
+
+  // After edits/undo the selected track or selected notes can disappear.
   useEffect(() => {
-    if (selectedTrackId && project.tracks.some((track) => track.id === selectedTrackId)) return;
-    const fallback = project.tracks[0]?.id ?? null;
-    if (fallback !== selectedTrackId) setSelectedTrackId(fallback);
-    if (selectedNote) setSelectedNote(null);
-  }, [project.tracks, selectedTrackId, selectedNote]);
+    if (!selectedTrackId || !project.tracks.some((track) => track.id === selectedTrackId)) {
+      const fallback = project.tracks[0]?.id ?? null;
+      if (fallback !== selectedTrackId) setSelectedTrackId(fallback);
+    }
+    if (activeSelections.length !== selectedNotes.length) {
+      setSelectedNotes(activeSelections);
+    }
+  }, [project.tracks, selectedTrackId, selectedNotes, activeSelections]);
 
   // Mute/solo/volume/loop changes reach a running player immediately.
   useEffect(() => {
@@ -169,7 +201,7 @@ export function Editor({
 
   function selectTrack(trackId: string) {
     setSelectedTrackId(trackId);
-    setSelectedNote(null);
+    setSelectedNotes([]);
   }
 
   function handleAddTrack(input: NewTrackInput): boolean {
@@ -178,7 +210,7 @@ export function Editor({
     if (!result) return false;
     if (!applyPatch(result.patch)) return false;
     setSelectedTrackId(result.trackId);
-    setSelectedNote(null);
+    setSelectedNotes([]);
     return true;
   }
 
@@ -192,14 +224,17 @@ export function Editor({
     return applyPatch(patch);
   }
 
-  function deleteSelectedNote() {
-    if (!selectedNote) return;
-    applyPatch({
-      kind: "delete",
-      trackId: selectedNote.trackId,
-      noteIndex: selectedNote.index,
-    });
-    setSelectedNote(null);
+  function deleteSelectedNotes() {
+    if (activeSelections.length === 0) return;
+    const trackId = activeSelections[0].trackId;
+    if (activeSelections.some((item) => item.trackId !== trackId)) return;
+    const patch = deleteNotesPatch(
+      project,
+      trackId,
+      activeSelections.map((item) => item.index),
+    );
+    if (!patch) return;
+    if (applyPatch(patch)) setSelectedNotes([]);
   }
 
   useEffect(() => {
@@ -213,13 +248,13 @@ export function Editor({
       ) {
         return;
       }
-      if (!editable || !selectedNote) return;
+      if (!editable || activeSelections.length === 0) return;
       event.preventDefault();
-      deleteSelectedNote();
+      deleteSelectedNotes();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, selectedNote, editable, project, playing, onEdit]);
+  }, [active, activeSelections, editable, project, playing, onEdit]);
 
   function play() {
     const player = getPlayer();
@@ -340,11 +375,28 @@ export function Editor({
           instrumentOptions={instrumentOptions}
           onSelect={selectTrack}
           onChange={updateTrack}
-          onAddTrack={handleAddTrack}
           onChangeInstrument={handleChangeInstrument}
         />
         <section className="roll">
-          <h2>Piano roll</h2>
+          <div className="roll-head">
+            <h2>Piano roll</h2>
+            <button
+              type="button"
+              onClick={() => setAddTrackOpen((open) => !open)}
+              disabled={!editable}
+            >
+              {t("addTrack")}
+            </button>
+          </div>
+          {addTrackOpen && (
+            <AddTrackForm
+              editable={editable}
+              instrumentOptions={instrumentOptions}
+              onAddTrack={handleAddTrack}
+              onClose={() => setAddTrackOpen(false)}
+            />
+          )}
+          {editable && <p className="muted roll-help">{t("rollHelp")}</p>}
           {editable && selectedTrack && selectedTrack.notes.length === 0 && (
             <p className="muted roll-hint">{t("emptyTrackHint")}</p>
           )}
@@ -352,21 +404,21 @@ export function Editor({
           <PianoRoll
             project={project}
             selectedTrackId={selectedTrackId}
-            selectedNote={selectedNote}
+            selectedNotes={activeSelections}
             snap={snapTicks}
             editable={editable}
             onSelectTrack={selectTrack}
-            onSelectNote={setSelectedNote}
+            onSelectNotes={setSelectedNotes}
             onEdit={applyPatch}
             playheadSeconds={playhead}
           />
           {editable && (
             <Inspector
               project={project}
-              selection={selectedNote}
+              selections={activeSelections}
               snap={snapTicks}
               onChange={applyPatch}
-              onDelete={deleteSelectedNote}
+              onDelete={deleteSelectedNotes}
               onModifyWithAi={(track, note) => {
                 const ticks = barTicks(project) ?? project.ppq * 4;
                 const bar = Math.floor(note.start_tick / ticks) + 1;

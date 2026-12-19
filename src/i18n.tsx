@@ -185,10 +185,13 @@ const en = {
   stop: "Stop",
   audioUnavailable: "Audio unavailable",
   invalidNotes: "Project contains invalid notes; fix or validate before editing.",
-  emptyTrackHint: "This track is empty. Click the grid to add a note.",
+  emptyTrackHint: "This track is empty. Alt+click the grid to add a note.",
+  rollHelp:
+    "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Right-click: clear selection",
 
   tracksHeading: "Tracks",
   addTrack: "Add track",
+  addTrackFormHeading: "New track",
   addBar: "Add bar",
   addBarTitle:
     "Appends one bar. A Loop that ends at the project end is extended with it.",
@@ -219,6 +222,8 @@ const en = {
   noteDurationLabel: "Note duration",
   noteVelocityLabel: "Note velocity",
   deleteNote: "Delete note",
+  notesSelected: "{count} notes selected",
+  deleteNotes: "Delete notes",
   modifyWithAi: "Modify with AI…",
 
   noteAriaLabel: "{name} pitch {pitch} at tick {tick}",
@@ -402,10 +407,12 @@ const zhHans: Dictionary = {
   stop: "停止",
   audioUnavailable: "音频不可用",
   invalidNotes: "工程包含无效音符；请先修复或校验后再编辑。",
-  emptyTrackHint: "这条轨道还没有音符。点击网格即可添加音符。",
+  emptyTrackHint: "这条轨道还没有音符。按住 Alt 点击网格即可添加音符。",
+  rollHelp: "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · 右键：取消选择",
 
   tracksHeading: "轨道",
   addTrack: "添加轨道",
+  addTrackFormHeading: "新建轨道",
   addBar: "添加小节",
   addBarTitle: "在末尾追加 1 小节。结束于工程末尾的 Loop 会同步延长。",
   create: "创建",
@@ -435,6 +442,8 @@ const zhHans: Dictionary = {
   noteDurationLabel: "音符时值",
   noteVelocityLabel: "音符 Velocity",
   deleteNote: "删除音符",
+  notesSelected: "已选择 {count} 个音符",
+  deleteNotes: "删除音符",
   modifyWithAi: "使用 AI 修改…",
 
   noteAriaLabel: "{name} 音高 {pitch}，tick {tick}",
@@ -612,10 +621,12 @@ const zhHant: Dictionary = {
   stop: "停止",
   audioUnavailable: "音訊無法使用",
   invalidNotes: "專案包含無效音符；請先修正或驗證後再編輯。",
-  emptyTrackHint: "這條軌道還沒有音符。點擊網格即可新增音符。",
+  emptyTrackHint: "這條軌道還沒有音符。按住 Alt 點擊網格即可新增音符。",
+  rollHelp: "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · 右鍵：取消選取",
 
   tracksHeading: "軌道",
   addTrack: "新增軌道",
+  addTrackFormHeading: "新增軌道",
   addBar: "新增小節",
   addBarTitle: "在末尾追加 1 小節。結束於專案末尾的 Loop 會同步延長。",
   create: "建立",
@@ -645,6 +656,8 @@ const zhHant: Dictionary = {
   noteDurationLabel: "音符時值",
   noteVelocityLabel: "音符 Velocity",
   deleteNote: "刪除音符",
+  notesSelected: "已選取 {count} 個音符",
+  deleteNotes: "刪除音符",
   modifyWithAi: "使用 AI 修改…",
 
   noteAriaLabel: "{name} 音高 {pitch}，tick {tick}",

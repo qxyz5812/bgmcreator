@@ -128,14 +128,35 @@ describe("translate", () => {
 
   it("translates the empty-track hint in all three languages", () => {
     expect(translate("en", "emptyTrackHint")).toBe(
-      "This track is empty. Click the grid to add a note.",
+      "This track is empty. Alt+click the grid to add a note.",
     );
     expect(translate("zh-Hans", "emptyTrackHint")).toBe(
-      "这条轨道还没有音符。点击网格即可添加音符。",
+      "这条轨道还没有音符。按住 Alt 点击网格即可添加音符。",
     );
     expect(translate("zh-Hant", "emptyTrackHint")).toBe(
-      "這條軌道還沒有音符。點擊網格即可新增音符。",
+      "這條軌道還沒有音符。按住 Alt 點擊網格即可新增音符。",
     );
+  });
+
+  it("translates piano roll help, multi-select counts and delete actions", () => {
+    expect(translate("en", "rollHelp")).toBe(
+      "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Right-click: clear selection",
+    );
+    expect(translate("zh-Hans", "rollHelp")).toBe(
+      "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · 右键：取消选择",
+    );
+    expect(translate("zh-Hant", "rollHelp")).toBe(
+      "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · 右鍵：取消選取",
+    );
+    expect(translate("en", "notesSelected", { count: 3 })).toBe("3 notes selected");
+    expect(translate("zh-Hans", "notesSelected", { count: 3 })).toBe("已选择 3 个音符");
+    expect(translate("zh-Hant", "notesSelected", { count: 3 })).toBe("已選取 3 個音符");
+    expect(translate("en", "deleteNotes")).toBe("Delete notes");
+    expect(translate("zh-Hans", "deleteNotes")).toBe("删除音符");
+    expect(translate("zh-Hant", "deleteNotes")).toBe("刪除音符");
+    expect(translate("en", "addTrackFormHeading")).toBe("New track");
+    expect(translate("zh-Hans", "addTrackFormHeading")).toBe("新建轨道");
+    expect(translate("zh-Hant", "addTrackFormHeading")).toBe("新增軌道");
   });
 
   it("replaces placeholders for counts, filenames, track names and paths", () => {

@@ -2,13 +2,11 @@ import { useEffect, useState } from "react";
 
 import type { Note, NotePatch, ProjectView, Track } from "../project";
 import { useI18n } from "../i18n";
-import { barBeatTick, updateNotePatch } from "./edit";
-
-type Selection = { trackId: string; index: number };
+import { barBeatTick, updateNotePatch, type NoteSelection } from "./edit";
 
 type Props = {
   project: ProjectView;
-  selection: Selection | null;
+  selections: NoteSelection[];
   snap: number;
   onChange: (patch: NotePatch) => void;
   onDelete: () => void;
@@ -18,8 +16,9 @@ type Props = {
 type Draft = { pitch: string; duration: string; velocity: string };
 
 /** Edit the selected note's pitch, duration and velocity. */
-export function Inspector({ project, selection, snap, onChange, onDelete, onModifyWithAi }: Props) {
+export function Inspector({ project, selections, snap, onChange, onDelete, onModifyWithAi }: Props) {
   const { t } = useI18n();
+  const selection = selections.length === 1 ? selections[0] : null;
   const track = selection ? project.tracks.find((item) => item.id === selection.trackId) : null;
   const note = selection && track ? track.notes[selection.index] : undefined;
   const [draft, setDraft] = useState<Draft>({ pitch: "", duration: "", velocity: "" });
@@ -33,6 +32,20 @@ export function Inspector({ project, selection, snap, onChange, onDelete, onModi
       velocity: String(note.velocity),
     });
   }, [selection?.trackId, selection?.index, note?.pitch, note?.duration_ticks, note?.velocity]);
+
+  if (selections.length > 1) {
+    return (
+      <section className="inspector">
+        <h3>{t("noteHeading")}</h3>
+        <div className="inspector-fields">
+          <span className="muted">{t("notesSelected", { count: selections.length })}</span>
+          <button type="button" onClick={onDelete}>
+            {t("deleteNotes")}
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   if (!selection || !track || !note) {
     return (

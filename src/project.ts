@@ -121,8 +121,21 @@ export type SetInstrumentPatch = {
 
 export type AddBarPatch = { kind: "add_bar"; length_ticks: number };
 
+/** One atomic multi-note write against a track: updates merge like `update`; deletes use original indices. */
+export type BatchNotesPatch = {
+  kind: "batch_notes";
+  trackId: string;
+  updates?: Array<{ index: number; note: Note }>;
+  deletes?: number[];
+};
+
 /** Every edit the Edit page can apply to the raw project JSON. */
-export type ProjectPatch = NotePatch | AddTrackPatch | SetInstrumentPatch | AddBarPatch;
+export type ProjectPatch =
+  | NotePatch
+  | BatchNotesPatch
+  | AddTrackPatch
+  | SetInstrumentPatch
+  | AddBarPatch;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -568,6 +581,67 @@ function addBarToJson(value: Record<string, unknown>, patch: AddBarPatch): strin
   return JSON.stringify(value, null, 2);
 }
 
+function applyBatchNotesToJson(
+  text: string,
+  value: Record<string, unknown>,
+  notes: unknown[],
+  patch: BatchNotesPatch,
+): string | null {
+  const rawUpdates: unknown = patch.updates ?? [];
+  const rawDeletes: unknown = patch.deletes ?? [];
+  if (!Array.isArray(rawUpdates) || !Array.isArray(rawDeletes)) return null;
+  if (rawUpdates.length === 0 && rawDeletes.length === 0) return text;
+
+  const updates: Array<{ index: number; note: Record<string, unknown> }> = [];
+  const updateIndexes = new Set<number>();
+  for (const raw of rawUpdates) {
+    if (!isRecord(raw)) return null;
+    const index = raw["index"];
+    const note = raw["note"];
+    if (
+      typeof index !== "number" ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= notes.length ||
+      updateIndexes.has(index) ||
+      !isRecord(note)
+    ) {
+      return null;
+    }
+    updateIndexes.add(index);
+    updates.push({ index, note });
+  }
+
+  const deleteIndexes: number[] = [];
+  const deleteSet = new Set<number>();
+  for (const raw of rawDeletes) {
+    if (
+      typeof raw !== "number" ||
+      !Number.isInteger(raw) ||
+      raw < 0 ||
+      raw >= notes.length ||
+      deleteSet.has(raw) ||
+      updateIndexes.has(raw)
+    ) {
+      return null;
+    }
+    deleteSet.add(raw);
+    deleteIndexes.push(raw);
+  }
+
+  for (const { index } of updates) {
+    if (!isRecord(notes[index])) return null;
+  }
+
+  for (const { index, note } of updates) {
+    const current = notes[index] as Record<string, unknown>;
+    notes[index] = { ...current, ...definedNoteFields(note as Note) };
+  }
+  deleteIndexes.sort((a, b) => b - a);
+  for (const index of deleteIndexes) notes.splice(index, 1);
+  return JSON.stringify(value, null, 2);
+}
+
 /**
  * Apply one edit patch to the raw project JSON. Note patches touch only the addressed
  * track's `notes` array; track/instrument/length patches touch only their target field.
@@ -598,6 +672,9 @@ export function applyProjectToJson(text: string, patch: ProjectPatch): string | 
   if (!rawTrack || !Array.isArray(rawTrack["notes"])) return null;
   const notes = rawTrack["notes"] as unknown[];
 
+  if (patch.kind === "batch_notes") {
+    return applyBatchNotesToJson(text, value, notes, patch);
+  }
   if (patch.kind === "add") {
     notes.push(definedNoteFields(patch.note));
   } else if (patch.kind === "update") {
