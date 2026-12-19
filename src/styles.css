@@ -673,6 +673,7 @@ select {
   white-space: nowrap;
 }
 
+.tracks-head button,
 .roll-head button,
 .track-instrument button,
 .track-add-actions button {
@@ -691,19 +692,15 @@ select {
   background: #111824;
 }
 
-.roll-add-form {
+.track-add-form {
   width: 100%;
-  max-width: 360px;
-  margin: 0 0 8px auto;
-  padding: 10px 12px;
-  gap: 6px;
-  border-color: #33404f;
-  background: #131b28;
+  min-width: 0;
+  padding: 10px;
 }
 
-.roll-add-title {
+.track-add-title {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: #dce3ec;
 }

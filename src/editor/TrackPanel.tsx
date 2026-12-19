@@ -8,6 +8,8 @@ import {
   encodeInstrumentValue,
   type InstrumentOption,
 } from "./instruments";
+import type { NewTrackInput } from "./edit";
+import { AddTrackForm } from "./AddTrackForm";
 import { trackColor } from "./view";
 
 type Props = {
@@ -20,6 +22,7 @@ type Props = {
   instrumentOptions: InstrumentOption[];
   onSelect: (trackId: string) => void;
   onChange: (trackId: string, patch: Partial<TrackSetting>) => void;
+  onAddTrack: (input: NewTrackInput) => boolean;
   onChangeInstrument: (trackId: string, instrument: InstrumentRef) => boolean;
 };
 
@@ -32,15 +35,23 @@ export function TrackPanel({
   instrumentOptions,
   onSelect,
   onChange,
+  onAddTrack,
   onChangeInstrument,
 }: Props) {
   const { t } = useI18n();
   const listRef = useRef<HTMLUListElement>(null);
+  const addTrackButtonRef = useRef<HTMLButtonElement>(null);
+  const [addOpen, setAddOpen] = useState(false);
   const [instrumentEdit, setInstrumentEdit] = useState<{
     trackId: string;
     sourceId: string;
     preset: string;
   } | null>(null);
+
+  function closeAddTrackForm() {
+    setAddOpen(false);
+    addTrackButtonRef.current?.focus();
+  }
 
   // Keep the selected card visible inside the scrollable track list only.
   useEffect(() => {
@@ -68,7 +79,26 @@ export function TrackPanel({
     <section className="tracks">
       <div className="tracks-head">
         <h2>{t("tracksHeading")}</h2>
+        <button
+          ref={addTrackButtonRef}
+          type="button"
+          onClick={() => setAddOpen((open) => !open)}
+          disabled={!editable}
+          aria-expanded={addOpen}
+          aria-controls="add-track-form"
+          title={t("addTrack")}
+        >
+          {t("addTrack")}
+        </button>
       </div>
+      {addOpen && (
+        <AddTrackForm
+          editable={editable}
+          instrumentOptions={instrumentOptions}
+          onAddTrack={onAddTrack}
+          onClose={closeAddTrackForm}
+        />
+      )}
       <ul className="track-list" ref={listRef}>
         {project.tracks.map((track, index) => {
           const setting = settings[track.id] ?? defaultTrackSetting(track);

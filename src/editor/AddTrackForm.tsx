@@ -21,7 +21,7 @@ type Props = {
   onClose: () => void;
 };
 
-/** Manual empty-track form, shared by the piano roll header button. */
+/** Manual empty-track form in the Tracks sidebar. */
 export function AddTrackForm({ editable, instrumentOptions, onAddTrack, onClose }: Props) {
   const { t } = useI18n();
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -103,12 +103,12 @@ export function AddTrackForm({ editable, instrumentOptions, onAddTrack, onClose 
   return (
     <form
       id="add-track-form"
-      className="track-add-form roll-add-form"
+      className="track-add-form"
       aria-label={t("addTrackFormHeading")}
       onSubmit={submitAddTrack}
       onKeyDown={handleFormKeyDown}
     >
-      <h3 className="roll-add-title">{t("addTrackFormHeading")}</h3>
+      <h3 className="track-add-title">{t("addTrackFormHeading")}</h3>
       <label>
         {t("trackNameLabel")}
         <input

@@ -27,7 +27,6 @@ import {
   type NoteSelection,
 } from "./edit";
 import { flattenInstrumentOptions, type InstrumentOption } from "./instruments";
-import { AddTrackForm } from "./AddTrackForm";
 import { Inspector } from "./Inspector";
 import { PianoRoll } from "./PianoRoll";
 import { TrackPanel } from "./TrackPanel";
@@ -121,14 +120,12 @@ export function Editor({
     project.tracks[0]?.id ?? null,
   );
   const [selectedNotes, setSelectedNotes] = useState<NoteSelection[]>([]);
-  const [addTrackOpen, setAddTrackOpen] = useState(false);
   const [snap, setSnap] = useState(16);
   const [loopOn, setLoopOn] = useState(project.loop !== undefined);
   const [playing, setPlaying] = useState(false);
   const [playhead, setPlayhead] = useState(0);
   const [audioError, setAudioError] = useState(false);
   const playerRef = useRef<AudioPlayer | null>(null);
-  const addTrackButtonRef = useRef<HTMLButtonElement>(null);
 
   function getPlayer(): AudioPlayer {
     if (!playerRef.current) playerRef.current = new AudioPlayer();
@@ -228,11 +225,6 @@ export function Editor({
   function selectTrack(trackId: string) {
     setSelectedTrackId(trackId);
     setSelectedNotes([]);
-  }
-
-  function closeAddTrackForm() {
-    setAddTrackOpen(false);
-    addTrackButtonRef.current?.focus();
   }
 
   function handleAddTrack(input: NewTrackInput): boolean {
@@ -358,16 +350,6 @@ export function Editor({
           </button>
         </div>
         <div className="transport-group">
-          <button
-            type="button"
-            onClick={() => {
-              if (barPatch) applyPatch(barPatch);
-            }}
-            disabled={!editable || barPatch === null}
-            title={t("addBarTitle")}
-          >
-            {t("addBar")}
-          </button>
           <button type="button" onClick={onOpenAiModify}>
             {t("aiModifyHeading")}
           </button>
@@ -417,6 +399,7 @@ export function Editor({
           instrumentOptions={instrumentOptions}
           onSelect={selectTrack}
           onChange={updateTrack}
+          onAddTrack={handleAddTrack}
           onChangeInstrument={handleChangeInstrument}
         />
         <section className="roll">
@@ -433,26 +416,17 @@ export function Editor({
                 )}
               </span>
               <button
-                ref={addTrackButtonRef}
                 type="button"
-                onClick={() => setAddTrackOpen((open) => !open)}
-                disabled={!editable}
-                aria-expanded={addTrackOpen}
-                aria-controls="add-track-form"
-                title={t("addTrack")}
+                onClick={() => {
+                  if (barPatch) applyPatch(barPatch);
+                }}
+                disabled={!editable || barPatch === null}
+                title={t("addBarTitle")}
               >
-                {t("addTrack")}
+                {t("addBar")}
               </button>
             </div>
           </div>
-          {addTrackOpen && (
-            <AddTrackForm
-              editable={editable}
-              instrumentOptions={instrumentOptions}
-              onAddTrack={handleAddTrack}
-              onClose={closeAddTrackForm}
-            />
-          )}
           {editable && <p className="muted roll-help">{t("rollHelp")}</p>}
           {editable && selectedTrack && selectedTrack.notes.length === 0 && (
             <p className="muted roll-hint">{t("emptyTrackHint")}</p>
