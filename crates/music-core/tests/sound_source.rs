@@ -1,5 +1,5 @@
 use music_core::{
-    app_sound_sources, builtin_sound_sources, export_blocked_by_license, import_sound_source,
+    app_sound_sources, builtin_sound_sources, export_blocked_by_license,
     unresolved_instrument_warnings, unresolved_instrument_warnings_with_providers,
     validate_document, validate_project_with_available_sources, validate_project_with_sources,
     validate_sound_source, Project, SoundSourceIndex, ValidationIssue, ValidationReport,
@@ -934,11 +934,20 @@ fn app_sound_sources_merges_directory_after_builtins() {
         .collect();
     assert_eq!(ids, ["sf2_gm_basic", "synth_8bit"]);
 
+    let sf2_summary = summaries
+        .iter()
+        .find(|summary| summary.id == "sf2_gm_basic")
+        .expect("directory sf2 source is summarized");
+    assert_eq!(sf2_summary.version, "1.0.0");
+    assert!(!sf2_summary.builtin);
+
     let synth = summaries
         .iter()
         .find(|summary| summary.id == "synth_8bit")
         .expect("built-in synth is summarized");
     assert_eq!(synth.name, "Built-in 8-bit Synth");
+    assert_eq!(synth.version, "0.1.0");
+    assert!(synth.builtin);
     assert_eq!(synth.source_type, "synth");
     assert_eq!(synth.commercial_use, "allowed");
     let preset_ids: Vec<&str> = synth
@@ -951,12 +960,23 @@ fn app_sound_sources_merges_directory_after_builtins() {
     // Serialized summary carries no manifest content beyond the allowed fields.
     let json = serde_json::to_value(&summaries).expect("summaries serialize");
     let synth_json = &json[1];
-    for field in ["id", "name", "type", "commercial_use", "presets"] {
+    for field in [
+        "id",
+        "name",
+        "version",
+        "builtin",
+        "type",
+        "commercial_use",
+        "presets",
+    ] {
         assert!(
             synth_json.get(field).is_some(),
             "missing {field}: {synth_json}"
         );
     }
+    assert_eq!(synth_json["version"], json!("0.1.0"));
+    assert_eq!(synth_json["builtin"], json!(true));
+    assert_eq!(json[0]["builtin"], json!(false));
     assert!(synth_json.get("path").is_none());
     assert!(synth_json.get("license").is_none());
 }
@@ -1014,459 +1034,4 @@ fn app_sound_sources_reports_bad_directory_files_and_keeps_builtins() {
     assert_eq!(issues[0].code, "E_FORMAT_UNSUPPORTED");
     assert!(issues[0].message.contains("broken.source.json"));
     assert!(index.resolve("synth_8bit", "square_lead").is_ok());
-}
-
-fn write_package_file(dir: &Path, rel: &str, bytes: &[u8]) {
-    let path = dir.join(rel);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).expect("create parent dirs");
-    }
-    std::fs::write(&path, bytes).expect("write package file");
-}
-
-fn write_package_manifest(dir: &Path, rel: &str, manifest: &Value) {
-    let text = serde_json::to_string_pretty(manifest).expect("manifest serializes");
-    write_package_file(dir, rel, text.as_bytes());
-}
-
-fn synth_manifest(id: &str) -> Value {
-    let mut manifest = synth();
-    manifest["id"] = json!(id);
-    manifest
-}
-
-fn assert_issues_hide_absolute_paths(issues: &[ValidationIssue], paths: &[&Path]) {
-    for issue in issues {
-        let hint = issue.hint.as_deref().unwrap_or("");
-        for path in paths {
-            let leaked = path.to_string_lossy().into_owned();
-            if leaked.is_empty() {
-                continue;
-            }
-            assert!(
-                !issue.path.contains(&leaked),
-                "issue path leaks {leaked}: {issue:?}"
-            );
-            assert!(
-                !issue.message.contains(&leaked),
-                "issue message leaks {leaked}: {issue:?}"
-            );
-            assert!(
-                !hint.contains(&leaked),
-                "issue hint leaks {leaked}: {issue:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn import_sound_source_copies_all_entries_and_ignores_nested_manifests() {
-    let package = tempfile::tempdir().expect("package dir");
-    let library_parent = tempfile::tempdir().expect("library parent");
-    let library = library_parent.path().join("sound-sources");
-
-    let mut manifest = sf2();
-    manifest["path"] = json!("samples/GM_Basic.sf2");
-    write_package_manifest(package.path(), "example.source.json", &manifest);
-    write_package_file(package.path(), "samples/GM_Basic.sf2", b"sf2-bytes");
-    // Nested *.source.json is copied verbatim, not validated or indexed.
-    write_package_file(package.path(), "samples/ignored.source.json", b"{ not json");
-    write_package_file(package.path(), "docs/readme.txt", b"hello");
-
-    let result = import_sound_source(package.path(), &library);
-    assert!(result.ok, "issues: {:?}", result.issues);
-    assert!(result.issues.is_empty());
-
-    let copied_manifest: Value = serde_json::from_str(
-        &std::fs::read_to_string(library.join("example.source.json")).expect("read manifest"),
-    )
-    .expect("copied manifest is JSON");
-    assert_eq!(copied_manifest["id"], json!("sf2_gm_basic"));
-    assert_eq!(
-        std::fs::read(library.join("samples/GM_Basic.sf2")).expect("resource copied"),
-        b"sf2-bytes"
-    );
-    assert_eq!(
-        std::fs::read(library.join("samples/ignored.source.json")).expect("nested file copied"),
-        b"{ not json"
-    );
-    assert_eq!(
-        std::fs::read(library.join("docs/readme.txt")).expect("text copied"),
-        b"hello"
-    );
-
-    let (index, issues) = app_sound_sources(Some(&library));
-    assert!(issues.is_empty(), "got {issues:?}");
-    assert!(index.resolve("sf2_gm_basic", "flute").is_ok());
-    assert_eq!(
-        index
-            .summaries()
-            .iter()
-            .filter(|summary| summary.id == "sf2_gm_basic")
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn import_accepts_sfz_directory_and_synth_without_resource() {
-    let package = tempfile::tempdir().expect("package dir");
-    let library_parent = tempfile::tempdir().expect("library parent");
-    let library = library_parent.path().join("sound-sources");
-
-    let mut sfz = sf2();
-    sfz["id"] = json!("sfz_pack");
-    sfz["type"] = json!("sfz");
-    sfz["path"] = json!("samples/sfz");
-    write_package_manifest(package.path(), "sfz.source.json", &sfz);
-    write_package_file(package.path(), "samples/sfz/instrument.sfz", b"sfz");
-    write_package_manifest(
-        package.path(),
-        "synth.source.json",
-        &synth_manifest("pkg_synth"),
-    );
-
-    let result = import_sound_source(package.path(), &library);
-    assert!(result.ok, "issues: {:?}", result.issues);
-    assert!(result.issues.is_empty());
-    assert_eq!(
-        std::fs::read(library.join("samples/sfz/instrument.sfz")).expect("copied"),
-        b"sfz"
-    );
-    let (index, issues) = app_sound_sources(Some(&library));
-    assert!(issues.is_empty(), "got {issues:?}");
-    assert!(index.resolve("sfz_pack", "flute").is_ok());
-    assert!(index.resolve("pkg_synth", "square_lead").is_ok());
-}
-
-#[test]
-fn import_rejects_missing_non_directory_or_empty_package() {
-    let root = tempfile::tempdir().expect("temp dir");
-    let library = root.path().join("sound-sources");
-
-    let missing = import_sound_source(&root.path().join("does-not-exist"), &library);
-    assert!(!missing.ok);
-    assert!(missing
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_LOAD_FAILED" && issue.path.is_empty()));
-    assert!(!library.exists());
-
-    write_package_file(root.path(), "not-a-dir", b"x");
-    let non_dir = import_sound_source(&root.path().join("not-a-dir"), &library);
-    assert!(!non_dir.ok);
-    assert!(non_dir
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_LOAD_FAILED"));
-    assert!(!library.exists());
-
-    let empty = import_sound_source(Path::new(""), &library);
-    assert!(!empty.ok);
-    assert!(empty
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_LOAD_FAILED"));
-    assert!(!library.exists());
-}
-
-#[test]
-fn import_rejects_package_without_root_manifest() {
-    let package = tempfile::tempdir().expect("package dir");
-    let library_parent = tempfile::tempdir().expect("library parent");
-    let library = library_parent.path().join("sound-sources");
-
-    write_package_manifest(
-        package.path(),
-        "nested/inner.source.json",
-        &synth_manifest("pkg_synth"),
-    );
-
-    let result = import_sound_source(package.path(), &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path.is_empty()));
-    assert_issues_hide_absolute_paths(&result.issues, &[package.path(), &library]);
-    assert!(!library.exists());
-}
-
-#[test]
-fn import_rejects_invalid_json_missing_license_and_bad_paths() {
-    let root = tempfile::tempdir().expect("temp dir");
-    let library = root.path().join("sound-sources");
-
-    let bad_json = root.path().join("bad-json");
-    std::fs::create_dir(&bad_json).expect("mkdir");
-    write_package_file(&bad_json, "broken.source.json", b"{ not json");
-    let result = import_sound_source(&bad_json, &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "broken.source.json"));
-    assert_issues_hide_absolute_paths(&result.issues, &[&bad_json, &library]);
-    assert!(!library.exists());
-
-    let no_license = root.path().join("no-license");
-    std::fs::create_dir(&no_license).expect("mkdir");
-    write_package_manifest(
-        &no_license,
-        "no-license.source.json",
-        &without(sf2(), "license"),
-    );
-    write_package_file(&no_license, "GM_Basic.sf2", b"sf2");
-    let result = import_sound_source(&no_license, &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_LICENSE_MISSING" && issue.path == "no-license.source.json"));
-    assert!(!library.exists());
-
-    let invalid = root.path().join("invalid");
-    std::fs::create_dir(&invalid).expect("mkdir");
-    let mut bad_type = sf2();
-    bad_type["type"] = json!("mp3");
-    write_package_manifest(&invalid, "bad-type.source.json", &bad_type);
-    let mut escape = sf2();
-    escape["path"] = json!("../outside.sf2");
-    write_package_manifest(&invalid, "escape.source.json", &escape);
-    let result = import_sound_source(&invalid, &library);
-    assert!(!result.ok);
-    for name in ["bad-type.source.json", "escape.source.json"] {
-        assert!(
-            result
-                .issues
-                .iter()
-                .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == name),
-            "missing issue for {name}: {:?}",
-            result.issues
-        );
-    }
-    assert!(!library.exists());
-}
-
-#[test]
-fn import_checks_resource_presence_and_type() {
-    let root = tempfile::tempdir().expect("temp dir");
-    let library = root.path().join("sound-sources");
-
-    let missing = root.path().join("missing");
-    std::fs::create_dir(&missing).expect("mkdir");
-    write_package_manifest(&missing, "example.source.json", &sf2());
-    let result = import_sound_source(&missing, &library);
-    assert!(!result.ok);
-    let issue = result
-        .issues
-        .iter()
-        .find(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "example.source.json")
-        .expect("missing resource issue");
-    assert!(issue.message.contains("GM_Basic.sf2"));
-    assert!(issue.message.contains("does not exist"));
-    assert_issues_hide_absolute_paths(&result.issues, &[&missing, &library]);
-    assert!(!library.exists());
-
-    let dir_resource = root.path().join("dir-resource");
-    std::fs::create_dir(&dir_resource).expect("mkdir");
-    write_package_manifest(&dir_resource, "example.source.json", &sf2());
-    std::fs::create_dir(dir_resource.join("GM_Basic.sf2")).expect("mkdir resource");
-    let result = import_sound_source(&dir_resource, &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "example.source.json"));
-    assert!(!library.exists());
-
-    let file_resource = root.path().join("file-resource");
-    std::fs::create_dir(&file_resource).expect("mkdir");
-    let mut wav = sf2();
-    wav["type"] = json!("wav-folder");
-    wav["path"] = json!("samples/wav");
-    write_package_manifest(&file_resource, "wav.source.json", &wav);
-    write_package_file(&file_resource, "samples/wav", b"not a directory");
-    let result = import_sound_source(&file_resource, &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "wav.source.json"));
-    assert!(!library.exists());
-}
-
-#[test]
-fn import_rejects_duplicate_ids_in_package_builtin_and_installed() {
-    let root = tempfile::tempdir().expect("temp dir");
-    let library = root.path().join("sound-sources");
-
-    let dup_pkg = root.path().join("dup-package");
-    std::fs::create_dir(&dup_pkg).expect("mkdir");
-    write_package_manifest(&dup_pkg, "a.source.json", &synth_manifest("pkg_synth"));
-    write_package_manifest(&dup_pkg, "b.source.json", &synth_manifest("pkg_synth"));
-    let result = import_sound_source(&dup_pkg, &library);
-    assert!(!result.ok);
-    assert_eq!(result.issues.len(), 1, "got {:?}", result.issues);
-    assert_eq!(result.issues[0].code, "E_FORMAT_UNSUPPORTED");
-    assert_eq!(result.issues[0].path, "b.source.json");
-    assert!(result.issues[0].message.contains("pkg_synth"));
-    assert_issues_hide_absolute_paths(&result.issues, &[&dup_pkg, &library]);
-    assert!(!library.exists());
-
-    let builtin_pkg = root.path().join("builtin-package");
-    std::fs::create_dir(&builtin_pkg).expect("mkdir");
-    write_package_manifest(&builtin_pkg, "synth.source.json", &synth());
-    let result = import_sound_source(&builtin_pkg, &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED"
-            && issue.path == "synth.source.json"
-            && issue.message.contains("synth_8bit")));
-    assert!(!library.exists());
-
-    std::fs::create_dir(&library).expect("mkdir library");
-    write_package_manifest(&library, "installed.source.json", &sf2());
-    let installed_pkg = root.path().join("installed-package");
-    std::fs::create_dir(&installed_pkg).expect("mkdir");
-    write_package_manifest(&installed_pkg, "package.source.json", &sf2());
-    write_package_file(&installed_pkg, "GM_Basic.sf2", b"new");
-    let result = import_sound_source(&installed_pkg, &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED"
-            && issue.path == "package.source.json"
-            && issue.message.contains("sf2_gm_basic")));
-    assert!(!library.join("package.source.json").exists());
-    assert!(!library.join("GM_Basic.sf2").exists());
-
-    // An invalid installed manifest never enters the index and does not block import.
-    let other_root = tempfile::tempdir().expect("temp dir");
-    let other_library = other_root.path().join("sound-sources");
-    std::fs::create_dir(&other_library).expect("mkdir library");
-    write_package_manifest(
-        &other_library,
-        "broken.source.json",
-        &without(sf2(), "license"),
-    );
-    let ok_pkg = other_root.path().join("ok-package");
-    std::fs::create_dir(&ok_pkg).expect("mkdir");
-    write_package_manifest(&ok_pkg, "package.source.json", &sf2());
-    write_package_file(&ok_pkg, "GM_Basic.sf2", b"sf2");
-    let result = import_sound_source(&ok_pkg, &other_library);
-    assert!(result.ok, "issues: {:?}", result.issues);
-    assert!(other_library.join("package.source.json").exists());
-}
-
-#[test]
-fn import_rejects_target_conflicts_without_overwriting_or_partial_copy() {
-    let root = tempfile::tempdir().expect("temp dir");
-    let library = root.path().join("sound-sources");
-    std::fs::create_dir(&library).expect("mkdir");
-
-    write_package_file(&library, "GM_Basic.sf2", b"existing");
-    let file_pkg = root.path().join("file-package");
-    std::fs::create_dir(&file_pkg).expect("mkdir");
-    write_package_manifest(&file_pkg, "example.source.json", &sf2());
-    write_package_file(&file_pkg, "GM_Basic.sf2", b"new");
-    let result = import_sound_source(&file_pkg, &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "GM_Basic.sf2"));
-    assert_eq!(
-        std::fs::read(library.join("GM_Basic.sf2")).expect("read existing"),
-        b"existing"
-    );
-    assert!(!library.join("example.source.json").exists());
-    assert_issues_hide_absolute_paths(&result.issues, &[&file_pkg, &library]);
-
-    let dir_pkg = root.path().join("dir-package");
-    std::fs::create_dir(&dir_pkg).expect("mkdir");
-    let mut nested = sf2();
-    nested["path"] = json!("samples/GM_Basic.sf2");
-    write_package_manifest(&dir_pkg, "nested.source.json", &nested);
-    write_package_file(&dir_pkg, "samples/GM_Basic.sf2", b"new");
-    write_package_file(&library, "samples/keep.txt", b"keep");
-    let result = import_sound_source(&dir_pkg, &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "samples"));
-    assert_eq!(
-        std::fs::read(library.join("samples/keep.txt")).expect("read existing"),
-        b"keep"
-    );
-    assert!(!library.join("nested.source.json").exists());
-    assert!(!library.join("samples/GM_Basic.sf2").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn import_rejects_symlinks_in_package() {
-    use std::os::unix::fs::symlink;
-
-    let package = tempfile::tempdir().expect("package dir");
-    let root = tempfile::tempdir().expect("temp dir");
-    let library = root.path().join("sound-sources");
-    let mut manifest = sf2();
-    manifest["path"] = json!("samples/GM_Basic.sf2");
-    write_package_manifest(package.path(), "example.source.json", &manifest);
-    write_package_file(package.path(), "samples/GM_Basic.sf2", b"sf2");
-    let outside = root.path().join("outside.txt");
-    std::fs::write(&outside, b"outside").expect("write outside");
-    symlink(&outside, package.path().join("link.txt")).expect("create symlink");
-
-    let result = import_sound_source(package.path(), &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "link.txt"));
-    assert_issues_hide_absolute_paths(&result.issues, &[package.path(), &library]);
-    assert!(!library.exists());
-
-    let dir_package = tempfile::tempdir().expect("package dir");
-    write_package_manifest(dir_package.path(), "example.source.json", &manifest);
-    write_package_file(dir_package.path(), "samples/GM_Basic.sf2", b"sf2");
-    symlink(root.path(), dir_package.path().join("linked-dir")).expect("create dir symlink");
-    let result = import_sound_source(dir_package.path(), &library);
-    assert!(!result.ok);
-    assert!(result
-        .issues
-        .iter()
-        .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "linked-dir"));
-    assert!(!library.exists());
-}
-
-#[test]
-fn import_issues_are_sorted_and_use_relative_paths() {
-    let package = tempfile::tempdir().expect("package dir");
-    let library_parent = tempfile::tempdir().expect("library parent");
-    let library = library_parent.path().join("sound-sources");
-
-    write_package_file(package.path(), "b.source.json", b"{ not json");
-    write_package_manifest(package.path(), "a.source.json", &without(sf2(), "license"));
-
-    let result = import_sound_source(package.path(), &library);
-    assert!(!result.ok);
-    let paths: Vec<&str> = result
-        .issues
-        .iter()
-        .map(|issue| issue.path.as_str())
-        .collect();
-    assert_eq!(
-        paths,
-        ["a.source.json", "b.source.json"],
-        "got {:?}",
-        result.issues
-    );
-    assert_issues_hide_absolute_paths(&result.issues, &[package.path(), &library]);
-    assert!(!library.exists());
 }

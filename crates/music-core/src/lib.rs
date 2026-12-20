@@ -9,6 +9,7 @@ mod project;
 mod provider;
 mod save;
 mod sound_source;
+mod sound_source_import;
 mod synth;
 mod validation;
 
@@ -21,11 +22,15 @@ pub use project::{
 pub use provider::{Handle, PresetInfo, ProviderError, SoundSourceProvider};
 pub use save::{save_project_json, write_atomically, SaveError};
 pub use sound_source::{
-    app_sound_sources, builtin_sound_sources, export_blocked_by_license, import_sound_source,
+    app_sound_sources, builtin_sound_sources, export_blocked_by_license,
     unresolved_instrument_warnings, unresolved_instrument_warnings_with_providers,
     validate_project_with_available_sources, validate_project_with_sources, validate_sound_source,
-    ResolvedInstrument, SoundSourceImportResult, SoundSourceIndex, SoundSourcePresetSummary,
-    SoundSourceSummary, BUILTIN_SYNTH_MANIFEST,
+    ResolvedInstrument, SoundSourceIndex, SoundSourcePresetSummary, SoundSourceSummary,
+    BUILTIN_SOURCE_ID, BUILTIN_SYNTH_MANIFEST,
+};
+pub use sound_source_import::{
+    delete_sound_source, import_sound_source, SoundSourceDeleteOutcome, SoundSourceImportConflict,
+    SoundSourceImportOutcome, SoundSourceImportStats,
 };
 pub use synth::BuiltinSynth;
 pub use validation::{validate_document, ValidationIssue, ValidationReport, SCHEMA_JSON};
