@@ -120,7 +120,9 @@ describe("listSoundSources", () => {
           builtin: true,
           type: "synth",
           commercial_use: "allowed",
-          presets: [{ id: "square_lead", name: "Square Lead" }],
+          tags: ["8-bit", "chiptune", "synth", "retro", "electronic"],
+          default_preset: "square_lead",
+          presets: [{ id: "square_lead", name: "Square Lead", tags: ["lead"] }],
         },
       ],
       issues: [],
@@ -147,7 +149,7 @@ describe("listSoundSources", () => {
     });
   });
 
-  it("degrades missing or malformed version/builtin fields on each source", async () => {
+  it("degrades missing or malformed version/builtin/tags/default_preset fields on each source", async () => {
     core.invoke.mockResolvedValue({
       directory: "/data/sound-sources",
       sources: [
@@ -163,6 +165,8 @@ describe("listSoundSources", () => {
           name: "Bad",
           version: 3,
           builtin: "yes",
+          tags: "warm",
+          default_preset: 7,
           type: "sf2",
           commercial_use: "unknown",
           presets: null,
@@ -181,7 +185,12 @@ describe("listSoundSources", () => {
           builtin: false,
           type: "sfz",
           commercial_use: "unknown",
-          presets: [{ id: "a", name: "A" }, { id: "", name: "" }],
+          tags: [],
+          default_preset: "",
+          presets: [
+            { id: "a", name: "A", tags: [] },
+            { id: "", name: "", tags: [] },
+          ],
         },
         {
           id: "bad",
@@ -190,7 +199,52 @@ describe("listSoundSources", () => {
           builtin: false,
           type: "sf2",
           commercial_use: "unknown",
+          tags: [],
+          default_preset: "",
           presets: [],
+        },
+      ],
+      issues: [],
+    });
+  });
+
+  it("keeps tags/default_preset and preset tags from the summary", async () => {
+    core.invoke.mockResolvedValue({
+      directory: "/data/sound-sources",
+      sources: [
+        {
+          id: "sf2_gm_basic",
+          name: "Example GM SoundFont",
+          version: "1.0.0",
+          builtin: false,
+          type: "sf2",
+          commercial_use: "unknown",
+          tags: ["orchestral", "warm"],
+          default_preset: "flute",
+          presets: [
+            { id: "flute", name: "Flute", tags: ["melody", 3] },
+            { id: "piano", name: "Piano", tags: "warm" },
+          ],
+        },
+      ],
+      issues: [],
+    });
+    await expect(listSoundSources()).resolves.toEqual({
+      directory: "/data/sound-sources",
+      sources: [
+        {
+          id: "sf2_gm_basic",
+          name: "Example GM SoundFont",
+          version: "1.0.0",
+          builtin: false,
+          type: "sf2",
+          commercial_use: "unknown",
+          tags: ["orchestral", "warm"],
+          default_preset: "flute",
+          presets: [
+            { id: "flute", name: "Flute", tags: ["melody"] },
+            { id: "piano", name: "Piano", tags: [] },
+          ],
         },
       ],
       issues: [],

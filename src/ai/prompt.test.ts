@@ -205,4 +205,69 @@ describe("buildPrompt", () => {
     example.sections[0].intensity.points = [{ tick: 0, value: 0.5 }];
     expect(validate(example)).toBe(false);
   });
+
+  it("lists only the built-in source and shortlist rules when nothing is selected", () => {
+    const lines = prompt.split("\n");
+    const catalogHeader = lines.indexOf("## Sound source catalog (filtered shortlist)");
+    expect(catalogHeader).toBeGreaterThan(-1);
+    const catalogSection = lines.slice(catalogHeader, lines.indexOf("## Composition guidance")).join("\n");
+    expect(catalogSection).toContain(
+      "filtered shortlist for the current brief, not the full list of installed sound sources or presets",
+    );
+    expect(catalogSection).toContain("only the listed (source_id, preset) pairs");
+    expect(catalogSection).toContain("never invent a source_id or preset");
+    expect(catalogSection).toContain("No optional sound sources are selected");
+    expect(catalogSection).toContain("fallback");
+    expect(catalogSection).toContain(
+      "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead; triangle_bass=Triangle Bass; noise_perc=Noise Percussion",
+    );
+    expect(lines.filter((line) => line.startsWith("- id="))).toHaveLength(1);
+  });
+
+  it("lists selected sources as a filtered shortlist before the built-in fallback", () => {
+    const selected = {
+      id: "sf2_gm_basic",
+      name: "Example GM SoundFont",
+      version: "1.0.0",
+      builtin: false,
+      type: "sf2",
+      commercial_use: "unknown",
+      tags: ["orchestral", "warm"],
+      default_preset: "flute",
+      presets: [
+        { id: "flute", name: "Flute", tags: ["melody"] },
+        { id: "piano", name: "Piano", tags: ["keys"] },
+        { id: "brass", name: "Brass", tags: ["brass"] },
+      ],
+    };
+    const text = buildPrompt({ ...brief, instruments: "flute, piano" }, [selected]);
+    const catalogLines = text.split("\n").filter((line) => line.startsWith("- id="));
+    expect(catalogLines).toEqual([
+      "- id=sf2_gm_basic | name=Example GM SoundFont | type=sf2 | tags=orchestral,warm | default=flute | presets=flute=Flute; piano=Piano",
+      "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead; triangle_bass=Triangle Bass; noise_perc=Noise Percussion",
+    ]);
+    expect(text).not.toContain("brass=Brass");
+    expect(text).not.toContain("other_source");
+    expect(text).not.toContain("guitar=Guitar");
+    expect(text).toContain("user's preferred sources");
+    expect(text).toContain("do not have to use all of them, or any of them");
+    expect(text).toContain("always available as a fallback");
+    const example = exampleFrom(text) as {
+      tracks: { instrument_ref: { source_id: string; preset: string } }[];
+    };
+    expect(example.tracks.map((track) => track.instrument_ref)).toEqual([
+      { source_id: "synth_8bit", preset: "square_lead" },
+      { source_id: "synth_8bit", preset: "triangle_bass" },
+    ]);
+  });
+
+  it("never includes provider settings or secrets", () => {
+    for (const text of [prompt, buildPrompt(brief, [])]) {
+      expect(text).not.toContain("apiKey");
+      expect(text).not.toContain("api_key");
+      expect(text).not.toContain("Authorization");
+      expect(text).not.toContain("Bearer");
+      expect(text).not.toContain("baseUrl");
+    }
+  });
 });

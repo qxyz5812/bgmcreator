@@ -468,6 +468,31 @@ select {
   font-size: 12px;
 }
 
+.ai-sources {
+  border: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.ai-sources legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: #8b98a9;
+}
+
+.ai-sources .ai-checkbox {
+  align-self: start;
+}
+
+.ai-source-tags {
+  margin-left: 6px;
+  color: #8b98a9;
+  font-size: 12px;
+}
+
 .ai-checkbox {
   display: flex !important;
   align-items: center;

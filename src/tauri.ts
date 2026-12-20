@@ -16,7 +16,7 @@ export type ValidationReport = {
   warnings: ValidationIssue[];
 };
 
-export type SoundSourcePresetSummary = { id: string; name: string };
+export type SoundSourcePresetSummary = { id: string; name: string; tags: string[] };
 
 /** One installed source, limited to the fields the panel shows. */
 export type SoundSourceSummary = {
@@ -26,6 +26,8 @@ export type SoundSourceSummary = {
   builtin: boolean;
   type: string;
   commercial_use: string;
+  tags: string[];
+  default_preset: string;
   presets: SoundSourcePresetSummary[];
 };
 
@@ -69,12 +71,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function normalizeTags(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((tag): tag is string => typeof tag === "string")
+    : [];
+}
+
 function normalizeSourceSummary(value: unknown): SoundSourceSummary | null {
   if (!isRecord(value)) return null;
   const presets: SoundSourcePresetSummary[] = Array.isArray(value["presets"])
     ? value["presets"].filter(isRecord).map((preset) => ({
         id: typeof preset["id"] === "string" ? preset["id"] : "",
         name: typeof preset["name"] === "string" ? preset["name"] : "",
+        tags: normalizeTags(preset["tags"]),
       }))
     : [];
   return {
@@ -85,6 +94,8 @@ function normalizeSourceSummary(value: unknown): SoundSourceSummary | null {
     type: typeof value["type"] === "string" ? value["type"] : "",
     commercial_use:
       typeof value["commercial_use"] === "string" ? value["commercial_use"] : "",
+    tags: normalizeTags(value["tags"]),
+    default_preset: typeof value["default_preset"] === "string" ? value["default_preset"] : "",
     presets,
   };
 }

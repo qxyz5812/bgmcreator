@@ -200,6 +200,22 @@ describe("translate", () => {
     }
   });
 
+  it("translates AI Create preferred sound source labels in all three languages", () => {
+    expect(translate("en", "preferredSoundSources")).toBe("Preferred sound sources");
+    expect(translate("zh-Hans", "preferredSoundSources")).toBe("优先音源");
+    expect(translate("zh-Hant", "preferredSoundSources")).toBe("優先音源");
+    expect(translate("en", "preferredSoundSourcesNote")).toContain("does not need to use all");
+    expect(translate("zh-Hans", "preferredSoundSourcesNote")).toBe(
+      "勾选的音源会被优先考虑，AI 不必全部使用。",
+    );
+    expect(translate("zh-Hant", "preferredSoundSourcesNote")).toBe(
+      "勾選的音源會被優先考慮，AI 不必全部使用。",
+    );
+    expect(translate("en", "noOptionalSoundSources")).toContain("only the built-in synth");
+    expect(translate("zh-Hans", "noOptionalSoundSources")).toBe("未找到已导入的音源；仅提供内置音源。");
+    expect(translate("zh-Hant", "noOptionalSoundSources")).toBe("找不到已匯入的音源；僅提供內建音源。");
+  });
+
   it("uses the product subtitle and accurate add-bar copy in all languages", () => {
     expect(translate("zh-Hans", "subtitle")).toBe("AI 辅助 BGM 工作台");
     expect(translate("zh-Hant", "subtitle")).toBe("AI 輔助 BGM 工作台");

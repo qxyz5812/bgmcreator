@@ -661,6 +661,7 @@ export function App() {
           onOpenSettings={() => setActiveTab("settings")}
           onLoad={loadAiProject}
           disabled={exporting || busy}
+          active={activeTab === "ai-create"}
         />
       </div>
 

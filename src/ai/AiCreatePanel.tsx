@@ -3,10 +3,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatMessage, useI18n, type UiMessage } from "../i18n";
 import { parseProject } from "../project";
-import { isTauri, validateJson } from "../tauri";
+import {
+  isTauri,
+  listSoundSources,
+  validateJson,
+  type SoundSourceSummary,
+} from "../tauri";
 import { parseAiProject } from "./parse";
 import { DEFAULT_BRIEF, buildPrompt, type AiBrief } from "./prompt";
 import { requestAiProject, type AiProviderSettings } from "./provider";
+import { retainSelectedSourceIds, selectableSoundSources } from "./sourceCatalog";
 
 type Props = {
   provider: AiProviderSettings;
@@ -15,6 +21,8 @@ type Props = {
   onLoad: (json: string) => void;
   /** True while WAV export runs; loading would race the export's status/manifest. */
   disabled?: boolean;
+  /** True while the AI Create tab is visible; refreshes selectable sources. */
+  active?: boolean;
 };
 
 export function AiCreatePanel({
@@ -22,6 +30,7 @@ export function AiCreatePanel({
   onOpenSettings,
   onLoad,
   disabled = false,
+  active = true,
 }: Props) {
   const { t } = useI18n();
   const [brief, setBrief] = useState<AiBrief>(DEFAULT_BRIEF);
@@ -30,8 +39,14 @@ export function AiCreatePanel({
   const [message, setMessage] = useState<UiMessage | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [sources, setSources] = useState<SoundSourceSummary[]>([]);
+  const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([]);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
-  const prompt = useMemo(() => buildPrompt(brief), [brief]);
+  const chosenSources = useMemo(
+    () => sources.filter((source) => selectedSourceIds.includes(source.id)),
+    [sources, selectedSourceIds],
+  );
+  const prompt = useMemo(() => buildPrompt(brief, chosenSources), [brief, chosenSources]);
   const desktop = isTauri();
   const providerReady =
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
@@ -42,8 +57,35 @@ export function AiCreatePanel({
     fallbackRef.current?.select();
   }, [copyFailed]);
 
+  useEffect(() => {
+    if (!desktop || !active) return;
+    let cancelled = false;
+    listSoundSources()
+      .then((list) => {
+        if (cancelled) return;
+        const available = selectableSoundSources(list.sources);
+        setSources(available);
+        setSelectedSourceIds((previous) => retainSelectedSourceIds(previous, available));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSources([]);
+        setSelectedSourceIds([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [desktop, active]);
+
   function update<K extends keyof AiBrief>(key: K, value: AiBrief[K]) {
     setBrief((previous) => ({ ...previous, [key]: value }));
+  }
+
+  function toggleSource(id: string, checked: boolean) {
+    setSelectedSourceIds((previous) => {
+      if (checked) return previous.includes(id) ? previous : [...previous, id];
+      return previous.filter((item) => item !== id);
+    });
   }
 
   async function copyPrompt() {
@@ -209,6 +251,30 @@ export function AiCreatePanel({
           />
         </label>
       </div>
+
+      {desktop && (
+        <fieldset className="ai-sources">
+          <legend>{t("preferredSoundSources")}</legend>
+          <p className="ai-provider-note">{t("preferredSoundSourcesNote")}</p>
+          {sources.length === 0 ? (
+            <p className="ai-provider-note">{t("noOptionalSoundSources")}</p>
+          ) : (
+            sources.map((source) => (
+              <label key={source.id} className="ai-checkbox">
+                <input
+                  type="checkbox"
+                  checked={selectedSourceIds.includes(source.id)}
+                  onChange={(event) => toggleSource(source.id, event.target.checked)}
+                />
+                {source.name || source.id}
+                {source.tags.length > 0 && (
+                  <span className="ai-source-tags">{source.tags.join(", ")}</span>
+                )}
+              </label>
+            ))
+          )}
+        </fieldset>
+      )}
 
       <div className="ai-actions">
         <button onClick={() => void copyPrompt()}>{t("copyPrompt")}</button>

@@ -1,3 +1,6 @@
+import type { SoundSourceSummary } from "../tauri";
+import { buildSourceCatalog } from "./sourceCatalog";
+
 export type AiBrief = {
   scene: string;
   style: string;
@@ -33,7 +36,10 @@ function textOr(value: string, fallback: string): string {
 }
 
 /** Schema-aware English prompt for asking any LLM for a Music Project JSON. */
-export function buildPrompt(brief: AiBrief): string {
+export function buildPrompt(
+  brief: AiBrief,
+  selectedSources: readonly SoundSourceSummary[] = [],
+): string {
   const bars = Math.round(clamp(brief.bars, 1, 64, DEFAULT_BRIEF.bars));
   const tempo = clamp(brief.tempo, 20, 400, DEFAULT_BRIEF.tempo);
   const lengthTicks = bars * BAR_TICKS;
@@ -42,6 +48,10 @@ export function buildPrompt(brief: AiBrief): string {
     ? `loop: use { "start_tick": 0, "end_tick": ${lengthTicks} } (full-song loop)`
     : "loop: omit the loop field (linear playback)";
   const exampleLoop = brief.loop ? `  "loop": { "start_tick": 0, "end_tick": 3840 },\n` : "";
+  const catalog = buildSourceCatalog(brief, selectedSources);
+  const preferredNote = catalog.hasSelectedSources
+    ? "- The listed sources other than synth_8bit are the user's preferred sources: consider and prefer them when they fit, but you do not have to use all of them, or any of them."
+    : "- No optional sound sources are selected for this request: only the built-in synth_8bit source is provided, so use only its listed presets.";
 
   return `You are a game BGM composer/arranger and also a strict JSON generator.
 
@@ -68,7 +78,7 @@ Task: Using the creative brief below, generate a Music Project JSON that can be 
 - ids are globally unique within the project, pattern [A-Za-z0-9_.-]{1,64}; track, section, chord, etc. ids must not repeat.
 - key = {tonic, mode}: tonic must be one of C / C# / Db / D / D# / Eb / E / F / F# / Gb / G / G# / Ab / A / A# / Bb / B; mode must be one of major / minor / dorian / phrygian / lydian / mixolydian / locrian.
 - Track required fields: id, name, instrument_ref {source_id, preset}, role, notes.
-  - The only guaranteed installed sound source is synth_8bit with presets square_lead, triangle_bass, noise_perc; use instrument_ref from these unless the brief explicitly requires another installed source.
+  - instrument_ref.source_id and instrument_ref.preset must be listed in the Sound source catalog section below; never invent source_id or preset values.
   - role must be one of melody / harmony / bass / rhythm / pad / percussion / other.
   - notes may be empty; each note must have integer pitch 0–127, integer start_tick ≥ 0, integer duration_ticks ≥ 1, integer velocity 1–127; optional articulation (normal/staccato/legato/accent/marcato/tenuto).
   - A note's start_tick + duration_ticks must not exceed length_ticks.
@@ -77,6 +87,13 @@ Task: Using the creative brief below, generate a Music Project JSON that can be 
 - sections are optional; minimal shape {id, name, start_tick, end_tick}; boundaries must be bar-aligned, sorted by start_tick ascending, non-overlapping, and within [0, length_ticks]; type is optional.
 - sections[].intensity, if output, must be { "points": [{ "tick": 0, "value": 0.35 }, { "tick": 1920, "value": 0.55 }] }: at least 2 points, ticks ascending, points inside the section, values 0–1; omit this field if unsure, and never encode intensity as a number (e.g. 0.35).
 - harmony is optional, shape {chords: [{id, symbol, start_tick, duration_ticks}], progressions?: [{id, name, chord_ids}]}; chords must not exceed length_ticks, and all ids must be unique.
+
+## Sound source catalog (filtered shortlist)
+This catalog is a filtered shortlist for the current brief, not the full list of installed sound sources or presets.
+- Use only the listed (source_id, preset) pairs for instrument_ref; never invent a source_id or preset that is not listed.
+${preferredNote}
+- synth_8bit is always available as a fallback: when no other entry fits, use a preset from the synth_8bit catalog line.
+${catalog.lines.join("\n")}
 
 ## Composition guidance
 - Plan sections first: intro / theme / loop / transition / outro, and note the bar range of each section.
