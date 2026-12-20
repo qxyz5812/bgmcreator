@@ -67,6 +67,19 @@ export type SoundSourceDelete = {
   issues: ValidationIssue[];
 };
 
+export type SoundSourceTagsUpdate = {
+  ok: boolean;
+  tags: string[];
+  issues: ValidationIssue[];
+};
+
+export type SoundSourcePreview = {
+  ok: boolean;
+  mime: string;
+  audio_base64: string;
+  issues: ValidationIssue[];
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -184,6 +197,39 @@ export async function deleteSoundSource(sourceId: string): Promise<SoundSourceDe
   return {
     ok: result?.ok === true,
     directory: typeof result?.directory === "string" ? result.directory : "",
+    issues: Array.isArray(result?.issues) ? result.issues : [],
+  };
+}
+
+/** Update top-level tags of one managed source; missing fields degrade to a failed result. */
+export async function updateSoundSourceTags(
+  sourceId: string,
+  tags: string[],
+): Promise<SoundSourceTagsUpdate> {
+  const result = await invoke<Partial<SoundSourceTagsUpdate> | null>(
+    "update_sound_source_tags",
+    { sourceId, tags },
+  );
+  return {
+    ok: result?.ok === true,
+    tags: normalizeTags(result?.tags),
+    issues: Array.isArray(result?.issues) ? result.issues : [],
+  };
+}
+
+/** Render the fixed-melody WAV preview; missing fields degrade to a failed result. */
+export async function previewSoundSource(
+  sourceId: string,
+  preset: string,
+): Promise<SoundSourcePreview> {
+  const result = await invoke<Partial<SoundSourcePreview> | null>("preview_sound_source", {
+    sourceId,
+    preset,
+  });
+  return {
+    ok: result?.ok === true,
+    mime: typeof result?.mime === "string" ? result.mime : "",
+    audio_base64: typeof result?.audio_base64 === "string" ? result.audio_base64 : "",
     issues: Array.isArray(result?.issues) ? result.issues : [],
   };
 }

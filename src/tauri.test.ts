@@ -21,7 +21,9 @@ import {
   listSoundSources,
   openProjectFile,
   pickExportDirectory,
+  previewSoundSource,
   saveProjectFile,
+  updateSoundSourceTags,
   validateJson,
   withJsonExtension,
   writeExportFiles,
@@ -411,6 +413,119 @@ describe("deleteSoundSource", () => {
     await expect(deleteSoundSource("Piano")).resolves.toEqual({
       ok: false,
       directory: "",
+      issues: [],
+    });
+  });
+});
+
+describe("updateSoundSourceTags", () => {
+  it("invokes the update command with sourceId/tags and returns the payload", async () => {
+    const payload = { ok: true, tags: ["warm", "piano"], issues: [] };
+    core.invoke.mockResolvedValue(payload);
+
+    await expect(
+      updateSoundSourceTags("piano", [" Warm ", "piano", "warm"]),
+    ).resolves.toEqual(payload);
+    expect(core.invoke).toHaveBeenCalledWith("update_sound_source_tags", {
+      sourceId: "piano",
+      tags: [" Warm ", "piano", "warm"],
+    });
+  });
+
+  it("passes failure issues through", async () => {
+    const issues = [
+      {
+        code: "E_SOURCE_NOT_FOUND",
+        path: "",
+        message: "sound source 'Ghost' is not installed",
+        hint: "Check the source id.",
+      },
+    ];
+    core.invoke.mockResolvedValue({ ok: false, tags: [], issues });
+
+    await expect(updateSoundSourceTags("Ghost", [])).resolves.toEqual({
+      ok: false,
+      tags: [],
+      issues,
+    });
+  });
+
+  it("degrades missing or malformed fields to a failed empty result", async () => {
+    core.invoke.mockResolvedValue(null);
+    await expect(updateSoundSourceTags("piano", [])).resolves.toEqual({
+      ok: false,
+      tags: [],
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({ ok: "yes", tags: "warm", issues: "nope" });
+    await expect(updateSoundSourceTags("piano", [])).resolves.toEqual({
+      ok: false,
+      tags: [],
+      issues: [],
+    });
+  });
+
+  it("filters malformed tag entries", async () => {
+    core.invoke.mockResolvedValue({ ok: true, tags: ["warm", 3, null], issues: [] });
+    await expect(updateSoundSourceTags("piano", [])).resolves.toEqual({
+      ok: true,
+      tags: ["warm"],
+      issues: [],
+    });
+  });
+});
+
+describe("previewSoundSource", () => {
+  it("invokes the preview command with sourceId/preset and returns the payload", async () => {
+    const payload = {
+      ok: true,
+      mime: "audio/wav",
+      audio_base64: "UklGRg==",
+      issues: [],
+    };
+    core.invoke.mockResolvedValue(payload);
+
+    await expect(previewSoundSource("synth_8bit", "square_lead")).resolves.toEqual(payload);
+    expect(core.invoke).toHaveBeenCalledWith("preview_sound_source", {
+      sourceId: "synth_8bit",
+      preset: "square_lead",
+    });
+  });
+
+  it("passes failure issues through", async () => {
+    const issues = [
+      {
+        code: "E_PRESET_NOT_FOUND",
+        path: "",
+        message: "preset 'x' not found",
+        hint: "Choose a preset listed in the manifest.",
+      },
+    ];
+    core.invoke.mockResolvedValue({ ok: false, mime: "", audio_base64: "", issues });
+
+    await expect(previewSoundSource("synth_8bit", "x")).resolves.toEqual({
+      ok: false,
+      mime: "",
+      audio_base64: "",
+      issues,
+    });
+  });
+
+  it("degrades missing or malformed fields to a failed empty result", async () => {
+    core.invoke.mockResolvedValue(null);
+    await expect(previewSoundSource("synth_8bit", "square_lead")).resolves.toEqual({
+      ok: false,
+      mime: "",
+      audio_base64: "",
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({ ok: "yes", mime: 3, audio_base64: [], issues: "nope" });
+    await expect(previewSoundSource("synth_8bit", "square_lead")).resolves.toEqual({
+      ok: false,
+      mime: "",
+      audio_base64: "",
       issues: [],
     });
   });

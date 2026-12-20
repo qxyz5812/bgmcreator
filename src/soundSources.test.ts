@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { translate } from "./i18n";
-import { comparisonLabel, formatConflictPrompt, formatDeletePrompt } from "./soundSources";
+import {
+  comparisonLabel,
+  formatConflictPrompt,
+  formatDeletePrompt,
+  formatTagInput,
+  initialPreset,
+  parseTagInput,
+  previewDataUrl,
+} from "./soundSources";
 import type { SoundSourceImportConflict } from "./tauri";
 
 const tEn = translate.bind(null, "en");
@@ -53,6 +61,59 @@ describe("formatConflictPrompt", () => {
     expect(text).toContain("现有：版本 （未知），0 个文件，0 字节");
     expect(text).toContain("未知（无法比较）");
     expect(text).toContain("覆盖会替换已有文件夹与 manifest");
+  });
+});
+
+describe("parseTagInput", () => {
+  it("splits on commas, trims and ignores empty segments", () => {
+    expect(parseTagInput("")).toEqual([]);
+    expect(parseTagInput("  , ,")).toEqual([]);
+    expect(parseTagInput("single")).toEqual(["single"]);
+    expect(parseTagInput(" warm, bright , , lo-fi ")).toEqual(["warm", "bright", "lo-fi"]);
+  });
+
+  it("keeps duplicates so the backend can normalize them", () => {
+    expect(parseTagInput("warm, Warm")).toEqual(["warm", "Warm"]);
+  });
+});
+
+describe("formatTagInput", () => {
+  it("joins tags with a comma and space", () => {
+    expect(formatTagInput([])).toBe("");
+    expect(formatTagInput(["warm", "piano"])).toBe("warm, piano");
+  });
+});
+
+describe("initialPreset", () => {
+  const presets = [
+    { id: "noise_perc", name: "Noise Percussion", tags: [] },
+    { id: "square_lead", name: "Square Lead", tags: [] },
+  ];
+
+  it("prefers default_preset when it exists in presets", () => {
+    expect(initialPreset({ default_preset: "square_lead", presets })).toBe("square_lead");
+  });
+
+  it("falls back to the first preset when default is missing or unknown", () => {
+    expect(initialPreset({ default_preset: "", presets })).toBe("noise_perc");
+    expect(initialPreset({ default_preset: "missing", presets })).toBe("noise_perc");
+    expect(initialPreset({ default_preset: "", presets: [] })).toBe("");
+  });
+});
+
+describe("previewDataUrl", () => {
+  it("builds a base64 data URL from the returned mime and payload", () => {
+    expect(previewDataUrl("audio/wav", "UklGRg==")).toBe("data:audio/wav;base64,UklGRg==");
+    expect(previewDataUrl("audio/wav", "AAAA")).toBe("data:audio/wav;base64,AAAA");
+  });
+
+  it("rejects missing or malformed mime and base64 payloads", () => {
+    expect(previewDataUrl("", "UklGRg==")).toBeNull();
+    expect(previewDataUrl("audio/wav;base64,", "UklGRg==")).toBeNull();
+    expect(previewDataUrl("audio", "UklGRg==")).toBeNull();
+    expect(previewDataUrl("audio/wav", "")).toBeNull();
+    expect(previewDataUrl("audio/wav", "not base64!")).toBeNull();
+    expect(previewDataUrl("audio/wav", "abc")).toBeNull();
   });
 });
 

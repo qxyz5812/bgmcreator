@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use music_core::{
-    app_sound_sources, apply_patch, save_project_json, validate_project_with_available_sources,
-    SoundSourceDeleteOutcome, SoundSourceImportConflict, SoundSourceImportOutcome,
-    SoundSourceIndex, SoundSourcePreview, SoundSourceSummary, ValidationIssue, ValidationReport,
-    BUILTIN_SOURCE_ID,
+    app_sound_sources, apply_patch, normalize_sound_source_tags, save_project_json,
+    validate_project_with_available_sources, SoundSourceDeleteOutcome, SoundSourceImportConflict,
+    SoundSourceImportOutcome, SoundSourceIndex, SoundSourcePreview, SoundSourceSummary,
+    SoundSourceTagsUpdate, ValidationIssue, ValidationReport, BUILTIN_SOURCE_ID,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -324,6 +324,52 @@ fn delete_sound_source(source_id: String, app: tauri::AppHandle) -> SoundSourceD
     to_delete_outcome(&directory, result)
 }
 
+fn tags_update_failure(issues: Vec<ValidationIssue>) -> SoundSourceTagsUpdate {
+    SoundSourceTagsUpdate {
+        ok: false,
+        tags: Vec::new(),
+        issues,
+    }
+}
+
+/// In-memory ordering check for `update_sound_source_tags` (contract §10.7): the built-in
+/// source is rejected first, then raw tags are normalized before any directory access.
+fn validate_tags_request(source_id: &str, tags: &[String]) -> Result<(), ValidationIssue> {
+    if source_id == BUILTIN_SOURCE_ID {
+        return Err(ValidationIssue {
+            code: "E_FORMAT_UNSUPPORTED".to_owned(),
+            path: String::new(),
+            message: format!("built-in sound source '{BUILTIN_SOURCE_ID}' tags cannot be modified"),
+            hint: Some(
+                "The built-in sound source is read-only; its tags cannot be edited.".to_owned(),
+            ),
+        });
+    }
+    normalize_sound_source_tags(tags).map(|_| ())
+}
+
+/// Update the top-level `tags` of one managed library source (contract §10.7 v1.3).
+#[tauri::command]
+fn update_sound_source_tags(
+    source_id: String,
+    tags: Vec<String>,
+    app: tauri::AppHandle,
+) -> SoundSourceTagsUpdate {
+    if let Err(issue) = validate_tags_request(&source_id, &tags) {
+        return tags_update_failure(vec![issue]);
+    }
+    let directory = match sound_source_dir(&app) {
+        Ok(dir) => dir,
+        Err(error) => {
+            return tags_update_failure(vec![load_failure_issue(
+                error,
+                "Could not resolve the sound source library directory; no tags were changed.",
+            )])
+        }
+    };
+    music_core::update_sound_source_tags(&source_id, &tags, &directory)
+}
+
 fn preview_task_failure(message: String) -> SoundSourcePreview {
     SoundSourcePreview {
         ok: false,
@@ -374,6 +420,7 @@ pub fn run() {
             list_sound_sources,
             import_sound_source,
             delete_sound_source,
+            update_sound_source_tags,
             preview_sound_source
         ])
         .run(tauri::generate_context!())
@@ -385,7 +432,8 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     use super::executable_sound_source_dir;
     use super::{
-        delete_failure, import_failure, preview_task_failure, to_delete_outcome, to_import_outcome,
+        delete_failure, import_failure, load_failure_issue, preview_task_failure,
+        tags_update_failure, to_delete_outcome, to_import_outcome, validate_tags_request,
         SoundSourceDelete, SoundSourceImport,
     };
     use music_core::{
@@ -570,6 +618,64 @@ mod tests {
             std::path::Path::new("/definitely/not/a/sound-sources"),
         );
         assert!(!outcome.ok);
+        assert!(outcome
+            .issues
+            .iter()
+            .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED"));
+    }
+
+    #[test]
+    fn tags_request_rejects_builtin_before_reading_tags() {
+        let issue = validate_tags_request(BUILTIN_SOURCE_ID, &["warm".to_owned()]).unwrap_err();
+        assert_eq!(issue.code, "E_FORMAT_UNSUPPORTED");
+        assert_eq!(issue.path, "");
+        assert!(issue.message.contains("built-in"));
+        assert!(issue.hint.is_some());
+    }
+
+    #[test]
+    fn tags_request_rejects_too_many_blank_and_long_tags() {
+        let too_many: Vec<String> = (0..11).map(|index| format!("tag{index}")).collect();
+        let issue = validate_tags_request("piano", &too_many).unwrap_err();
+        assert_eq!(issue.code, "E_FORMAT_UNSUPPORTED");
+        assert_eq!(issue.path, "");
+
+        assert_eq!(
+            validate_tags_request("piano", &["  ".to_owned()])
+                .unwrap_err()
+                .code,
+            "E_FORMAT_UNSUPPORTED"
+        );
+        assert_eq!(
+            validate_tags_request("piano", &["x".repeat(41)])
+                .unwrap_err()
+                .code,
+            "E_FORMAT_UNSUPPORTED"
+        );
+        assert!(validate_tags_request("piano", &["warm".to_owned(), "WARM".to_owned()]).is_ok());
+    }
+
+    #[test]
+    fn tags_update_failure_is_an_empty_failed_shape() {
+        let response = tags_update_failure(vec![load_failure_issue(
+            "cannot resolve".to_owned(),
+            "Retry.",
+        )]);
+        assert!(!response.ok);
+        assert!(response.tags.is_empty());
+        assert_eq!(response.issues.len(), 1);
+        assert_eq!(response.issues[0].code, "E_LOAD_FAILED");
+    }
+
+    #[test]
+    fn builtin_tags_update_is_rejected_without_a_library_directory() {
+        let outcome = music_core::update_sound_source_tags(
+            BUILTIN_SOURCE_ID,
+            &["warm".to_owned()],
+            std::path::Path::new("/definitely/not/a/sound-sources"),
+        );
+        assert!(!outcome.ok);
+        assert!(outcome.tags.is_empty());
         assert!(outcome
             .issues
             .iter()

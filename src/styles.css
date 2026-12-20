@@ -200,6 +200,35 @@ th {
   font-size: 14px;
 }
 
+.source-tags,
+.source-actions,
+.source-tags-editor,
+.source-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.source-tags-editor input {
+  min-width: 220px;
+  border: 1px solid #33404f;
+  background: #0d1219;
+  color: inherit;
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.tag-chip {
+  border: 1px solid #33404f;
+  background: #1c2533;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
 .issues .hint {
   color: #8b98a9;
   font-size: 13px;

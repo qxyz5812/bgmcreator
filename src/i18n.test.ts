@@ -200,6 +200,58 @@ describe("translate", () => {
     }
   });
 
+  it("translates preview and tag edit labels in all three languages", () => {
+    expect(translate("en", "preview")).toBe("Preview");
+    expect(translate("en", "stop")).toBe("Stop");
+    expect(translate("en", "previewing")).toBe("Previewing…");
+    expect(translate("en", "edit")).toBe("Edit");
+    expect(translate("en", "save")).toBe("Save");
+    expect(translate("en", "cancel")).toBe("Cancel");
+    expect(translate("en", "saving")).toBe("Saving…");
+    expect(translate("zh-Hans", "preview")).toBe("预览");
+    expect(translate("zh-Hans", "stop")).toBe("停止");
+    expect(translate("zh-Hans", "previewing")).toBe("预览中…");
+    expect(translate("zh-Hans", "edit")).toBe("编辑");
+    expect(translate("zh-Hans", "save")).toBe("保存");
+    expect(translate("zh-Hans", "cancel")).toBe("取消");
+    expect(translate("zh-Hans", "saving")).toBe("保存中…");
+    expect(translate("zh-Hant", "preview")).toBe("預覽");
+    expect(translate("zh-Hant", "stop")).toBe("停止");
+    expect(translate("zh-Hant", "previewing")).toBe("預覽中…");
+    expect(translate("zh-Hant", "edit")).toBe("編輯");
+    expect(translate("zh-Hant", "save")).toBe("儲存");
+    expect(translate("zh-Hant", "cancel")).toBe("取消");
+    expect(translate("zh-Hant", "saving")).toBe("儲存中…");
+
+    expect(translate("en", "soundSourceTagsEmpty")).toBe("No tags");
+    expect(translate("zh-Hans", "soundSourceTagsEmpty")).toBe("无标签");
+    expect(translate("zh-Hant", "soundSourceTagsEmpty")).toBe("無標籤");
+    expect(translate("en", "soundSourcePreviewFailed")).toBe("Preview failed.");
+    expect(translate("zh-Hans", "soundSourcePreviewFailed")).toBe("试听失败。");
+    expect(translate("zh-Hant", "soundSourcePreviewFailed")).toBe("預覽失敗。");
+    expect(translate("en", "soundSourcePreviewError", { error: "boom" })).toBe(
+      "Preview failed: boom",
+    );
+    expect(translate("zh-Hans", "soundSourcePreviewError", { error: "boom" })).toBe(
+      "试听失败：boom",
+    );
+    expect(translate("zh-Hant", "soundSourcePreviewError", { error: "boom" })).toBe(
+      "預覽失敗：boom",
+    );
+    expect(translate("en", "soundSourceTagsSaveFailed")).toBe("Could not save tags.");
+    expect(translate("zh-Hans", "soundSourceTagsSaveFailed")).toBe("标签保存失败。");
+    expect(translate("zh-Hant", "soundSourceTagsSaveFailed")).toBe("標籤儲存失敗。");
+    expect(translate("en", "soundSourceTagsSaveError", { error: "boom" })).toBe(
+      "Could not save tags: boom",
+    );
+    expect(translate("zh-Hans", "soundSourceTagsSaveError", { error: "boom" })).toBe(
+      "标签保存失败：boom",
+    );
+    expect(translate("zh-Hant", "soundSourceTagsSaveError", { error: "boom" })).toBe(
+      "標籤儲存失敗：boom",
+    );
+  });
+
   it("translates AI Create preferred sound source labels in all three languages", () => {
     expect(translate("en", "preferredSoundSources")).toBe("Preferred sound sources");
     expect(translate("zh-Hans", "preferredSoundSources")).toBe("优先音源");
