@@ -64,7 +64,8 @@ pub const BUILTIN_SYNTH_MANIFEST: &str = r#"{
     "channels": 2,
     "effects": []
   },
-  "description": "Square/triangle/noise voices implemented in Rust."
+  "description": "Square/triangle/noise voices implemented in Rust.",
+  "tags": ["8-bit", "chiptune", "synth", "retro", "electronic"]
 }"#;
 
 /// Index containing the built-in sound sources (currently `synth_8bit`, §8.2).
@@ -159,6 +160,8 @@ pub struct SoundSourceSummary {
     #[serde(rename = "type")]
     pub source_type: String,
     pub commercial_use: String,
+    pub tags: Vec<String>,
+    pub default_preset: String,
     pub presets: Vec<SoundSourcePresetSummary>,
 }
 
@@ -167,6 +170,7 @@ pub struct SoundSourceSummary {
 pub struct SoundSourcePresetSummary {
     pub id: String,
     pub name: String,
+    pub tags: Vec<String>,
 }
 
 /// In-memory index of validated SoundSource manifests, keyed by `source_id` (contract §5).
@@ -334,6 +338,7 @@ impl SoundSourceIndex {
                     .map(|(preset_id, preset)| SoundSourcePresetSummary {
                         id: preset_id.clone(),
                         name: preset.name.clone(),
+                        tags: preset.tags.clone(),
                     })
                     .collect();
                 presets.sort_by(|a, b| a.id.cmp(&b.id));
@@ -344,6 +349,8 @@ impl SoundSourceIndex {
                     builtin: source.builtin,
                     source_type: source.source_type.clone(),
                     commercial_use: source.commercial_use.clone(),
+                    tags: source.tags.clone(),
+                    default_preset: source.default_preset.clone(),
                     presets,
                 }
             })
@@ -465,6 +472,8 @@ struct IndexedSource {
     source_type: String,
     license_name: String,
     commercial_use: String,
+    tags: Vec<String>,
+    default_preset: String,
     presets: HashMap<String, IndexedPreset>,
 }
 
@@ -473,6 +482,7 @@ struct IndexedPreset {
     name: String,
     program: Option<u8>,
     bank: Option<u8>,
+    tags: Vec<String>,
 }
 
 impl IndexedSource {
@@ -505,6 +515,12 @@ impl IndexedSource {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let tags = string_list(manifest, "tags");
+        let default_preset = manifest
+            .get("default_preset")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let presets = manifest
             .get("presets")
             .and_then(Value::as_array)
@@ -524,6 +540,7 @@ impl IndexedSource {
                                 name,
                                 program: byte_field(preset, "program"),
                                 bank: byte_field(preset, "bank"),
+                                tags: string_list(preset, "tags"),
                             },
                         ))
                     })
@@ -537,9 +554,26 @@ impl IndexedSource {
             source_type,
             license_name,
             commercial_use,
+            tags,
+            default_preset,
             presets,
         }
     }
+}
+
+/// Read a validated manifest's string array field; missing or non-array yields `[]`.
+fn string_list(value: &Value, key: &str) -> Vec<String> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Read an integral 0–255 field; JSON Schema `integer` also accepts `73.0`.
@@ -754,6 +788,7 @@ impl<'a> Context<'a> {
     }
 
     fn check_invariants(&mut self) {
+        self.check_top_level_tags();
         let Some(presets) = self.root.get("presets").and_then(Value::as_array) else {
             return;
         };
@@ -803,6 +838,41 @@ impl<'a> Context<'a> {
                         "把该声部的默认值改成 presets 中的某个 id，或删掉该条目。",
                     ));
                 }
+            }
+        }
+    }
+
+    /// Top-level `tags` must already be canonical (contract §3): trimmed, unique
+    /// case-insensitively (Unicode lowercase), within schema limits.
+    fn check_top_level_tags(&mut self) {
+        let Some(tags) = self.root.get("tags").and_then(Value::as_array) else {
+            return;
+        };
+        let mut seen: HashSet<String> = HashSet::new();
+        for (index, value) in tags.iter().enumerate() {
+            let Some(tag) = value.as_str() else {
+                continue;
+            };
+            let path = format!("/tags/{index}");
+            if self.schema_failed(&path) {
+                continue;
+            }
+            if tag.trim() != tag {
+                self.errors.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    path,
+                    format!("tag at index {index} has leading or trailing whitespace"),
+                    "tags 必须是规范形式：去掉首尾空白后再写入 manifest。",
+                ));
+                continue;
+            }
+            if !seen.insert(tag.to_lowercase()) {
+                self.errors.push(issue(
+                    "E_FORMAT_UNSUPPORTED",
+                    path,
+                    format!("duplicate tag at index {index} (case-insensitive): '{tag}'"),
+                    "tags 按 Unicode 小写折叠大小写不敏感去重，只保留首次出现的拼写。",
+                ));
             }
         }
     }

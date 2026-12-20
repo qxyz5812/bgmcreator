@@ -29,8 +29,9 @@ pub use sound_source::{
     BUILTIN_SOURCE_ID, BUILTIN_SYNTH_MANIFEST,
 };
 pub use sound_source_import::{
-    delete_sound_source, import_sound_source, SoundSourceDeleteOutcome, SoundSourceImportConflict,
-    SoundSourceImportOutcome, SoundSourceImportStats,
+    delete_sound_source, import_sound_source, normalize_sound_source_tags,
+    update_sound_source_tags, SoundSourceDeleteOutcome, SoundSourceImportConflict,
+    SoundSourceImportOutcome, SoundSourceImportStats, SoundSourceTagsUpdate,
 };
 pub use synth::BuiltinSynth;
 pub use validation::{validate_document, ValidationIssue, ValidationReport, SCHEMA_JSON};

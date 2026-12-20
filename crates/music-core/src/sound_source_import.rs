@@ -206,6 +206,7 @@ pub fn import_sound_source(
             "presets": info.raw.presets,
             "default_preset": default_preset,
             "capabilities": { "polyphony": 64, "channels": 2 },
+            "tags": [],
         });
         let report = validate_sound_source(&manifest);
         if !report.valid {
@@ -430,6 +431,273 @@ pub fn delete_sound_source(source_id: &str, library_dir: &Path) -> SoundSourceDe
         ok: true,
         issues: Vec::new(),
     }
+}
+
+/// Result of updating one managed source's top-level `tags` (contract §10.7 v1.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SoundSourceTagsUpdate {
+    pub ok: bool,
+    pub tags: Vec<String>,
+    pub issues: Vec<ValidationIssue>,
+}
+
+/// Normalize top-level sound source tags (contract §3, §10.7).
+///
+/// Pure validation with no I/O: more than 10 raw entries is rejected before dedupe;
+/// each entry is trimmed and must be 1–40 Unicode characters; entries are deduplicated
+/// case-insensitively (Unicode lowercase) keeping the first trimmed spelling.
+pub fn normalize_sound_source_tags(raw: &[String]) -> Result<Vec<String>, ValidationIssue> {
+    if raw.len() > 10 {
+        return Err(issue(
+            "E_FORMAT_UNSUPPORTED",
+            "",
+            format!("too many tags: {} (at most 10 allowed)", raw.len()),
+            "Provide at most 10 tags; tags are not truncated.",
+        ));
+    }
+    let mut normalized = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for (index, raw_tag) in raw.iter().enumerate() {
+        let trimmed = raw_tag.trim();
+        let length = trimmed.chars().count();
+        if trimmed.is_empty() || length > 40 {
+            return Err(issue(
+                "E_FORMAT_UNSUPPORTED",
+                "",
+                format!("tag at index {index} must be 1-40 characters after trimming"),
+                "Trim each tag and keep it between 1 and 40 Unicode characters.",
+            ));
+        }
+        if seen.insert(trimmed.to_lowercase()) {
+            normalized.push(trimmed.to_owned());
+        }
+    }
+    Ok(normalized)
+}
+
+/// Update the top-level `tags` of one managed library source (contract §10.7 v1.3).
+///
+/// Built-ins are rejected before any directory access; tag input is validated before
+/// reading the library; only managed layout sources are rewritten, atomically, with all
+/// other manifest fields preserved. Never panics on expected failures.
+pub fn update_sound_source_tags(
+    source_id: &str,
+    tags: &[String],
+    library_dir: &Path,
+) -> SoundSourceTagsUpdate {
+    if source_id == BUILTIN_SOURCE_ID {
+        return tags_update_error(vec![issue(
+            "E_FORMAT_UNSUPPORTED",
+            "",
+            format!("built-in sound source '{BUILTIN_SOURCE_ID}' tags cannot be modified"),
+            "The built-in sound source is read-only; its tags cannot be edited.",
+        )]);
+    }
+    let normalized = match normalize_sound_source_tags(tags) {
+        Ok(tags) => tags,
+        Err(issue) => return tags_update_error(vec![issue]),
+    };
+
+    let (manifests, manifest_issues) = read_directory_manifests(library_dir);
+    let load_issues: Issues = manifest_issues
+        .into_iter()
+        .filter(|issue| issue.code == "E_LOAD_FAILED")
+        .map(|mut issue| {
+            issue.hint =
+                Some("Check that the sound source library is readable and retry.".to_owned());
+            issue
+        })
+        .collect();
+    if !load_issues.is_empty() {
+        return tags_update_error(load_issues);
+    }
+
+    let Some((file_name, manifest)) = manifests
+        .into_iter()
+        .find(|(_, manifest)| manifest.get("id").and_then(Value::as_str) == Some(source_id))
+    else {
+        return tags_update_error(vec![issue(
+            "E_SOURCE_NOT_FOUND",
+            "",
+            format!("sound source '{source_id}' is not installed in the sound source library"),
+            "Check the source id or refresh the sound source list and retry.",
+        )]);
+    };
+
+    let Some(folder) = file_name.strip_suffix(".source.json") else {
+        return tags_update_error(vec![update_layout_issue(
+            &file_name,
+            "manifest name is not <folder>.source.json",
+        )]);
+    };
+    if !is_valid_folder_name(folder) {
+        return tags_update_error(vec![update_layout_issue(
+            &file_name,
+            "target folder name is not a single directory name",
+        )]);
+    }
+    let path_value = manifest
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if path_value != folder && !path_value.starts_with(&format!("{folder}/")) {
+        return tags_update_error(vec![update_layout_issue(
+            &file_name,
+            format!("manifest path '{path_value}' is not inside target folder '{folder}'"),
+        )]);
+    }
+
+    let manifest_path = library_dir.join(&file_name);
+    match fs::symlink_metadata(&manifest_path) {
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        Ok(_) => {
+            return tags_update_error(vec![update_layout_issue(
+                &file_name,
+                "manifest is not a regular file (symbolic link or special file)",
+            )]);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return tags_update_error(vec![update_layout_issue(
+                &file_name,
+                "manifest no longer exists",
+            )]);
+        }
+        Err(error) => {
+            return tags_update_error(vec![issue(
+                "E_LOAD_FAILED",
+                file_name.clone(),
+                format!(
+                    "failed to inspect sound source manifest '{file_name}': {}",
+                    io_error_kind(&error)
+                ),
+                "Check that the sound source library is readable and retry.",
+            )]);
+        }
+    }
+    match fs::symlink_metadata(library_dir.join(folder)) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(_) => {
+            return tags_update_error(vec![update_layout_issue(
+                &file_name,
+                "target folder is not a regular directory (or is a symbolic link or special file)",
+            )]);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return tags_update_error(vec![issue(
+                "E_LOAD_FAILED",
+                folder.to_owned(),
+                format!(
+                    "failed to inspect sound source directory '{folder}': {}",
+                    io_error_kind(&error)
+                ),
+                "Check that the sound source library is readable and retry.",
+            )]);
+        }
+    }
+
+    let text = match fs::read_to_string(&manifest_path) {
+        Ok(text) => text,
+        Err(error) => {
+            return tags_update_error(vec![issue(
+                "E_LOAD_FAILED",
+                file_name.clone(),
+                format!(
+                    "failed to read sound source manifest '{file_name}': {}",
+                    io_error_kind(&error)
+                ),
+                "Check that the sound source library is readable and retry; no changes were written.",
+            )]);
+        }
+    };
+    let mut value: Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(error) => {
+            return tags_update_error(vec![issue(
+                "E_LOAD_FAILED",
+                file_name.clone(),
+                format!("sound source manifest '{file_name}' is no longer valid JSON: {error}"),
+                "The manifest changed during the update; no changes were written.",
+            )]);
+        }
+    };
+    let Some(object) = value.as_object_mut() else {
+        return tags_update_error(vec![issue(
+            "E_LOAD_FAILED",
+            file_name.clone(),
+            format!("sound source manifest '{file_name}' is no longer a JSON object"),
+            "The manifest changed during the update; no changes were written.",
+        )]);
+    };
+    object.insert(
+        "tags".to_owned(),
+        Value::Array(normalized.iter().cloned().map(Value::String).collect()),
+    );
+
+    let report = validate_sound_source(&value);
+    if !report.valid {
+        let detail = report
+            .errors
+            .first()
+            .map(|error| error.message.clone())
+            .unwrap_or_else(|| "invalid manifest".to_owned());
+        return tags_update_error(vec![issue(
+            "E_LOAD_FAILED",
+            file_name.clone(),
+            format!("updated manifest '{file_name}' is invalid: {detail}"),
+            "The manifest could not be safely updated; no changes were written.",
+        )]);
+    }
+    let serialized = match serde_json::to_string_pretty(&value) {
+        Ok(text) => text,
+        Err(error) => {
+            return tags_update_error(vec![issue(
+                "E_LOAD_FAILED",
+                file_name.clone(),
+                format!("failed to serialize sound source manifest '{file_name}': {error}"),
+                "The manifest could not be safely updated; no changes were written.",
+            )]);
+        }
+    };
+    if let Err(error) = crate::save::write_atomically(&manifest_path, &serialized) {
+        return tags_update_error(vec![issue(
+            "E_LOAD_FAILED",
+            file_name.clone(),
+            format!(
+                "failed to write sound source manifest '{file_name}': {}",
+                io_error_kind(&error)
+            ),
+            "Check that the sound source library is writable and retry; the original manifest was left unchanged.",
+        )]);
+    }
+
+    SoundSourceTagsUpdate {
+        ok: true,
+        tags: normalized,
+        issues: Vec::new(),
+    }
+}
+
+fn io_error_kind(error: &io::Error) -> String {
+    format!("{:?}", error.kind())
+}
+
+fn tags_update_error(mut issues: Issues) -> SoundSourceTagsUpdate {
+    issues.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.message.cmp(&b.message)));
+    SoundSourceTagsUpdate {
+        ok: false,
+        tags: Vec::new(),
+        issues,
+    }
+}
+
+fn update_layout_issue(path: &str, reason: impl Into<String>) -> ValidationIssue {
+    issue(
+        "E_FORMAT_UNSUPPORTED",
+        path.to_owned(),
+        format!("cannot update sound source tags: {}", reason.into()),
+        "Only managed library sources (<folder>/ plus <folder>.source.json) can be updated; fix the layout manually.",
+    )
 }
 
 fn delete_error(mut issues: Issues) -> SoundSourceDeleteOutcome {

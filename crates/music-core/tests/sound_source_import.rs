@@ -49,6 +49,7 @@ fn assert_generated_manifest_valid(library: &Path, folder: &str) -> Value {
     let manifest = manifest_in(library, folder);
     let report = validate_sound_source(&manifest);
     assert!(report.valid, "errors: {:?}", report.errors);
+    assert_eq!(manifest["tags"], json!([]));
     manifest
 }
 
@@ -1117,18 +1118,16 @@ fn conflict_comparison_edge_cases_and_partial_targets() {
 fn overwrite_replaces_target_reuses_valid_id_and_updates_version() {
     let root = tempfile::tempdir().expect("temp dir");
     let library = root.path().join("sound-sources");
-    install_existing(
-        &library,
+    let mut old_manifest = existing_manifest(
+        "legacy_piano",
+        "Old Piano",
+        "1.9",
         "Piano 1.10",
-        &existing_manifest(
-            "legacy_piano",
-            "Old Piano",
-            "1.9",
-            "Piano 1.10",
-            "sfz",
-            "Piano 1.10/old.sfz",
-        ),
+        "sfz",
+        "Piano 1.10/old.sfz",
     );
+    old_manifest["tags"] = json!(["old_tag", "Legacy"]);
+    install_existing(&library, "Piano 1.10", &old_manifest);
     write_file(&library.join("Piano 1.10"), "old.sfz", b"old");
     let incoming = root.path().join("Piano 1.10");
     write_file(&incoming, "inst.sfz", b"new");

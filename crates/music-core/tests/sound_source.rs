@@ -940,6 +940,14 @@ fn app_sound_sources_merges_directory_after_builtins() {
         .expect("directory sf2 source is summarized");
     assert_eq!(sf2_summary.version, "1.0.0");
     assert!(!sf2_summary.builtin);
+    assert_eq!(sf2_summary.tags, Vec::<String>::new());
+    assert_eq!(sf2_summary.default_preset, "flute");
+    assert_eq!(sf2_summary.presets[0].id, "acoustic_bass");
+    assert_eq!(sf2_summary.presets[0].tags, ["bass"]);
+    assert_eq!(sf2_summary.presets[1].id, "flute");
+    assert_eq!(sf2_summary.presets[1].tags, ["melody"]);
+    assert_eq!(sf2_summary.presets[2].id, "string_ensemble");
+    assert_eq!(sf2_summary.presets[2].tags, ["pad"]);
 
     let synth = summaries
         .iter()
@@ -950,12 +958,20 @@ fn app_sound_sources_merges_directory_after_builtins() {
     assert!(synth.builtin);
     assert_eq!(synth.source_type, "synth");
     assert_eq!(synth.commercial_use, "allowed");
+    assert_eq!(
+        synth.tags,
+        ["8-bit", "chiptune", "synth", "retro", "electronic"]
+    );
+    assert_eq!(synth.default_preset, "square_lead");
     let preset_ids: Vec<&str> = synth
         .presets
         .iter()
         .map(|preset| preset.id.as_str())
         .collect();
     assert_eq!(preset_ids, ["noise_perc", "square_lead", "triangle_bass"]);
+    assert_eq!(synth.presets[0].tags, ["percussion"]);
+    assert_eq!(synth.presets[1].tags, ["lead"]);
+    assert_eq!(synth.presets[2].tags, ["bass"]);
 
     // Serialized summary carries no manifest content beyond the allowed fields.
     let json = serde_json::to_value(&summaries).expect("summaries serialize");
@@ -967,6 +983,8 @@ fn app_sound_sources_merges_directory_after_builtins() {
         "builtin",
         "type",
         "commercial_use",
+        "tags",
+        "default_preset",
         "presets",
     ] {
         assert!(
@@ -976,7 +994,15 @@ fn app_sound_sources_merges_directory_after_builtins() {
     }
     assert_eq!(synth_json["version"], json!("0.1.0"));
     assert_eq!(synth_json["builtin"], json!(true));
+    assert_eq!(
+        synth_json["tags"],
+        json!(["8-bit", "chiptune", "synth", "retro", "electronic"])
+    );
+    assert_eq!(synth_json["default_preset"], json!("square_lead"));
+    assert_eq!(synth_json["presets"][1]["tags"], json!(["lead"]));
     assert_eq!(json[0]["builtin"], json!(false));
+    assert_eq!(json[0]["tags"], json!([]));
+    assert_eq!(json[0]["default_preset"], json!("flute"));
     assert!(synth_json.get("path").is_none());
     assert!(synth_json.get("license").is_none());
 }
@@ -1034,4 +1060,139 @@ fn app_sound_sources_reports_bad_directory_files_and_keeps_builtins() {
     assert_eq!(issues[0].code, "E_FORMAT_UNSUPPORTED");
     assert!(issues[0].message.contains("broken.source.json"));
     assert!(index.resolve("synth_8bit", "square_lead").is_ok());
+}
+
+#[test]
+fn top_level_tags_missing_empty_and_canonical_are_valid() {
+    let base = sf2();
+    assert!(validate_sound_source(&base).valid);
+
+    let mut manifest = sf2();
+    manifest["tags"] = json!([]);
+    assert!(validate_sound_source(&manifest).valid);
+
+    manifest["tags"] = json!(["piano", "warm", "8-bit", "lo-fi", "Ä"]);
+    let report = validate_sound_source(&manifest);
+    assert!(report.valid, "errors: {:?}", report.errors);
+
+    // Exactly 40 Unicode characters is allowed per tag.
+    manifest["tags"] = json!(["é".repeat(40), "a".repeat(40)]);
+    let report = validate_sound_source(&manifest);
+    assert!(report.valid, "errors: {:?}", report.errors);
+}
+
+#[test]
+fn top_level_tags_reject_whitespace_and_case_insensitive_duplicates() {
+    let cases = [
+        (json!([" lead"]), "/tags/0"),
+        (json!(["lead "]), "/tags/0"),
+        (json!(["\tlead"]), "/tags/0"),
+        (json!(["   "]), "/tags/0"),
+        (json!(["Lead", "lead"]), "/tags/1"),
+        (json!(["a", "b", "A"]), "/tags/2"),
+        (json!(["Ä", "ä"]), "/tags/1"),
+    ];
+    for (tags, path) in cases {
+        let mut manifest = sf2();
+        manifest["tags"] = tags.clone();
+        assert_error_at(&manifest, "E_FORMAT_UNSUPPORTED", path);
+    }
+}
+
+#[test]
+fn top_level_tags_enforce_schema_limits_and_types() {
+    let mut manifest = sf2();
+    manifest["tags"] = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"]);
+    let report = validate_sound_source(&manifest);
+    assert_error(&report, "E_FORMAT_UNSUPPORTED");
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.path.starts_with("/tags")),
+        "got {:?}",
+        report.errors
+    );
+
+    let mut manifest = sf2();
+    manifest["tags"] = json!(["a".repeat(41)]);
+    assert_error_at(&manifest, "E_FORMAT_UNSUPPORTED", "/tags/0");
+
+    let mut manifest = sf2();
+    manifest["tags"] = json!(["é".repeat(41)]);
+    assert_error_at(&manifest, "E_FORMAT_UNSUPPORTED", "/tags/0");
+
+    let mut manifest = sf2();
+    manifest["tags"] = json!(["ok", 3]);
+    assert_error_at(&manifest, "E_FORMAT_UNSUPPORTED", "/tags/1");
+
+    let mut manifest = sf2();
+    manifest["tags"] = json!("piano");
+    assert_error_at(&manifest, "E_FORMAT_UNSUPPORTED", "/tags");
+
+    // Empty tag string is rejected by the schema.
+    let mut manifest = sf2();
+    manifest["tags"] = json!([""]);
+    assert_error_at(&manifest, "E_FORMAT_UNSUPPORTED", "/tags/0");
+}
+
+#[test]
+fn preset_level_tags_keep_their_existing_behavior() {
+    let mut manifest = sf2();
+    manifest["presets"][0]["tags"] = json!(["  lead  ", "Lead", "lead"]);
+    let report = validate_sound_source(&manifest);
+    assert!(report.valid, "errors: {:?}", report.errors);
+}
+
+#[test]
+fn summaries_fall_back_when_tags_default_preset_or_preset_tags_are_missing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut manifest = sf2();
+    manifest
+        .as_object_mut()
+        .expect("manifest object")
+        .remove("default_preset");
+    for preset in manifest["presets"].as_array_mut().expect("presets array") {
+        preset
+            .as_object_mut()
+            .expect("preset object")
+            .remove("tags");
+    }
+    write_source(dir.path(), "bare.source.json", &manifest);
+
+    let (index, issues) = SoundSourceIndex::from_directory(dir.path());
+    assert!(issues.is_empty(), "got {issues:?}");
+    let summaries = index.summaries();
+    let summary = summaries
+        .iter()
+        .find(|summary| summary.id == "sf2_gm_basic")
+        .expect("source summarized");
+    assert_eq!(summary.tags, Vec::<String>::new());
+    assert_eq!(summary.default_preset, "");
+    assert!(summary.presets.iter().all(|preset| preset.tags.is_empty()));
+    // Preset ordering stays id-sorted even when default_preset is missing.
+    let preset_ids: Vec<&str> = summary
+        .presets
+        .iter()
+        .map(|preset| preset.id.as_str())
+        .collect();
+    assert_eq!(preset_ids, ["acoustic_bass", "flute", "string_ensemble"]);
+}
+
+#[test]
+fn summaries_expose_manifest_top_level_tags_in_manifest_order() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut manifest = sf2();
+    manifest["tags"] = json!(["orchestral", "warm", "8-bit"]);
+    write_source(dir.path(), "tagged.source.json", &manifest);
+
+    let (index, issues) = SoundSourceIndex::from_directory(dir.path());
+    assert!(issues.is_empty(), "got {issues:?}");
+    let summaries = index.summaries();
+    let summary = summaries
+        .iter()
+        .find(|summary| summary.id == "sf2_gm_basic")
+        .expect("source summarized");
+    assert_eq!(summary.tags, ["orchestral", "warm", "8-bit"]);
+    assert_eq!(summary.default_preset, "flute");
 }
