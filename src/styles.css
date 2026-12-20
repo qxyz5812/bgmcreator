@@ -203,12 +203,19 @@ th {
 .source-tags,
 .source-actions,
 .source-tags-editor,
-.source-preview {
+.source-preview,
+.source-tag-suggestions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 6px;
+}
+
+.source-tag-suggestions button {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
 }
 
 .source-tags-editor input {

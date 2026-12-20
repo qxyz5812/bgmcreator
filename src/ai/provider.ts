@@ -466,7 +466,10 @@ export async function requestAiProject(
   try {
     body = JSON.parse(responseText);
   } catch {
-    const detail = redactAndTruncate(settings, responseText);
+    const detail =
+      responseText.trim() === ""
+        ? "(empty response body)"
+        : redactAndTruncate(settings, responseText);
     throw new Error(
       redactSecrets(settings, `Provider returned non-JSON response: ${detail}`),
     );

@@ -128,17 +128,22 @@ export function retainSelectedSourceIds(
   return [...new Set(selectedIds)].filter((id) => available.has(id));
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function isAsciiAlnum(char: string | undefined): boolean {
+  return char !== undefined && /[A-Za-z0-9]/.test(char);
 }
 
+/** Manual boundary scan: older WebKit lacks regex lookbehind. */
 function termMatches(term: string, briefText: string): boolean {
   if (term === "") return false;
   if (ASCII_ONLY.test(term)) {
-    const pattern = new RegExp(
-      `(?<![A-Za-z0-9])${escapeRegExp(term)}(?![A-Za-z0-9])`,
-    );
-    return pattern.test(briefText);
+    let index = briefText.indexOf(term);
+    while (index !== -1) {
+      const before = index > 0 ? briefText[index - 1] : undefined;
+      const after = briefText[index + term.length];
+      if (!isAsciiAlnum(before) && !isAsciiAlnum(after)) return true;
+      index = briefText.indexOf(term, index + 1);
+    }
+    return false;
   }
   return briefText.includes(term);
 }

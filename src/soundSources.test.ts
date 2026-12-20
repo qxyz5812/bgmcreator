@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { translate } from "./i18n";
 import {
+  TAG_SUGGESTIONS,
+  addTagToInput,
   comparisonLabel,
   formatConflictPrompt,
   formatDeletePrompt,
@@ -84,6 +86,48 @@ describe("formatTagInput", () => {
   });
 });
 
+describe("addTagToInput", () => {
+  it("appends suggestions without adding a leading separator to an empty draft", () => {
+    expect(addTagToInput("", "piano")).toBe("piano");
+    expect(addTagToInput("   ", "piano")).toBe("piano");
+    expect(addTagToInput(" , ", "piano")).toBe("piano");
+  });
+
+  it("appends to existing tags and cleans a trailing separator", () => {
+    expect(addTagToInput("warm", "piano")).toBe("warm, piano");
+    expect(addTagToInput("warm, ", "piano")).toBe("warm, piano");
+    expect(addTagToInput("warm, bright,", "piano")).toBe("warm, bright, piano");
+  });
+
+  it("does not duplicate an existing tag case-insensitively", () => {
+    expect(addTagToInput("warm, Piano", "piano")).toBe("warm, Piano");
+    expect(addTagToInput("warm, bright", "WARM")).toBe("warm, bright");
+  });
+
+  it("offers the canonical English suggestion tags", () => {
+    expect(TAG_SUGGESTIONS).toEqual([
+      "piano",
+      "strings",
+      "brass",
+      "woodwind",
+      "synth",
+      "drums",
+      "bass",
+      "pad",
+      "lead",
+      "warm",
+      "bright",
+      "soft",
+      "dark",
+      "orchestral",
+      "chiptune",
+      "ambient",
+      "jazz",
+      "cinematic",
+    ]);
+  });
+});
+
 describe("initialPreset", () => {
   const presets = [
     { id: "noise_perc", name: "Noise Percussion", tags: [] },
@@ -102,15 +146,21 @@ describe("initialPreset", () => {
 });
 
 describe("previewDataUrl", () => {
-  it("builds a base64 data URL from the returned mime and payload", () => {
+  it("builds a base64 data URL from the returned wav mime and payload", () => {
     expect(previewDataUrl("audio/wav", "UklGRg==")).toBe("data:audio/wav;base64,UklGRg==");
     expect(previewDataUrl("audio/wav", "AAAA")).toBe("data:audio/wav;base64,AAAA");
+    expect(previewDataUrl("  Audio/WAV ", "UklGRg==")).toBe(
+      "data:audio/wav;base64,UklGRg==",
+    );
   });
 
   it("rejects missing or malformed mime and base64 payloads", () => {
     expect(previewDataUrl("", "UklGRg==")).toBeNull();
+    expect(previewDataUrl("   ", "UklGRg==")).toBeNull();
     expect(previewDataUrl("audio/wav;base64,", "UklGRg==")).toBeNull();
     expect(previewDataUrl("audio", "UklGRg==")).toBeNull();
+    expect(previewDataUrl("audio/mpeg", "UklGRg==")).toBeNull();
+    expect(previewDataUrl("audio/ogg", "UklGRg==")).toBeNull();
     expect(previewDataUrl("audio/wav", "")).toBeNull();
     expect(previewDataUrl("audio/wav", "not base64!")).toBeNull();
     expect(previewDataUrl("audio/wav", "abc")).toBeNull();

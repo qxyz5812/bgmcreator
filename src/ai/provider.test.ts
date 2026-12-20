@@ -1011,6 +1011,16 @@ describe("requestAiProject", () => {
     );
   });
 
+  it("uses a placeholder detail when an empty or whitespace 2xx body is not JSON", async () => {
+    for (const body of ["", "   \n\t "]) {
+      const fetchImpl = async () => new Response(body, { status: 200 });
+      const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
+      expect(error.message).toBe(
+        "Provider returned non-JSON response: (empty response body)",
+      );
+    }
+  });
+
   it("rejects a response without choices", async () => {
     const fetchImpl = async () => new Response(JSON.stringify({}), { status: 200 });
     await expect(requestAiProject(settings, "p", fetchImpl)).rejects.toThrow(

@@ -62,6 +62,37 @@ export function formatTagInput(tags: string[]): string {
   return tags.join(", ");
 }
 
+/** Canonical English tags offered as shortcuts while editing source tags. */
+export const TAG_SUGGESTIONS: readonly string[] = [
+  "piano",
+  "strings",
+  "brass",
+  "woodwind",
+  "synth",
+  "drums",
+  "bass",
+  "pad",
+  "lead",
+  "warm",
+  "bright",
+  "soft",
+  "dark",
+  "orchestral",
+  "chiptune",
+  "ambient",
+  "jazz",
+  "cinematic",
+];
+
+/** Append one suggestion to the comma-separated draft unless already present. */
+export function addTagToInput(input: string, tag: string): string {
+  const next = tag.trim();
+  if (next === "") return input;
+  const existing = parseTagInput(input);
+  if (existing.some((item) => item.toLowerCase() === next.toLowerCase())) return input;
+  return formatTagInput([...existing, next]);
+}
+
 /** Preset selected initially: `default_preset` when listed, else the first preset, else "". */
 export function initialPreset(
   source: Pick<SoundSourceSummary, "default_preset" | "presets">,
@@ -75,14 +106,14 @@ export function initialPreset(
   return source.presets[0]?.id ?? "";
 }
 
-const MIME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.+-]*\/[A-Za-z0-9][A-Za-z0-9.+-]*$/;
+const PREVIEW_MIME = "audio/wav";
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** Data URL for a successful preview, or null when the mime/base64 payload is unusable. */
 export function previewDataUrl(mime: string, audioBase64: string): string | null {
-  if (!MIME_PATTERN.test(mime)) return null;
+  if (mime.trim().toLowerCase() !== PREVIEW_MIME) return null;
   if (audioBase64.length % 4 !== 0 || !BASE64_PATTERN.test(audioBase64)) return null;
-  return `data:${mime};base64,${audioBase64}`;
+  return `data:${PREVIEW_MIME};base64,${audioBase64}`;
 }
 
 /** Confirmation text for deleting a managed source and its project fallback (contract §10.5). */

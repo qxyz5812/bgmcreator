@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { formatMessage, useI18n, type Translate, type UiMessage } from "./i18n";
 import {
+  TAG_SUGGESTIONS,
+  addTagToInput,
   formatConflictPrompt,
   formatDeletePrompt,
   formatTagInput,
@@ -175,6 +177,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   async function importSource(kind: ImportKind) {
     if (importing || deleting) return;
     stopPreview();
+    discardEdit();
     setImportingKind(kind);
     try {
       const selected =
@@ -186,7 +189,6 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
             })
           : await open({ directory: true, multiple: false });
       if (selected === null) return;
-      discardEdit();
       const result = await importSoundSource(selected, false);
       await handleImportOutcome(selected, result, true);
     } catch (error) {
@@ -203,15 +205,15 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   async function deleteSource(source: SoundSourceSummary) {
     if (importing || deleting) return;
     stopPreview();
-    const affected = tracks.filter((track) => track.sourceId === source.id);
-    const confirmed = await ask(formatDeletePrompt(source, affected, t), {
-      title: t("soundSourcesDeleteTitle"),
-      kind: "warning",
-    });
-    if (!confirmed) return;
     discardEdit();
+    const affected = tracks.filter((track) => track.sourceId === source.id);
     setDeletingId(source.id);
     try {
+      const confirmed = await ask(formatDeletePrompt(source, affected, t), {
+        title: t("soundSourcesDeleteTitle"),
+        kind: "warning",
+      });
+      if (!confirmed) return;
       const result = await deleteSoundSource(source.id);
       if (result.ok) {
         if (affected.length > 0) onFallbackSource?.(source.id);
@@ -353,6 +355,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
     return () => {
       previewTokenRef.current += 1;
       releaseAudio();
+      discardEdit();
     };
   }, []);
 
@@ -462,29 +465,46 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                       </div>
                     )}
                     {!source.builtin && editing && (
-                      <div className="source-tags-editor">
-                        <input
-                          type="text"
-                          value={editDraft}
-                          onChange={(event) => setEditDraft(event.target.value)}
-                          disabled={controlsDisabled || saving}
-                          aria-label={t("soundSourceTagsInputLabel")}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void saveTags(source)}
-                          disabled={controlsDisabled || saving}
-                        >
-                          {saving ? t("saving") : t("save")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={discardEdit}
-                          disabled={controlsDisabled || saving}
-                        >
-                          {t("cancel")}
-                        </button>
-                      </div>
+                      <>
+                        <div className="source-tags-editor">
+                          <input
+                            type="text"
+                            value={editDraft}
+                            onChange={(event) => setEditDraft(event.target.value)}
+                            disabled={controlsDisabled || saving}
+                            aria-label={t("soundSourceTagsInputLabel")}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void saveTags(source)}
+                            disabled={controlsDisabled || saving}
+                          >
+                            {saving ? t("saving") : t("save")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={discardEdit}
+                            disabled={controlsDisabled || saving}
+                          >
+                            {t("cancel")}
+                          </button>
+                        </div>
+                        <div className="source-tag-suggestions">
+                          <span className="muted">{t("tagSuggestions")}</span>
+                          {TAG_SUGGESTIONS.map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() =>
+                                setEditDraft((current) => addTagToInput(current, tag))
+                              }
+                              disabled={controlsDisabled || saving}
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                        </div>
+                      </>
                     )}
                     {tagsFailureHere && (
                       <>

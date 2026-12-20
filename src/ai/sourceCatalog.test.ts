@@ -300,6 +300,111 @@ describe("sourceCatalog", () => {
     );
   });
 
+  it("caps matched presets at 16 when there is no default preset", () => {
+    const presets: SoundSourcePresetSummary[] = [];
+    for (let index = 0; index < 20; index += 1) {
+      const id = `hit_${String(index).padStart(2, "0")}`;
+      presets.push(preset(id, id, ["piano"]));
+    }
+    const line = buildSourceCatalog({ ...brief, instruments: "piano" }, [
+      source("no_default", presets),
+    ]).lines[0];
+    const listed = line.split("presets=")[1].split("; ");
+    expect(line).toContain("default=-");
+    expect(listed).toHaveLength(MAX_PRESETS_PER_SOURCE);
+    expect(listed[0]).toBe("hit_00=hit_00");
+    expect(listed[15]).toBe("hit_15=hit_15");
+  });
+
+  it("shows default=- when default_preset is missing from presets", () => {
+    const src = source(
+      "missing_default",
+      [preset("zz"), preset("flute", "Flute"), preset("piano", "Piano")],
+      { default_preset: "does_not_exist" },
+    );
+    const matched = buildSourceCatalog({ ...brief, instruments: "flute" }, [src]).lines[0];
+    expect(matched).toBe(
+      "- id=missing_default | name=missing_default | type=sf2 | tags=- | default=- | presets=flute=Flute",
+    );
+    const unmatched = buildSourceCatalog({ ...brief, instruments: "nothing" }, [src]).lines[0];
+    expect(unmatched).toBe(
+      "- id=missing_default | name=missing_default | type=sf2 | tags=- | default=- | presets=flute=Flute; piano=Piano; zz=zz",
+    );
+  });
+
+  it("matches uppercase brief text and tags case-insensitively", () => {
+    const src = source(
+      "case",
+      [
+        preset("zz_default"),
+        preset("tagged", "Tagged", ["PIANO"]),
+        preset("named", "WARM Pad"),
+      ],
+      { default_preset: "zz_default" },
+    );
+    const line = buildSourceCatalog(
+      { ...brief, instruments: "PIANO, Warm" },
+      [src],
+    ).lines[0];
+    expect(line).toContain("presets=zz_default=zz_default; named=WARM Pad; tagged=Tagged");
+  });
+
+  it("splits preset ids on hyphen and dot into keywords", () => {
+    const src = source(
+      "split",
+      [preset("zz_default"), preset("grand-piano", "Grand"), preset("soft.pad", "Soft")],
+      { default_preset: "zz_default" },
+    );
+    const line = buildSourceCatalog(
+      { ...brief, instruments: "piano pad" },
+      [src],
+    ).lines[0];
+    expect(line).toContain(
+      "presets=zz_default=zz_default; grand-piano=Grand; soft.pad=Soft",
+    );
+  });
+
+  it("deduplicates selected sources by id and keeps them sorted", () => {
+    const first = source("dup", [preset("a", "A")], { default_preset: "a", name: "First" });
+    const second = source("dup", [preset("b", "B")], { default_preset: "b", name: "Second" });
+    const alpha = source("alpha", [preset("c", "C")], { default_preset: "c" });
+    const orderA = buildSourceCatalog(brief, [first, second, alpha]);
+    const orderB = buildSourceCatalog(brief, [second, first, alpha]);
+    expect(orderA.lines).toHaveLength(3);
+    expect(orderB.lines).toHaveLength(3);
+    expect(orderA.lines.map((line) => line.split(" | ")[0])).toEqual([
+      "- id=alpha",
+      "- id=dup",
+      "- id=synth_8bit",
+    ]);
+    expect(orderB.lines.map((line) => line.split(" | ")[0])).toEqual([
+      "- id=alpha",
+      "- id=dup",
+      "- id=synth_8bit",
+    ]);
+    expect(orderA.lines[1]).toContain("name=First");
+    expect(orderB.lines[1]).toContain("name=Second");
+  });
+
+  it("stays within about 4 KB for maximum-length manifest fields", () => {
+    const longId = `src_${"x".repeat(60)}`;
+    const longTags = Array.from({ length: 10 }, (_, index) => `tag${index}_${"t".repeat(35)}`);
+    const presets = Array.from({ length: 16 }, (_, index) => {
+      const id = `p${String(index).padStart(2, "0")}_${"p".repeat(64)}`.slice(0, 64);
+      return preset(id, "P".repeat(120), ["piano"]);
+    });
+    const src = source(longId, presets, {
+      name: "N".repeat(120),
+      type: "wav-folder",
+      tags: longTags,
+      default_preset: presets[0].id,
+    });
+    const line = buildSourceCatalog({ ...brief, instruments: "piano" }, [src]).lines[0];
+    expect(line).toContain(`id=${longId}`);
+    expect(line.split("presets=")[1].split("; ")).toHaveLength(MAX_PRESETS_PER_SOURCE);
+    expect(line.length).toBeLessThanOrEqual(4 * 1024);
+  });
+
   it("lists an empty-preset source without crashing", () => {
     const src = source("empty", [], { default_preset: "missing" });
     const line = buildSourceCatalog(brief, [src]).lines[0];

@@ -40,6 +40,8 @@ export function AiCreatePanel({
   const [copyFailed, setCopyFailed] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [sources, setSources] = useState<SoundSourceSummary[]>([]);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([]);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const chosenSources = useMemo(
@@ -60,20 +62,27 @@ export function AiCreatePanel({
   useEffect(() => {
     if (!desktop || !active) return;
     let cancelled = false;
+    setSourcesLoading(true);
     listSoundSources()
       .then((list) => {
         if (cancelled) return;
         const available = selectableSoundSources(list.sources);
         setSources(available);
         setSelectedSourceIds((previous) => retainSelectedSourceIds(previous, available));
+        setSourcesLoading(false);
+        setSourcesLoaded(true);
       })
       .catch(() => {
         if (cancelled) return;
         setSources([]);
         setSelectedSourceIds([]);
+        setSourcesLoading(false);
+        setSourcesLoaded(true);
       });
     return () => {
       cancelled = true;
+      setSourcesLoading(false);
+      setSourcesLoaded(false);
     };
   }, [desktop, active]);
 
@@ -256,7 +265,9 @@ export function AiCreatePanel({
         <fieldset className="ai-sources">
           <legend>{t("preferredSoundSources")}</legend>
           <p className="ai-provider-note">{t("preferredSoundSourcesNote")}</p>
-          {sources.length === 0 ? (
+          {sourcesLoading || !sourcesLoaded ? (
+            <p className="ai-provider-note">{t("soundSourcesLoading")}</p>
+          ) : sources.length === 0 ? (
             <p className="ai-provider-note">{t("noOptionalSoundSources")}</p>
           ) : (
             sources.map((source) => (

@@ -208,16 +208,16 @@ describe("translate", () => {
     expect(translate("en", "save")).toBe("Save");
     expect(translate("en", "cancel")).toBe("Cancel");
     expect(translate("en", "saving")).toBe("Saving…");
-    expect(translate("zh-Hans", "preview")).toBe("预览");
+    expect(translate("zh-Hans", "preview")).toBe("试听");
     expect(translate("zh-Hans", "stop")).toBe("停止");
-    expect(translate("zh-Hans", "previewing")).toBe("预览中…");
+    expect(translate("zh-Hans", "previewing")).toBe("试听中…");
     expect(translate("zh-Hans", "edit")).toBe("编辑");
     expect(translate("zh-Hans", "save")).toBe("保存");
     expect(translate("zh-Hans", "cancel")).toBe("取消");
     expect(translate("zh-Hans", "saving")).toBe("保存中…");
-    expect(translate("zh-Hant", "preview")).toBe("預覽");
+    expect(translate("zh-Hant", "preview")).toBe("試聽");
     expect(translate("zh-Hant", "stop")).toBe("停止");
-    expect(translate("zh-Hant", "previewing")).toBe("預覽中…");
+    expect(translate("zh-Hant", "previewing")).toBe("試聽中…");
     expect(translate("zh-Hant", "edit")).toBe("編輯");
     expect(translate("zh-Hant", "save")).toBe("儲存");
     expect(translate("zh-Hant", "cancel")).toBe("取消");
@@ -226,9 +226,12 @@ describe("translate", () => {
     expect(translate("en", "soundSourceTagsEmpty")).toBe("No tags");
     expect(translate("zh-Hans", "soundSourceTagsEmpty")).toBe("无标签");
     expect(translate("zh-Hant", "soundSourceTagsEmpty")).toBe("無標籤");
+    expect(translate("en", "tagSuggestions")).toBe("Suggested tags");
+    expect(translate("zh-Hans", "tagSuggestions")).toBe("推荐标签");
+    expect(translate("zh-Hant", "tagSuggestions")).toBe("推薦標籤");
     expect(translate("en", "soundSourcePreviewFailed")).toBe("Preview failed.");
     expect(translate("zh-Hans", "soundSourcePreviewFailed")).toBe("试听失败。");
-    expect(translate("zh-Hant", "soundSourcePreviewFailed")).toBe("預覽失敗。");
+    expect(translate("zh-Hant", "soundSourcePreviewFailed")).toBe("試聽失敗。");
     expect(translate("en", "soundSourcePreviewError", { error: "boom" })).toBe(
       "Preview failed: boom",
     );
@@ -236,7 +239,7 @@ describe("translate", () => {
       "试听失败：boom",
     );
     expect(translate("zh-Hant", "soundSourcePreviewError", { error: "boom" })).toBe(
-      "預覽失敗：boom",
+      "試聽失敗：boom",
     );
     expect(translate("en", "soundSourceTagsSaveFailed")).toBe("Could not save tags.");
     expect(translate("zh-Hans", "soundSourceTagsSaveFailed")).toBe("标签保存失败。");
@@ -266,6 +269,9 @@ describe("translate", () => {
     expect(translate("en", "noOptionalSoundSources")).toContain("only the built-in synth");
     expect(translate("zh-Hans", "noOptionalSoundSources")).toBe("未找到已导入的音源；仅提供内置音源。");
     expect(translate("zh-Hant", "noOptionalSoundSources")).toBe("找不到已匯入的音源；僅提供內建音源。");
+    expect(translate("en", "soundSourcesLoading")).toBe("Loading sound sources…");
+    expect(translate("zh-Hans", "soundSourcesLoading")).toBe("正在加载音源…");
+    expect(translate("zh-Hant", "soundSourcesLoading")).toBe("正在載入音源…");
   });
 
   it("uses the product subtitle and accurate add-bar copy in all languages", () => {

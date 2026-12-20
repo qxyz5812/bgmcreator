@@ -116,7 +116,7 @@ function normalizeSourceSummary(value: unknown): SoundSourceSummary | null {
 function normalizeImportStats(value: unknown): SoundSourceImportStats {
   const stats = isRecord(value) ? value : {};
   const count = (raw: unknown): number =>
-    typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : 0;
+    typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : 0;
   return {
     version: typeof stats["version"] === "string" ? stats["version"] : "",
     file_count: count(stats["file_count"]),
