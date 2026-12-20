@@ -85,6 +85,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   const [list, setList] = useState<SoundSourceList | null>(null);
   const [loading, setLoading] = useState(false);
   const [importingKind, setImportingKind] = useState<ImportKind | null>(null);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [message, setMessage] = useState<UiMessage | null>(null);
   const [actionStatus, setActionStatus] = useState<{
@@ -105,7 +106,8 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
 
   const importing = importingKind !== null;
   const deleting = deletingId !== null;
-  const controlsDisabled = disabled || loading || importing || deleting;
+  const confirmingDelete = confirmingDeleteId !== null;
+  const controlsDisabled = disabled || loading || importing || deleting || confirmingDelete;
 
   function releaseAudio() {
     const audio = audioRef.current;
@@ -203,17 +205,19 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   }
 
   async function deleteSource(source: SoundSourceSummary) {
-    if (importing || deleting) return;
+    if (importing || deleting || confirmingDeleteId !== null) return;
     stopPreview();
     discardEdit();
     const affected = tracks.filter((track) => track.sourceId === source.id);
-    setDeletingId(source.id);
+    setConfirmingDeleteId(source.id);
     try {
       const confirmed = await ask(formatDeletePrompt(source, affected, t), {
         title: t("soundSourcesDeleteTitle"),
         kind: "warning",
       });
       if (!confirmed) return;
+      setConfirmingDeleteId(null);
+      setDeletingId(source.id);
       const result = await deleteSoundSource(source.id);
       if (result.ok) {
         if (affected.length > 0) onFallbackSource?.(source.id);
@@ -231,6 +235,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
         message: { key: "soundSourcesDeleteError", params: { error: String(error) } },
       });
     } finally {
+      setConfirmingDeleteId(null);
       setDeletingId(null);
     }
   }
@@ -312,7 +317,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   }
 
   async function saveTags(source: SoundSourceSummary) {
-    if (savingId !== null) return;
+    if (savingId !== null || controlsDisabled) return;
     const tags = parseTagInput(editDraft);
     setSavingId(source.id);
     setTagsFailure(null);
@@ -411,6 +416,12 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                 const selectedPreset = selectedPresetFor(source);
                 const previewDisabled = controlsDisabled || source.presets.length === 0;
                 const activePreview = preview?.sourceId === source.id ? preview : null;
+                const previewLabel =
+                  activePreview?.phase === "loading"
+                    ? t("sourcePreviewingLabel", { name: source.name })
+                    : activePreview?.phase === "playing"
+                      ? t("sourceStopLabel", { name: source.name })
+                      : t("sourcePreviewLabel", { name: source.name });
                 const previewFailureHere =
                   previewFailure?.sourceId === source.id ? previewFailure : null;
                 const tagsFailureHere = tagsFailure?.sourceId === source.id ? tagsFailure : null;
@@ -428,6 +439,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                           type="button"
                           onClick={() => void deleteSource(source)}
                           disabled={controlsDisabled}
+                          aria-label={t("sourceDeleteLabel", { name: source.name })}
                         >
                           {deletingId === source.id ? t("deleting") : t("delete")}
                         </button>
@@ -459,6 +471,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                           type="button"
                           onClick={() => startEdit(source)}
                           disabled={controlsDisabled || savingId !== null}
+                          aria-label={t("sourceEditLabel", { name: source.name })}
                         >
                           {t("edit")}
                         </button>
@@ -466,17 +479,22 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                     )}
                     {!source.builtin && editing && (
                       <>
-                        <div className="source-tags-editor">
+                        <form
+                          className="source-tags-editor"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            void saveTags(source);
+                          }}
+                        >
                           <input
                             type="text"
                             value={editDraft}
                             onChange={(event) => setEditDraft(event.target.value)}
                             disabled={controlsDisabled || saving}
-                            aria-label={t("soundSourceTagsInputLabel")}
+                            aria-label={t("sourceTagsInputLabel", { name: source.name })}
                           />
                           <button
-                            type="button"
-                            onClick={() => void saveTags(source)}
+                            type="submit"
                             disabled={controlsDisabled || saving}
                           >
                             {saving ? t("saving") : t("save")}
@@ -488,8 +506,12 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                           >
                             {t("cancel")}
                           </button>
-                        </div>
-                        <div className="source-tag-suggestions">
+                        </form>
+                        <div
+                          className="source-tag-suggestions"
+                          role="group"
+                          aria-label={t("tagSuggestions")}
+                        >
                           <span className="muted">{t("tagSuggestions")}</span>
                           {TAG_SUGGESTIONS.map((tag) => (
                             <button
@@ -527,7 +549,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                           source.presets.length === 0 ||
                           (editing && saving)
                         }
-                        aria-label={t("presetLabel")}
+                        aria-label={t("sourcePresetLabel", { name: source.name })}
                       >
                         {source.presets.map((preset) => (
                           <option key={preset.id} value={preset.id}>
@@ -539,6 +561,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                         type="button"
                         onClick={() => void togglePreview(source)}
                         disabled={previewDisabled}
+                        aria-label={previewLabel}
                       >
                         {activePreview?.phase === "loading"
                           ? t("previewing")

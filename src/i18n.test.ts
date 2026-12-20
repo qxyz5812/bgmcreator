@@ -253,6 +253,34 @@ describe("translate", () => {
     expect(translate("zh-Hant", "soundSourceTagsSaveError", { error: "boom" })).toBe(
       "標籤儲存失敗：boom",
     );
+
+    expect(translate("en", "sourcePresetLabel", { name: "Piano" })).toBe("Piano preset");
+    expect(translate("zh-Hans", "sourcePresetLabel", { name: "Piano" })).toBe("Piano 预设");
+    expect(translate("zh-Hant", "sourcePresetLabel", { name: "Piano" })).toBe("Piano 預設");
+    expect(translate("en", "sourcePreviewLabel", { name: "Piano" })).toBe("Preview Piano");
+    expect(translate("zh-Hans", "sourcePreviewLabel", { name: "Piano" })).toBe("试听 Piano");
+    expect(translate("zh-Hant", "sourcePreviewLabel", { name: "Piano" })).toBe("試聽 Piano");
+    expect(translate("en", "sourcePreviewingLabel", { name: "Piano" })).toBe(
+      "Previewing… Piano (cancel)",
+    );
+    expect(translate("zh-Hans", "sourcePreviewingLabel", { name: "Piano" })).toBe(
+      "试听中… Piano（取消）",
+    );
+    expect(translate("zh-Hant", "sourcePreviewingLabel", { name: "Piano" })).toBe(
+      "試聽中… Piano（取消）",
+    );
+    expect(translate("en", "sourceStopLabel", { name: "Piano" })).toBe("Stop Piano");
+    expect(translate("zh-Hans", "sourceStopLabel", { name: "Piano" })).toBe("停止 Piano");
+    expect(translate("zh-Hant", "sourceStopLabel", { name: "Piano" })).toBe("停止 Piano");
+    expect(translate("en", "sourceDeleteLabel", { name: "Piano" })).toBe("Delete Piano");
+    expect(translate("zh-Hans", "sourceDeleteLabel", { name: "Piano" })).toBe("删除 Piano");
+    expect(translate("zh-Hant", "sourceDeleteLabel", { name: "Piano" })).toBe("刪除 Piano");
+    expect(translate("en", "sourceEditLabel", { name: "Piano" })).toBe("Edit tags for Piano");
+    expect(translate("zh-Hans", "sourceEditLabel", { name: "Piano" })).toBe("编辑 Piano 的标签");
+    expect(translate("zh-Hant", "sourceEditLabel", { name: "Piano" })).toBe("編輯 Piano 的標籤");
+    expect(translate("en", "sourceTagsInputLabel", { name: "Piano" })).toBe("Piano tags");
+    expect(translate("zh-Hans", "sourceTagsInputLabel", { name: "Piano" })).toBe("Piano 标签");
+    expect(translate("zh-Hant", "sourceTagsInputLabel", { name: "Piano" })).toBe("Piano 標籤");
   });
 
   it("translates AI Create preferred sound source labels in all three languages", () => {

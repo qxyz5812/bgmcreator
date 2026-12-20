@@ -104,6 +104,14 @@ describe("addTagToInput", () => {
     expect(addTagToInput("warm, bright", "WARM")).toBe("warm, bright");
   });
 
+  it("trims suggestion whitespace and ignores blank suggestions", () => {
+    expect(addTagToInput("", "  piano  ")).toBe("piano");
+    expect(addTagToInput("warm", "  piano  ")).toBe("warm, piano");
+    expect(addTagToInput("warm, Piano", "  piano ")).toBe("warm, Piano");
+    expect(addTagToInput("warm", "")).toBe("warm");
+    expect(addTagToInput("warm", "   ")).toBe("warm");
+  });
+
   it("offers the canonical English suggestion tags", () => {
     expect(TAG_SUGGESTIONS).toEqual([
       "piano",

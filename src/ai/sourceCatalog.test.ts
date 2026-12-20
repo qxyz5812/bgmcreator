@@ -281,6 +281,39 @@ describe("sourceCatalog", () => {
     expect(makeLine("长笛")).not.toContain("p=P");
   });
 
+  it("matches regex metacharacters literally with ASCII word boundaries", () => {
+    const cases: [string, string[], string[]][] = [
+      ["c++", ["c++", "c++ synth"], ["c++x", "xc++"]],
+      ["a.b", ["a.b", "a.b pad"], ["a.bc", "xa.b"]],
+      ["[x]", ["[x]", "pad [x]"], ["[x]y", "a[x]"]],
+      ["foo/bar", ["foo/bar", "use foo/bar now"], ["foo/barb", "afoo/bar"]],
+    ];
+    for (const [tag, positives, negatives] of cases) {
+      const makeLine = (instruments: string) => {
+        const src = source(
+          "meta",
+          [
+            preset("zz_default"),
+            preset("p", "P", [tag]),
+            preset("a1"),
+            preset("a2"),
+            preset("a3"),
+            preset("a4"),
+            preset("a5"),
+          ],
+          { default_preset: "zz_default" },
+        );
+        return buildSourceCatalog({ ...brief, instruments }, [src]).lines[0];
+      };
+      for (const positive of positives) {
+        expect(makeLine(positive), `${tag} should match ${positive}`).toContain("p=P");
+      }
+      for (const negative of negatives) {
+        expect(makeLine(negative), `${tag} should not match ${negative}`).not.toContain("p=P");
+      }
+    }
+  });
+
   it("counts a keyword once even when the brief has several synonyms", () => {
     const src = source(
       "synonyms",
