@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use music_core::{
     app_sound_sources, apply_patch, save_project_json, validate_project_with_available_sources,
     SoundSourceDeleteOutcome, SoundSourceImportConflict, SoundSourceImportOutcome,
-    SoundSourceIndex, SoundSourceSummary, ValidationIssue, ValidationReport, BUILTIN_SOURCE_ID,
+    SoundSourceIndex, SoundSourcePreview, SoundSourceSummary, ValidationIssue, ValidationReport,
+    BUILTIN_SOURCE_ID,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -323,6 +324,42 @@ fn delete_sound_source(source_id: String, app: tauri::AppHandle) -> SoundSourceD
     to_delete_outcome(&directory, result)
 }
 
+fn preview_task_failure(message: String) -> SoundSourcePreview {
+    SoundSourcePreview {
+        ok: false,
+        mime: String::new(),
+        audio_base64: String::new(),
+        issues: vec![ValidationIssue {
+            code: "E_LOAD_FAILED".to_owned(),
+            path: String::new(),
+            message,
+            hint: Some(
+                "The preview render failed on the background thread; retry the preview.".to_owned(),
+            ),
+        }],
+    }
+}
+
+/// Render a fixed-melody preview on a background thread (contract §11). Built-in
+/// `synth_8bit` does not require a resolvable library directory; other sources receive the
+/// resolved directory or `None` so the core reports `E_LOAD_FAILED`.
+#[tauri::command]
+async fn preview_sound_source(
+    source_id: String,
+    preset: String,
+    app: tauri::AppHandle,
+) -> SoundSourcePreview {
+    let directory = sound_source_dir(&app).ok();
+    match tauri::async_runtime::spawn_blocking(move || {
+        music_core::preview_sound_source(&source_id, &preset, directory.as_deref())
+    })
+    .await
+    {
+        Ok(preview) => preview,
+        Err(error) => preview_task_failure(format!("preview task failed: {error}")),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -336,7 +373,8 @@ pub fn run() {
             apply_project_patch,
             list_sound_sources,
             import_sound_source,
-            delete_sound_source
+            delete_sound_source,
+            preview_sound_source
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -347,8 +385,8 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     use super::executable_sound_source_dir;
     use super::{
-        delete_failure, import_failure, to_delete_outcome, to_import_outcome, SoundSourceDelete,
-        SoundSourceImport,
+        delete_failure, import_failure, preview_task_failure, to_delete_outcome, to_import_outcome,
+        SoundSourceDelete, SoundSourceImport,
     };
     use music_core::{
         SoundSourceDeleteOutcome, SoundSourceImportConflict, SoundSourceImportOutcome,
@@ -536,5 +574,25 @@ mod tests {
             .issues
             .iter()
             .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED"));
+    }
+
+    #[test]
+    fn preview_task_failure_is_a_failed_preview_shape() {
+        let preview = preview_task_failure("task failed".to_owned());
+        assert!(!preview.ok);
+        assert_eq!(preview.mime, "");
+        assert_eq!(preview.audio_base64, "");
+        assert_eq!(preview.issues.len(), 1);
+        assert_eq!(preview.issues[0].code, "E_LOAD_FAILED");
+        assert_eq!(preview.issues[0].message, "task failed");
+    }
+
+    #[test]
+    fn builtin_preview_works_without_a_library_directory() {
+        let preview = music_core::preview_sound_source(BUILTIN_SOURCE_ID, "square_lead", None);
+        assert!(preview.ok, "issues: {:?}", preview.issues);
+        assert_eq!(preview.mime, "audio/wav");
+        assert!(!preview.audio_base64.is_empty());
+        assert!(preview.issues.is_empty());
     }
 }

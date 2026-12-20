@@ -714,7 +714,7 @@ fn unsupported_layout(path: &str, reason: impl Into<String>) -> ValidationIssue 
     )
 }
 
-fn is_valid_folder_name(folder: &str) -> bool {
+pub(crate) fn is_valid_folder_name(folder: &str) -> bool {
     !folder.is_empty()
         && folder != "."
         && folder != ".."
@@ -1886,7 +1886,7 @@ fn file_stem(name: &str) -> String {
         .to_owned()
 }
 
-fn strip_sfz_extension(rel: &str) -> &str {
+pub(crate) fn strip_sfz_extension(rel: &str) -> &str {
     if rel.len() >= 4
         && rel
             .get(rel.len() - 4..)
@@ -2059,11 +2059,11 @@ fn read_chunk(bytes: &[u8], offset: usize, end: usize) -> Result<([u8; 4], &[u8]
 // Name / id / version rules (contract §10.3)
 // ---------------------------------------------------------------------------
 
-fn is_id_char(character: char) -> bool {
+pub(crate) fn is_id_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | '-')
 }
 
-fn truncate_chars(value: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars(value: &str, max_chars: usize) -> String {
     value.chars().take(max_chars).collect()
 }
 
@@ -2122,7 +2122,7 @@ fn sanitize_id(display_name: &str) -> String {
     truncate_chars(&base, 64)
 }
 
-fn unique_name(base: &str, max_chars: usize, used: &mut HashSet<String>) -> String {
+pub(crate) fn unique_name(base: &str, max_chars: usize, used: &mut HashSet<String>) -> String {
     if used.insert(base.to_owned()) {
         return base.to_owned();
     }

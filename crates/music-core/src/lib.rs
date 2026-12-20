@@ -5,6 +5,7 @@
 
 mod document;
 mod patch;
+mod preview;
 mod project;
 mod provider;
 mod save;
@@ -15,6 +16,7 @@ mod validation;
 
 pub use document::{ProjectDocument, ProjectError};
 pub use patch::apply_patch;
+pub use preview::{preview_sound_source, SoundSourcePreview};
 pub use project::{
     Harmony, InstrumentRef, Key, Loop, Metadata, MetadataSource, Mixer, Note, PitchRange,
     Progression, Project, Section, Slide, TimeSignature, Track,
