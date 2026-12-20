@@ -1526,7 +1526,7 @@ fn normalize_zip_name(raw: &str) -> Result<(String, bool), &'static str> {
     Ok((parts.join("/"), is_dir))
 }
 
-fn is_windows_reserved_name(segment: &str) -> bool {
+pub(crate) fn is_windows_reserved_name(segment: &str) -> bool {
     let stem = segment
         .split('.')
         .next()

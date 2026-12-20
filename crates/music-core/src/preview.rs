@@ -18,7 +18,8 @@ use serde_json::Value;
 use crate::provider::SoundSourceProvider;
 use crate::sound_source::{read_directory_manifests, BUILTIN_SOURCE_ID, BUILTIN_SYNTH_MANIFEST};
 use crate::sound_source_import::{
-    is_id_char, is_valid_folder_name, strip_sfz_extension, truncate_chars, unique_name,
+    is_id_char, is_valid_folder_name, is_windows_reserved_name, strip_sfz_extension,
+    truncate_chars, unique_name,
 };
 use crate::synth::BuiltinSynth;
 use crate::validation::ValidationIssue;
@@ -309,6 +310,11 @@ fn safe_relative_segments(raw: &str) -> Option<Vec<String>> {
         // Windows path prefixes such as `sub/C:evil.wav`). Each remaining segment must
         // also be a single ordinary path component.
         if segment.contains(':') {
+            return None;
+        }
+        // Windows device names (`CON`, `NUL`, `COM1`, ...) are not ordinary files even on
+        // Linux, and `CON.wav` resolves to the device on Windows; reject like import does.
+        if is_windows_reserved_name(segment) {
             return None;
         }
         let mut components = Path::new(segment).components();
@@ -1544,6 +1550,24 @@ mod tests {
         let decoded = decode_wav(&stereo_path, "stereo.wav").expect("decode stereo");
         assert_eq!(decoded.samples.len(), 4);
         assert!((decoded.samples[0] - 0.25).abs() < 0.01);
+    }
+
+    #[test]
+    fn safe_relative_segments_rejects_windows_reserved_names() {
+        assert!(safe_relative_segments("CON").is_none());
+        assert!(safe_relative_segments("nul.txt").is_none());
+        assert!(safe_relative_segments("sub/COM1.wav").is_none());
+        assert!(safe_relative_segments("LPT9.x").is_none());
+        assert!(safe_relative_segments("aux").is_none());
+        assert!(safe_relative_segments("Prn.tar.wav").is_none());
+        assert_eq!(
+            safe_relative_segments("console.txt"),
+            Some(vec!["console.txt".to_owned()])
+        );
+        assert_eq!(
+            safe_relative_segments("samples/com10.wav"),
+            Some(vec!["samples".to_owned(), "com10.wav".to_owned()])
+        );
     }
 
     #[test]

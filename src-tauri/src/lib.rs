@@ -13,9 +13,10 @@ use tauri::Manager;
 
 /// Directory rule shared by Windows and Linux (`docs/contracts/sound-source.md` §10.1).
 ///
-/// Uses `<executable dir>/sound-sources`, except a non-empty Linux `APPIMAGE` that points to
-/// an existing regular file whose name ends with `.AppImage`: then the file's directory is
-/// used. Inputs are parameters so the rule is unit-testable without process/env access.
+/// Uses `<executable dir>/sound-sources`, except a non-empty Linux `APPIMAGE` that is an
+/// absolute path to an existing regular file whose name ends with `.AppImage`: then the
+/// file's directory is used (contract §10.1 requires an absolute `directory`). Inputs are
+/// parameters so the rule is unit-testable without process/env access.
 #[cfg(not(target_os = "macos"))]
 fn executable_sound_source_dir(
     executable: Option<&Path>,
@@ -27,7 +28,7 @@ fn executable_sound_source_dir(
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.ends_with(".AppImage"));
-        if is_appimage_name && appimage_file.is_file() {
+        if is_appimage_name && appimage_file.is_absolute() && appimage_file.is_file() {
             if let Some(parent) = appimage_file
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
@@ -525,6 +526,70 @@ mod tests {
 
     #[test]
     #[cfg(not(target_os = "macos"))]
+    fn relative_appimage_falls_back_to_the_executable_dir() {
+        let dir = temp_dir("relative-appimage");
+        let appimage = dir.join("BGM Tools.AppImage");
+        std::fs::write(&appimage, b"appimage").expect("write appimage");
+        // Build a relative path to the real file so the old `is_file()`-only check would
+        // have accepted it; `APPIMAGE` must be absolute for `directory` to be absolute.
+        let fallback = Some(PathBuf::from("/opt/bgm/sound-sources"));
+        let exe = Some(Path::new("/opt/bgm/bgm-tools"));
+        // `None` only when cwd and temp dir are on different Windows drives; the literal
+        // cases below still cover the relative-path branch there.
+        if let Some(relative) = relative_path(&appimage) {
+            assert!(!relative.is_absolute());
+            let relative = relative.to_string_lossy().into_owned();
+            assert_eq!(
+                executable_sound_source_dir(exe, Some(&relative)),
+                fallback,
+                "relative appimage path: {relative}"
+            );
+        }
+        for literal in ["./BGM.AppImage", "dir/x.AppImage"] {
+            assert_eq!(
+                executable_sound_source_dir(exe, Some(literal)),
+                fallback,
+                "literal appimage path: {literal}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Relative path from the current directory to `target`, or `None` when they do not
+    /// share a Windows drive/prefix (so no relative path exists).
+    #[cfg(not(target_os = "macos"))]
+    fn relative_path(target: &Path) -> Option<PathBuf> {
+        use std::path::Component;
+        let base = std::env::current_dir().ok()?;
+        let mut base_components = base.components().peekable();
+        let mut target_components = target.components().peekable();
+        while base_components.peek().is_some() && base_components.peek() == target_components.peek()
+        {
+            base_components.next();
+            target_components.next();
+        }
+        let base_rest: Vec<_> = base_components.collect();
+        let target_rest: Vec<_> = target_components.collect();
+        if base_rest
+            .iter()
+            .chain(target_rest.iter())
+            .any(|component| matches!(component, Component::Prefix(_) | Component::RootDir))
+        {
+            return None;
+        }
+        let mut relative = PathBuf::new();
+        for _ in base_rest {
+            relative.push("..");
+        }
+        for component in target_rest {
+            relative.push(component.as_os_str());
+        }
+        Some(relative)
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
     fn executable_dir_requires_a_real_parent() {
         assert_eq!(executable_sound_source_dir(None, None), None);
         assert_eq!(executable_sound_source_dir(Some(Path::new("")), None), None);
@@ -631,6 +696,22 @@ mod tests {
         assert_eq!(issue.path, "");
         assert!(issue.message.contains("built-in"));
         assert!(issue.hint.is_some());
+    }
+
+    #[test]
+    fn builtin_tags_request_rejects_invalid_tags_before_input_validation() {
+        let too_many: Vec<String> = (0..11).map(|index| format!("tag{index}")).collect();
+        for tags in [
+            too_many,
+            vec!["  ".to_owned()],
+            vec!["x".repeat(41)],
+            vec!["warm".to_owned(), " WARM ".to_owned()],
+        ] {
+            let issue = validate_tags_request(BUILTIN_SOURCE_ID, &tags).unwrap_err();
+            assert_eq!(issue.code, "E_FORMAT_UNSUPPORTED");
+            assert_eq!(issue.path, "");
+            assert!(issue.message.contains("built-in"));
+        }
     }
 
     #[test]

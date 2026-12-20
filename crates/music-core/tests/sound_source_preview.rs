@@ -470,6 +470,33 @@ fn wav_folder_preview_uses_sorted_first_wav_and_supports_flat_layout() {
 }
 
 #[test]
+fn wav_folder_preview_sorts_nested_wavs_by_relative_utf8_path() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+    let folder = library.join("Nested");
+    fs::create_dir_all(folder.join("a")).expect("create a dir");
+    fs::create_dir_all(folder.join("b")).expect("create b dir");
+    // "a/x.wav" sorts before "b/a.wav" by relative `/`-joined UTF-8 path.
+    write_tone(&folder.join("a/x.wav"), 44_100, 440.0, 8_000);
+    fs::write(folder.join("b/a.wav"), b"not a wav").expect("write corrupt wav");
+    install_manifest(
+        &library,
+        "Nested",
+        &manifest(
+            "nested_wav",
+            "wav-folder",
+            "Nested",
+            json!([{ "id": "default", "name": "Default" }]),
+        ),
+    );
+    let first = preview_sound_source("nested_wav", "default", Some(&library));
+    decode_preview_audio(&first);
+    let second = preview_sound_source("nested_wav", "default", Some(&library));
+    assert!(second.ok, "issues: {:?}", second.issues);
+    assert_eq!(first.audio_base64, second.audio_base64);
+}
+
+#[test]
 fn wav_folder_preview_rejects_missing_corrupt_and_empty_sources() {
     let root = tempfile::tempdir().expect("temp dir");
     let library = root.path().join("sound-sources");
@@ -770,6 +797,95 @@ fn preview_rejects_colon_paths_in_manifest_and_sfz_samples() {
     let colon_sfz = preview_sound_source("colon_sfz", "colon", Some(&library));
     assert_failed(&colon_sfz, "E_LOAD_FAILED", Some("colon.sfz"));
     assert_no_absolute_paths(&colon_sfz.issues, &[&library, root.path()]);
+}
+
+#[test]
+fn preview_rejects_windows_reserved_device_names_in_manifest_and_sfz_samples() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+
+    let folder = library.join("ReservedName");
+    fs::create_dir_all(&folder).expect("create folder");
+    install_manifest(
+        &library,
+        "ReservedName",
+        &manifest(
+            "reserved_manifest",
+            "wav-folder",
+            "ReservedName/sub/NUL.wav",
+            json!([{ "id": "default", "name": "Default" }]),
+        ),
+    );
+    let reserved_manifest = preview_sound_source("reserved_manifest", "default", Some(&library));
+    assert_failed(&reserved_manifest, "E_LOAD_FAILED", Some(""));
+
+    let sfz_folder = library.join("ReservedSample");
+    fs::create_dir_all(sfz_folder.join("samples")).expect("create sfz folder");
+    // On Unix a real `COM1.wav` exists so the sample would render without the reserved-name
+    // check; Windows cannot create reserved device names, so the literal path is enough.
+    #[cfg(unix)]
+    write_tone(&sfz_folder.join("samples/COM1.wav"), 44_100, 440.0, 8_000);
+    fs::write(
+        sfz_folder.join("reserved.sfz"),
+        "<region> sample=samples/COM1.wav pitch_keycenter=60\n",
+    )
+    .expect("write sfz");
+    install_manifest(
+        &library,
+        "ReservedSample",
+        &manifest(
+            "reserved_sfz",
+            "sfz",
+            "ReservedSample",
+            json!([{ "id": "reserved", "name": "Reserved" }]),
+        ),
+    );
+    let reserved_sfz = preview_sound_source("reserved_sfz", "reserved", Some(&library));
+    assert_failed(&reserved_sfz, "E_LOAD_FAILED", Some("reserved.sfz"));
+    assert_no_absolute_paths(&reserved_sfz.issues, &[&library, root.path()]);
+}
+
+#[test]
+fn sfz_preview_excludes_regions_outside_velocity_range() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+    let folder = library.join("Velocity");
+    fs::create_dir_all(&folder).expect("create folder");
+    // 22050 Hz sample exercises resampling while staying audible.
+    write_tone(&folder.join("tone.wav"), 22_050, 440.0, 8_000);
+    fs::write(
+        folder.join("excluded.sfz"),
+        "<region> sample=tone.wav pitch_keycenter=72 hivel=99\n\
+         <region> sample=tone.wav pitch_keycenter=76 lovel=101\n\
+         <region> sample=tone.wav pitch_keycenter=60\n",
+    )
+    .expect("write excluded sfz");
+    fs::write(
+        folder.join("plain.sfz"),
+        "<region> sample=tone.wav pitch_keycenter=60\n",
+    )
+    .expect("write plain sfz");
+    install_manifest(
+        &library,
+        "Velocity",
+        &manifest(
+            "sfz_velocity",
+            "sfz",
+            "Velocity",
+            json!([
+                { "id": "excluded", "name": "Excluded" },
+                { "id": "plain", "name": "Plain" }
+            ]),
+        ),
+    );
+    let excluded = preview_sound_source("sfz_velocity", "excluded", Some(&library));
+    decode_preview_audio(&excluded);
+    let plain = preview_sound_source("sfz_velocity", "plain", Some(&library));
+    decode_preview_audio(&plain);
+    assert_eq!(
+        excluded.audio_base64, plain.audio_base64,
+        "regions with hivel < 100 or lovel > 100 must not match velocity 100"
+    );
 }
 
 #[test]
@@ -1130,4 +1246,33 @@ fn preview_paths_reject_symlinks_and_escapes() {
     let linked_dir = preview_sound_source("linked_dir", "default", Some(&library));
     assert_failed(&linked_dir, "E_LOAD_FAILED", None);
     assert_no_absolute_paths(&linked_dir.issues, &[&library, &outside_dir, root.path()]);
+
+    // Symlinked intermediate directory in an SFZ sample path is rejected, not followed.
+    let outside_samples = root.path().join("outside-samples");
+    fs::create_dir_all(&outside_samples).expect("create outside samples dir");
+    write_tone(&outside_samples.join("tone.wav"), 44_100, 440.0, 8_000);
+    let sfz_folder = library.join("LinkedSample");
+    fs::create_dir_all(&sfz_folder).expect("create sfz folder");
+    symlink(&outside_samples, sfz_folder.join("samples")).expect("create samples symlink");
+    fs::write(
+        sfz_folder.join("linked.sfz"),
+        "<region> sample=samples/tone.wav pitch_keycenter=60\n",
+    )
+    .expect("write sfz");
+    install_manifest(
+        &library,
+        "LinkedSample",
+        &manifest(
+            "sfz_linked_sample",
+            "sfz",
+            "LinkedSample",
+            json!([{ "id": "linked", "name": "Linked" }]),
+        ),
+    );
+    let linked_sample = preview_sound_source("sfz_linked_sample", "linked", Some(&library));
+    assert_failed(&linked_sample, "E_LOAD_FAILED", Some("linked.sfz"));
+    assert_no_absolute_paths(
+        &linked_sample.issues,
+        &[&library, &outside_samples, root.path()],
+    );
 }
