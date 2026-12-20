@@ -1,14 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  ANTHROPIC_MAX_TOKENS,
   DEFAULT_PROVIDER,
+  baseUrlForFormatSwitch,
   buildChatRequest,
   chatCompletionsUrl,
-  extractMessageContent,
+  defaultBaseUrl,
+  extractResponseContent,
+  isAiProviderFormat,
   loadProviderSettings,
   readSseContent,
+  redactSecrets,
   requestAiProject,
   saveProviderSettings,
+  type AiProviderFormat,
   type AiProviderSettings,
 } from "./provider";
 
@@ -33,6 +39,7 @@ function memoryStorage(initial?: Record<string, string>): Storage {
 }
 
 const settings: AiProviderSettings = {
+  format: "openai",
   baseUrl: "https://api.example.com/v1",
   model: "test-model",
   apiKey: "test-key",
@@ -65,37 +72,95 @@ function sseResponse(chunks: string[]): Response {
 }
 
 describe("loadProviderSettings / saveProviderSettings", () => {
-  it("returns defaults for empty storage", () => {
+  it("defaults to OpenAI-compatible settings", () => {
     expect(loadProviderSettings(memoryStorage())).toEqual(DEFAULT_PROVIDER);
     expect(DEFAULT_PROVIDER).toEqual({
+      format: "openai",
       baseUrl: "https://api.openai.com/v1",
       model: "",
       apiKey: "",
     });
+    expect(defaultBaseUrl("openai")).toBe("https://api.openai.com/v1");
+    expect(defaultBaseUrl("anthropic")).toBe("https://api.anthropic.com/v1");
+    expect(defaultBaseUrl("gemini")).toBe("https://generativelanguage.googleapis.com/v1beta");
   });
 
-  it("returns defaults for broken JSON", () => {
+  it("recognizes only the supported formats", () => {
+    expect(isAiProviderFormat("openai")).toBe(true);
+    expect(isAiProviderFormat("anthropic")).toBe(true);
+    expect(isAiProviderFormat("gemini")).toBe(true);
+    expect(isAiProviderFormat("azure")).toBe(false);
+    expect(isAiProviderFormat(undefined)).toBe(false);
+  });
+
+  it("returns defaults for broken JSON and non-objects", () => {
     expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: "{not json" }))).toEqual(
       DEFAULT_PROVIDER,
     );
     expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: "null" }))).toEqual(
       DEFAULT_PROVIDER,
     );
+    expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: "[]" }))).toEqual(
+      DEFAULT_PROVIDER,
+    );
+    expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: "42" }))).toEqual(
+      DEFAULT_PROVIDER,
+    );
   });
 
-  it("merges valid fields and falls back per invalid field", () => {
-    const raw = JSON.stringify({ baseUrl: 42, model: "m", apiKey: true });
+  it("migrates legacy settings without format as openai and keeps their fields", () => {
+    const raw = JSON.stringify({
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "llama3",
+      apiKey: "local-key",
+    });
     expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: raw }))).toEqual({
-      baseUrl: DEFAULT_PROVIDER.baseUrl,
-      model: "m",
-      apiKey: DEFAULT_PROVIDER.apiKey,
+      format: "openai",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "llama3",
+      apiKey: "local-key",
     });
   });
 
-  it("falls back for missing fields", () => {
-    expect(
-      loadProviderSettings(memoryStorage({ [STORAGE_KEY]: JSON.stringify({ model: "m" }) })),
-    ).toEqual({ ...DEFAULT_PROVIDER, model: "m" });
+  it("falls back to openai for an invalid format and keeps string fields", () => {
+    const raw = JSON.stringify({
+      format: "azure",
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+      apiKey: "k",
+    });
+    expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: raw }))).toEqual({
+      format: "openai",
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+      apiKey: "k",
+    });
+  });
+
+  it("uses the format default baseUrl when missing or not a string, but keeps empty strings", () => {
+    const missing = JSON.stringify({ format: "anthropic", model: "m" });
+    expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: missing }))).toEqual({
+      format: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "m",
+      apiKey: "",
+    });
+
+    const wrong = JSON.stringify({ format: "gemini", baseUrl: 42, model: "m", apiKey: true });
+    expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: wrong }))).toEqual({
+      format: "gemini",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      model: "m",
+      apiKey: "",
+    });
+
+    const empty = JSON.stringify({ format: "anthropic", baseUrl: "", model: 7, apiKey: null });
+    expect(loadProviderSettings(memoryStorage({ [STORAGE_KEY]: empty }))).toEqual({
+      format: "anthropic",
+      baseUrl: "",
+      model: "",
+      apiKey: "",
+    });
   });
 
   it("survives a storage that throws on access", () => {
@@ -107,10 +172,22 @@ describe("loadProviderSettings / saveProviderSettings", () => {
     expect(loadProviderSettings(storage)).toEqual(DEFAULT_PROVIDER);
   });
 
-  it("round-trips through save and load", () => {
+  it("writes all four fields and round-trips through save and load", () => {
     const storage = memoryStorage();
-    saveProviderSettings(settings, storage);
-    expect(loadProviderSettings(storage)).toEqual(settings);
+    const anthropic: AiProviderSettings = {
+      format: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude-3-5-sonnet-latest",
+      apiKey: "sk-ant-test",
+    };
+    saveProviderSettings(anthropic, storage);
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude-3-5-sonnet-latest",
+      apiKey: "sk-ant-test",
+    });
+    expect(loadProviderSettings(storage)).toEqual(anthropic);
   });
 
   it("swallows a storage that throws on write", () => {
@@ -120,6 +197,49 @@ describe("loadProviderSettings / saveProviderSettings", () => {
       },
     } as unknown as Storage;
     expect(() => saveProviderSettings(settings, storage)).not.toThrow();
+  });
+});
+
+describe("redactSecrets", () => {
+  it("leaves text unchanged for an empty or whitespace-only key", () => {
+    expect(redactSecrets({ apiKey: "" }, "text")).toBe("text");
+    expect(redactSecrets({ apiKey: "   " }, "a   b")).toBe("a   b");
+  });
+
+  it("redacts trimmed, raw, JSON-escaped and percent-encoded forms", () => {
+    const key = 'a"b\\c d/e';
+    expect(redactSecrets({ apiKey: `  ${key}  ` }, `x ${key} y`)).toBe("x [redacted] y");
+    const jsonEscaped = JSON.stringify(key).slice(1, -1);
+    expect(jsonEscaped).not.toBe(key);
+    expect(redactSecrets({ apiKey: key }, `body ${jsonEscaped}`)).toBe("body [redacted]");
+    const encoded = encodeURIComponent(key);
+    expect(redactSecrets({ apiKey: key }, `url ${encoded}`)).toBe("url [redacted]");
+    const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, (match) => match.toLowerCase());
+    expect(redactSecrets({ apiKey: key }, `url ${lowerHex}`)).toBe("url [redacted]");
+  });
+});
+
+describe("baseUrlForFormatSwitch", () => {
+  it("replaces any format default or a blank URL with the new format default", () => {
+    expect(baseUrlForFormatSwitch("https://api.openai.com/v1", "anthropic")).toBe(
+      "https://api.anthropic.com/v1",
+    );
+    expect(baseUrlForFormatSwitch("  https://api.openai.com/v1///  ", "gemini")).toBe(
+      "https://generativelanguage.googleapis.com/v1beta",
+    );
+    expect(baseUrlForFormatSwitch("https://api.anthropic.com/v1/", "openai")).toBe(
+      "https://api.openai.com/v1",
+    );
+    expect(baseUrlForFormatSwitch("", "anthropic")).toBe("https://api.anthropic.com/v1");
+    expect(baseUrlForFormatSwitch("   ", "gemini")).toBe(
+      "https://generativelanguage.googleapis.com/v1beta",
+    );
+  });
+
+  it("keeps a custom base URL unchanged", () => {
+    expect(baseUrlForFormatSwitch("http://127.0.0.1:11434/v1/", "anthropic")).toBe(
+      "http://127.0.0.1:11434/v1/",
+    );
   });
 });
 
@@ -151,7 +271,7 @@ describe("chatCompletionsUrl", () => {
 });
 
 describe("buildChatRequest", () => {
-  it("builds a POST with auth and a single user message", () => {
+  it("builds an OpenAI-compatible POST with auth and a single user message", () => {
     const { url, init } = buildChatRequest(settings, "make a theme");
     expect(url).toBe("https://api.example.com/v1/chat/completions");
     expect(init.method).toBe("POST");
@@ -161,22 +281,95 @@ describe("buildChatRequest", () => {
       Authorization: "Bearer test-key",
       "User-Agent": "bgm-tools/0.1.0",
     });
-    expect(init.headers).toMatchObject({ "User-Agent": "bgm-tools/0.1.0" });
     expect(JSON.parse(init.body as string)).toEqual({
       model: "test-model",
       messages: [{ role: "user", content: "make a theme" }],
       stream: true,
     });
   });
-});
 
-describe("extractMessageContent", () => {
-  it("reads string content", () => {
-    const body = { choices: [{ message: { content: '{"a":1}' } }] };
-    expect(extractMessageContent(body)).toBe('{"a":1}');
+  it("trims model/API key, strips trailing slashes and sends the prompt unchanged for openai", () => {
+    const prompt = "  keep prompt whitespace\n";
+    const { url, init } = buildChatRequest(
+      {
+        format: "openai",
+        baseUrl: "https://api.example.com/v1///",
+        model: "  test-model  ",
+        apiKey: "  test-key  ",
+      },
+      prompt,
+    );
+    expect(url).toBe("https://api.example.com/v1/chat/completions");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer test-key" });
+    expect(JSON.parse(init.body as string)).toEqual({
+      model: "test-model",
+      messages: [{ role: "user", content: prompt }],
+      stream: true,
+    });
   });
 
-  it("joins text parts of array content", () => {
+  it("builds an Anthropic Messages request", () => {
+    const { url, init } = buildChatRequest(
+      {
+        format: "anthropic",
+        baseUrl: "https://api.anthropic.com/v1///",
+        model: "  claude-3-5-sonnet-latest  ",
+        apiKey: "  ant-key  ",
+      },
+      "write a theme",
+    );
+    expect(ANTHROPIC_MAX_TOKENS).toBe(8192);
+    expect(url).toBe("https://api.anthropic.com/v1/messages");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({
+      "Content-Type": "application/json",
+      Accept: "text/event-stream, application/json",
+      "User-Agent": "bgm-tools/0.1.0",
+      "x-api-key": "ant-key",
+      "anthropic-version": "2023-06-01",
+    });
+    expect(JSON.parse(init.body as string)).toEqual({
+      model: "claude-3-5-sonnet-latest",
+      max_tokens: 8192,
+      messages: [{ role: "user", content: "write a theme" }],
+      stream: true,
+    });
+  });
+
+  it("builds a Gemini streamGenerateContent request with an encoded model and key header", () => {
+    const { url, init } = buildChatRequest(
+      {
+        format: "gemini",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta/",
+        model: "  gemini 2.5/flash  ",
+        apiKey: "  gem-key  ",
+      },
+      "write a theme",
+    );
+    expect(url).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini%202.5%2Fflash:streamGenerateContent?alt=sse",
+    );
+    expect(url).not.toContain("gem-key");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({
+      "Content-Type": "application/json",
+      Accept: "text/event-stream, application/json",
+      "User-Agent": "bgm-tools/0.1.0",
+      "x-goog-api-key": "gem-key",
+    });
+    expect(JSON.parse(init.body as string)).toEqual({
+      contents: [{ role: "user", parts: [{ text: "write a theme" }] }],
+    });
+  });
+});
+
+describe("extractResponseContent", () => {
+  it("reads OpenAI string content", () => {
+    const body = { choices: [{ message: { content: '{"a":1}' } }] };
+    expect(extractResponseContent("openai", body)).toBe('{"a":1}');
+  });
+
+  it("joins OpenAI text parts of array content", () => {
     const body = {
       choices: [
         {
@@ -190,29 +383,81 @@ describe("extractMessageContent", () => {
         },
       ],
     };
-    expect(extractMessageContent(body)).toBe('{"a":1}');
+    expect(extractResponseContent("openai", body)).toBe('{"a":1}');
   });
 
-  it("rejects missing or empty content", () => {
-    expect(() => extractMessageContent({})).toThrow(
-      "Unexpected provider response: missing text content.",
-    );
-    expect(() => extractMessageContent({ choices: [] })).toThrow(
-      "Unexpected provider response: missing text content.",
-    );
-    expect(() => extractMessageContent({ choices: [{ message: {} }] })).toThrow(
-      "Unexpected provider response: missing text content.",
-    );
-    expect(() =>
-      extractMessageContent({ choices: [{ message: { content: [] } }] }),
-    ).toThrow("Unexpected provider response: missing text content.");
-    expect(() =>
-      extractMessageContent({ choices: [{ message: { content: "   " } }] }),
-    ).toThrow("Unexpected provider response: missing text content.");
+  it("rejects missing or empty OpenAI content", () => {
+    for (const body of [
+      {},
+      { choices: [] },
+      { choices: [{ message: {} }] },
+      { choices: [{ message: { content: [] } }] },
+      { choices: [{ message: { content: "   " } }] },
+    ]) {
+      expect(() => extractResponseContent("openai", body)).toThrow(
+        "Unexpected provider response: missing text content.",
+      );
+    }
+  });
+
+  it("joins Anthropic text blocks and ignores other block types", () => {
+    const body = {
+      content: [
+        { type: "text", text: '{"a":' },
+        { type: "tool_use", id: "tool-1" },
+        { type: "text", text: "1}" },
+      ],
+    };
+    expect(extractResponseContent("anthropic", body)).toBe('{"a":1}');
+  });
+
+  it("rejects missing or empty Anthropic content", () => {
+    for (const body of [{}, { content: [] }, { content: [{ type: "tool_use" }] }]) {
+      expect(() => extractResponseContent("anthropic", body)).toThrow(
+        "Unexpected provider response: missing text content.",
+      );
+    }
+  });
+
+  it("reads single-object and array Gemini responses, ignoring thought and non-text parts", () => {
+    const response = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: "part-a" },
+              { thought: true, text: "hidden reasoning" },
+              { inlineData: { mimeType: "image/png", data: "x" } },
+              { text: "part-b" },
+            ],
+          },
+        },
+      ],
+    };
+    expect(extractResponseContent("gemini", response)).toBe("part-apart-b");
+    expect(
+      extractResponseContent("gemini", [
+        response,
+        { candidates: [{ content: { parts: [{ text: "-c" }] } }] },
+      ]),
+    ).toBe("part-apart-b-c");
+  });
+
+  it("rejects missing or empty Gemini content", () => {
+    for (const body of [
+      {},
+      { candidates: [] },
+      { candidates: [{ content: { parts: [{ thought: true, text: "hidden" }] } }] },
+      [],
+    ]) {
+      expect(() => extractResponseContent("gemini", body)).toThrow(
+        "Unexpected provider response: missing text content.",
+      );
+    }
   });
 });
 
-describe("readSseContent", () => {
+describe("readSseContent (openai)", () => {
   it("joins string deltas split across chunk and line boundaries", async () => {
     const body = streamOf([
       'data: {"choices":[{"delta":{"role":"assistant"}}]}\r\n\r\n',
@@ -230,7 +475,7 @@ describe("readSseContent", () => {
       'data: {"choices":[{"delta":{"content":[{"type":"text","text":"part-b"}]}}]}\n',
       "data: [DONE]\n",
     ]);
-    await expect(readSseContent(body)).resolves.toBe("part-apart-b");
+    await expect(readSseContent(body, "openai")).resolves.toBe("part-apart-b");
   });
 
   it("reads a final line without a trailing newline", async () => {
@@ -261,6 +506,15 @@ describe("readSseContent", () => {
   it("uses a plain-string error event as the message", async () => {
     const body = streamOf(['data: {"error":"plain failure"}\n']);
     await expect(readSseContent(body)).rejects.toThrow("Provider stream error: plain failure");
+  });
+
+  it("ignores a null error field", async () => {
+    const body = streamOf([
+      'data: {"error":null}\n',
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n',
+      "data: [DONE]\n",
+    ]);
+    await expect(readSseContent(body)).resolves.toBe("ok");
   });
 
   it("cancels the reader when [DONE] ends the stream early", async () => {
@@ -302,8 +556,158 @@ describe("readSseContent", () => {
   });
 });
 
+describe("readSseContent (anthropic)", () => {
+  it("collects only text_delta content and stops on message_stop", async () => {
+    const encoder = new TextEncoder();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            [
+              "event: message_start",
+              'data: {"type":"message_start","message":{}}',
+              'data: {"type":"content_block_start","index":0}',
+              'data: {"type":"ping"}',
+              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hel"}}',
+              'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}',
+              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}',
+              'data: {"type":"content_block_stop","index":0}',
+              'data: {"type":"message_delta"}',
+              'data: {"type":"message_stop"}',
+              'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"late"}}',
+            ].join("\r\n"),
+          ),
+        );
+        // Not closed: message_stop must cancel the reader.
+      },
+      cancel,
+    });
+    await expect(readSseContent(body, "anthropic")).resolves.toBe("hello");
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("ends at EOF without message_stop and handles a final line without newline", async () => {
+    const body = streamOf([
+      'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}',
+    ]);
+    await expect(readSseContent(body, "anthropic")).resolves.toBe("hi");
+  });
+
+  it("throws an Anthropic-prefixed error for a malformed chunk", async () => {
+    const body = streamOf(["data: {not json}\n"]);
+    await expect(readSseContent(body, "anthropic")).rejects.toThrow(
+      "Anthropic returned malformed stream chunk.",
+    );
+  });
+
+  it("reports Anthropic error events and falls back to unknown without a message", async () => {
+    const withMessage = streamOf([
+      'data: {"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}\n',
+    ]);
+    await expect(readSseContent(withMessage, "anthropic")).rejects.toThrow(
+      "Anthropic stream error: overloaded",
+    );
+    const withoutMessage = streamOf(['data: {"type":"error","error":{}}\n']);
+    await expect(readSseContent(withoutMessage, "anthropic")).rejects.toThrow(
+      "Anthropic stream error: unknown",
+    );
+    const errorOnly = streamOf(['data: {"error":{"message":"boom"}}\n']);
+    await expect(readSseContent(errorOnly, "anthropic")).rejects.toThrow(
+      "Anthropic stream error: boom",
+    );
+  });
+
+  it("ignores a null error field", async () => {
+    const body = streamOf([
+      'data: {"type":"content_block_delta","error":null,"delta":{"type":"text_delta","text":"ok"}}\n',
+      'data: {"type":"message_stop"}\n',
+    ]);
+    await expect(readSseContent(body, "anthropic")).resolves.toBe("ok");
+  });
+
+  it("rejects a stream with no text content", async () => {
+    const body = streamOf([
+      'data: {"type":"message_start"}\n',
+      'data: {"type":"message_stop"}\n',
+    ]);
+    await expect(readSseContent(body, "anthropic")).rejects.toThrow(
+      "Unexpected provider response: missing text content.",
+    );
+  });
+
+  it("reports a read failure as an Anthropic interrupted stream", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("connection lost"));
+      },
+    });
+    await expect(readSseContent(body, "anthropic")).rejects.toThrow(
+      "Anthropic stream interrupted: connection lost",
+    );
+  });
+});
+
+describe("readSseContent (gemini)", () => {
+  it("collects candidate text near EOF, ignoring thought and non-text parts", async () => {
+    const body = streamOf([
+      'data: {"candidates":[{"content":{"parts":[{"text":"hel"}]}}]}\n',
+      'data: {"candidates":[{"content":{"parts":[{"text":"hidden","thought":true},{"inlineData":{"mimeType":"image/png","data":"x"}}]}}]}\n',
+      'data: {"candidates":[{"content":{"parts":[{"text":"lo"}]}}]}',
+    ]);
+    await expect(readSseContent(body, "gemini")).resolves.toBe("hello");
+  });
+
+  it("throws a Gemini-prefixed error for a malformed chunk", async () => {
+    const body = streamOf(["data: {not json}\n"]);
+    await expect(readSseContent(body, "gemini")).rejects.toThrow(
+      "Gemini returned malformed stream chunk.",
+    );
+  });
+
+  it("reports Gemini error objects, strings and unknown messages", async () => {
+    const withMessage = streamOf(['data: {"error":{"message":"quota exceeded"}}\n']);
+    await expect(readSseContent(withMessage, "gemini")).rejects.toThrow(
+      "Gemini stream error: quota exceeded",
+    );
+    const withString = streamOf(['data: {"error":"plain failure"}\n']);
+    await expect(readSseContent(withString, "gemini")).rejects.toThrow(
+      "Gemini stream error: plain failure",
+    );
+    const withoutMessage = streamOf(['data: {"error":{}}\n']);
+    await expect(readSseContent(withoutMessage, "gemini")).rejects.toThrow(
+      "Gemini stream error: unknown",
+    );
+  });
+
+  it("ignores a null error field", async () => {
+    const body = streamOf([
+      'data: {"error":null,"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}\n',
+    ]);
+    await expect(readSseContent(body, "gemini")).resolves.toBe("ok");
+  });
+
+  it("rejects a stream with no text content", async () => {
+    const body = streamOf(['data: {"candidates":[]}\n']);
+    await expect(readSseContent(body, "gemini")).rejects.toThrow(
+      "Unexpected provider response: missing text content.",
+    );
+  });
+
+  it("reports a read failure as a Gemini interrupted stream", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("connection lost"));
+      },
+    });
+    await expect(readSseContent(body, "gemini")).rejects.toThrow(
+      "Gemini stream interrupted: connection lost",
+    );
+  });
+});
+
 describe("requestAiProject", () => {
-  it("posts to the provider and returns the message content", async () => {
+  it("posts to the OpenAI-compatible provider and returns the message content", async () => {
     const responseBody = { choices: [{ message: { content: '{"a":1}' } }] };
     let seenUrl = "";
     let seenInit: RequestInit | undefined;
@@ -326,7 +730,73 @@ describe("requestAiProject", () => {
     expect(seenInit?.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it("concatenates array content", async () => {
+  it("posts to Anthropic Messages and reads JSON content", async () => {
+    let seenUrl = "";
+    let seenInit: RequestInit | undefined;
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      seenUrl = url;
+      seenInit = init;
+      return new Response(
+        JSON.stringify({ content: [{ type: "text", text: '{"a":1}' }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+    const anthropic: AiProviderSettings = {
+      format: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude-3-5-sonnet-latest",
+      apiKey: "ant-key",
+    };
+    await expect(requestAiProject(anthropic, "p", fetchImpl)).resolves.toBe('{"a":1}');
+    expect(seenUrl).toBe("https://api.anthropic.com/v1/messages");
+    expect(seenInit?.headers).toEqual({
+      "Content-Type": "application/json",
+      Accept: "text/event-stream, application/json",
+      "User-Agent": "bgm-tools/0.1.0",
+      "x-api-key": "ant-key",
+      "anthropic-version": "2023-06-01",
+    });
+    expect(JSON.parse(seenInit?.body as string)).toEqual({
+      model: "claude-3-5-sonnet-latest",
+      max_tokens: 8192,
+      messages: [{ role: "user", content: "p" }],
+      stream: true,
+    });
+  });
+
+  it("posts to Gemini and reads JSON content", async () => {
+    let seenUrl = "";
+    let seenInit: RequestInit | undefined;
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      seenUrl = url;
+      seenInit = init;
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] } }] }),
+        { status: 200 },
+      );
+    };
+    const gemini: AiProviderSettings = {
+      format: "gemini",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      model: "gemini-2.5-flash",
+      apiKey: "gem-key",
+    };
+    await expect(requestAiProject(gemini, "p", fetchImpl)).resolves.toBe('{"a":1}');
+    expect(seenUrl).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+    );
+    expect(seenInit?.headers).toEqual({
+      "Content-Type": "application/json",
+      Accept: "text/event-stream, application/json",
+      "User-Agent": "bgm-tools/0.1.0",
+      "x-goog-api-key": "gem-key",
+    });
+    expect(JSON.parse(seenInit?.body as string)).toEqual({
+      contents: [{ role: "user", parts: [{ text: "p" }] }],
+    });
+  });
+
+  it("concatenates OpenAI array content", async () => {
     const fetchImpl = async () =>
       new Response(
         JSON.stringify({
@@ -346,11 +816,19 @@ describe("requestAiProject", () => {
     await expect(requestAiProject(settings, "p", fetchImpl)).resolves.toBe("part-apart-b");
   });
 
-  it("rejects empty settings before calling fetch", async () => {
+  it("rejects incomplete settings before calling fetch for every format", async () => {
     const fetchImpl = vi.fn(async () => new Response("{}", { status: 200 }));
-    await expect(
-      requestAiProject({ baseUrl: "", model: "", apiKey: "" }, "p", fetchImpl),
-    ).rejects.toThrow("Fill in Base URL, Model and API key first.");
+    for (const format of ["openai", "anthropic", "gemini"] as AiProviderFormat[]) {
+      await expect(
+        requestAiProject({ format, baseUrl: "", model: "m", apiKey: "k" }, "p", fetchImpl),
+      ).rejects.toThrow("Fill in Base URL, Model and API key first.");
+      await expect(
+        requestAiProject({ format, baseUrl: "https://x", model: "  ", apiKey: "k" }, "p", fetchImpl),
+      ).rejects.toThrow("Fill in Base URL, Model and API key first.");
+      await expect(
+        requestAiProject({ format, baseUrl: "https://x", model: "m", apiKey: " " }, "p", fetchImpl),
+      ).rejects.toThrow("Fill in Base URL, Model and API key first.");
+    }
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -370,6 +848,143 @@ describe("requestAiProject", () => {
     expect(error.message.length).toBeLessThan(400);
   });
 
+  it("redacts the API key echoed in an HTTP error body", async () => {
+    const fetchImpl = async () =>
+      new Response("bad key test-key rejected", { status: 401, statusText: "Unauthorized" });
+    const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
+    expect(error.message).toBe("Provider returned HTTP 401 Unauthorized: bad key [redacted] rejected");
+    expect(error.message).not.toContain("test-key");
+  });
+
+  it("redacts a trimmed API key echoed in an HTTP error body", async () => {
+    const anthropic: AiProviderSettings = {
+      format: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude",
+      apiKey: "  ant-key-123  ",
+    };
+    const fetchImpl = async () => new Response("invalid ant-key-123", { status: 403 });
+    const error = await failureOf(requestAiProject(anthropic, "p", fetchImpl));
+    expect(error.message).toContain("[redacted]");
+    expect(error.message).not.toContain("ant-key-123");
+  });
+
+  it("redacts the API key from statusText and from a body crossing the truncation boundary", async () => {
+    const fetchImpl = async () =>
+      new Response(`${"x".repeat(297)}test-key${"y".repeat(50)}`, {
+        status: 401,
+        statusText: "bad test-key",
+      });
+    const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
+    expect(error.message).toContain("Provider returned HTTP 401 bad [redacted]:");
+    expect(error.message).not.toContain("test-key");
+    expect(error.message).not.toContain("tes");
+    expect(error.message.length).toBeLessThan(400);
+  });
+
+  it("redacts JSON-escaped and URL-encoded key variants from HTTP error bodies", async () => {
+    const key = 'sk-"q"\\s p/e';
+    const custom: AiProviderSettings = { ...settings, apiKey: key };
+
+    const jsonError = await failureOf(
+      requestAiProject(
+        custom,
+        "p",
+        async () => new Response(JSON.stringify({ error: `invalid ${key}` }), { status: 401 }),
+      ),
+    );
+    expect(jsonError.message).toContain("[redacted]");
+    expect(jsonError.message).not.toContain("sk-");
+
+    const encoded = encodeURIComponent(key);
+    const urlError = await failureOf(
+      requestAiProject(
+        custom,
+        "p",
+        async () => new Response(`bad ${encoded}`, { status: 401 }),
+      ),
+    );
+    expect(urlError.message).toContain("[redacted]");
+    expect(urlError.message).not.toContain(encoded.slice(0, 20));
+  });
+
+  it("redacts the API key from a non-JSON 2xx body", async () => {
+    const fetchImpl = async () =>
+      new Response("test-key is invalid", {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      });
+    const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
+    expect(error.message).toContain("Provider returned non-JSON response:");
+    expect(error.message).toContain("[redacted]");
+    expect(error.message).not.toContain("test-key");
+  });
+
+  it("does not leak any prefix of a long API key in a non-JSON 2xx error", async () => {
+    const longKey = "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456";
+    const longSettings: AiProviderSettings = { ...settings, apiKey: longKey };
+    const fetchImpl = async () =>
+      new Response(`${longKey} is invalid`, {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      });
+    const error = await failureOf(requestAiProject(longSettings, "p", fetchImpl));
+    expect(error.message).toContain("Provider returned non-JSON response:");
+    expect(error.message).toContain("[redacted]");
+    expect(error.message).not.toContain(longKey.slice(0, 8));
+  });
+
+  it("does not leak a long key crossing the truncation boundary of a non-JSON body", async () => {
+    const longKey = "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456";
+    const longSettings: AiProviderSettings = { ...settings, apiKey: longKey };
+    const fetchImpl = async () =>
+      new Response(`${"x".repeat(297)}${longKey} tail`, { status: 200 });
+    const error = await failureOf(requestAiProject(longSettings, "p", fetchImpl));
+    expect(error.message).not.toContain(longKey.slice(0, 8));
+    expect(error.message.length).toBeLessThan(400);
+  });
+
+  it("wraps and redacts a response.text() failure on a 2xx response", async () => {
+    const fetchImpl = async () =>
+      ({
+        ok: true,
+        status: 200,
+        statusText: "",
+        headers: new Headers(),
+        text: async () => {
+          throw new Error("body read failed for test-key");
+        },
+      }) as unknown as Response;
+    const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
+    expect(error.message).toBe(
+      "Request to the AI provider failed: body read failed for [redacted]",
+    );
+  });
+
+  it("wraps and redacts a response.text() failure on a non-2xx response", async () => {
+    const fetchImpl = async () =>
+      ({
+        ok: false,
+        status: 500,
+        statusText: "Server Error",
+        headers: new Headers(),
+        text: async () => {
+          throw new Error("body read failed for test-key");
+        },
+      }) as unknown as Response;
+    const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
+    expect(error.message).toBe(
+      "Request to the AI provider failed: body read failed for [redacted]",
+    );
+  });
+
+  it("redacts the API key from an in-stream error message", async () => {
+    const fetchImpl = async () =>
+      sseResponse(['data: {"error":{"message":"bad key test-key"}}\n']);
+    const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
+    expect(error.message).toBe("Provider stream error: bad key [redacted]");
+  });
+
   it("reports a fetch failure without leaking the API key", async () => {
     const fetchImpl = async () => {
       throw new Error("network down");
@@ -377,6 +992,16 @@ describe("requestAiProject", () => {
     const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
     expect(error.message).toContain("Request to the AI provider failed: network down");
     expect(error.message).not.toContain(settings.apiKey);
+  });
+
+  it("redacts the API key from a fetch failure message", async () => {
+    const fetchImpl = async () => {
+      throw new Error("proxy saw key test-key and failed");
+    };
+    const error = await failureOf(requestAiProject(settings, "p", fetchImpl));
+    expect(error.message).toBe(
+      "Request to the AI provider failed: proxy saw key [redacted] and failed",
+    );
   });
 
   it("reports a non-JSON body", async () => {
@@ -393,13 +1018,38 @@ describe("requestAiProject", () => {
     );
   });
 
-  it("reads an event-stream response through the SSE reader", async () => {
+  it("reads an Openai event-stream response through the SSE reader", async () => {
     const fetchImpl = async () =>
       sseResponse([
         'data: {"choices":[{"delta":{"content":"hello"}}]}\n',
         "data: [DONE]\n",
       ]);
     await expect(requestAiProject(settings, "p", fetchImpl)).resolves.toBe("hello");
+  });
+
+  it("reads Anthropic and Gemini event-stream responses with their own protocols", async () => {
+    const anthropic: AiProviderSettings = {
+      format: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude",
+      apiKey: "ant-key",
+    };
+    const anthropicFetch = async () =>
+      sseResponse([
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\n',
+        'data: {"type":"message_stop"}\n',
+      ]);
+    await expect(requestAiProject(anthropic, "p", anthropicFetch)).resolves.toBe("hi");
+
+    const gemini: AiProviderSettings = {
+      format: "gemini",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      model: "gemini-2.5-flash",
+      apiKey: "gem-key",
+    };
+    const geminiFetch = async () =>
+      sseResponse(['data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}\n']);
+    await expect(requestAiProject(gemini, "p", geminiFetch)).resolves.toBe("hi");
   });
 
   it("detects an event-stream content type with a charset suffix", async () => {
@@ -412,6 +1062,21 @@ describe("requestAiProject", () => {
         {
           status: 200,
           headers: { "content-type": "text/event-stream; charset=utf-8" },
+        },
+      );
+    await expect(requestAiProject(settings, "p", fetchImpl)).resolves.toBe("hi");
+  });
+
+  it("detects an event-stream content type case-insensitively", async () => {
+    const fetchImpl = async () =>
+      new Response(
+        streamOf([
+          'data: {"choices":[{"delta":{"content":"hi"}}]}\n',
+          "data: [DONE]\n",
+        ]),
+        {
+          status: 200,
+          headers: { "content-type": "TEXT/EVENT-STREAM; charset=UTF-8" },
         },
       );
     await expect(requestAiProject(settings, "p", fetchImpl)).resolves.toBe("hi");

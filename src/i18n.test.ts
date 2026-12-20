@@ -85,6 +85,30 @@ describe("translate", () => {
     expect(translate("zh-Hant", "restore")).toBe("還原");
   });
 
+  it("translates the API format selector and provider note in all three languages", () => {
+    expect(translate("en", "apiFormat")).toBe("API Format");
+    expect(translate("zh-Hans", "apiFormat")).toBe("API 格式");
+    expect(translate("zh-Hant", "apiFormat")).toBe("API 格式");
+    expect(translate("en", "providerFormatOpenai")).toBe("OpenAI compatible");
+    expect(translate("zh-Hans", "providerFormatOpenai")).toBe("OpenAI 兼容");
+    expect(translate("zh-Hant", "providerFormatOpenai")).toBe("OpenAI 相容");
+    expect(translate("en", "providerFormatAnthropic")).toBe("Anthropic");
+    expect(translate("zh-Hans", "providerFormatAnthropic")).toBe("Anthropic");
+    expect(translate("zh-Hant", "providerFormatAnthropic")).toBe("Anthropic");
+    expect(translate("en", "providerFormatGemini")).toBe("Google Gemini");
+    expect(translate("zh-Hans", "providerFormatGemini")).toBe("Google Gemini");
+    expect(translate("zh-Hant", "providerFormatGemini")).toBe("Google Gemini");
+    expect(translate("en", "providerStoredNote")).toContain("AI Create");
+    expect(translate("en", "providerStoredNote")).toContain("AI Modify");
+    expect(translate("en", "providerStoredNote")).toContain("Desktop only");
+    expect(translate("zh-Hans", "providerStoredNote")).toContain("所有 AI 功能");
+    expect(translate("zh-Hans", "providerStoredNote")).toContain("AI 创建");
+    expect(translate("zh-Hans", "providerStoredNote")).toContain("AI 修改");
+    expect(translate("zh-Hant", "providerStoredNote")).toContain("所有 AI 功能");
+    expect(translate("zh-Hant", "providerStoredNote")).toContain("AI 創作");
+    expect(translate("zh-Hant", "providerStoredNote")).toContain("AI 修改");
+  });
+
   it("keeps the fixed music terms in English for Chinese", () => {
     expect(translate("zh-Hans", "factsLoop")).toBe("Loop");
     expect(translate("zh-Hant", "factsLoop")).toBe("Loop");

@@ -112,7 +112,12 @@ const en = {
   baseUrl: "Base URL",
   model: "Model",
   apiKey: "API Key",
-  providerStoredNote: "Stored locally on this device. Desktop only.",
+  apiFormat: "API Format",
+  providerFormatOpenai: "OpenAI compatible",
+  providerFormatAnthropic: "Anthropic",
+  providerFormatGemini: "Google Gemini",
+  providerStoredNote:
+    "Applies to all AI features (AI Create and AI Modify). Stored only on this device. Desktop only.",
 
   aiCreateHeading: "AI Create",
   fieldScene: "Scene / use",
@@ -374,7 +379,12 @@ const zhHans: Dictionary = {
   baseUrl: "基础 URL",
   model: "模型",
   apiKey: "API 密钥",
-  providerStoredNote: "仅存储在此设备本地。仅桌面端可用。",
+  apiFormat: "API 格式",
+  providerFormatOpenai: "OpenAI 兼容",
+  providerFormatAnthropic: "Anthropic",
+  providerFormatGemini: "Google Gemini",
+  providerStoredNote:
+    "适用于所有 AI 功能（AI 创建与 AI 修改）。仅保存在此设备本地。仅桌面端可用。",
 
   aiCreateHeading: "AI 创建",
   fieldScene: "场景 / 用途",
@@ -624,7 +634,12 @@ const zhHant: Dictionary = {
   baseUrl: "基礎 URL",
   model: "模型",
   apiKey: "API 金鑰",
-  providerStoredNote: "僅儲存於此裝置本機。僅桌面端可用。",
+  apiFormat: "API 格式",
+  providerFormatOpenai: "OpenAI 相容",
+  providerFormatAnthropic: "Anthropic",
+  providerFormatGemini: "Google Gemini",
+  providerStoredNote:
+    "適用於所有 AI 功能（AI 創作與 AI 修改）。僅儲存於此裝置本機。僅桌面端可用。",
 
   aiCreateHeading: "AI 創作",
   fieldScene: "場景 / 用途",

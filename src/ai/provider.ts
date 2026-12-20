@@ -1,14 +1,46 @@
-export type AiProviderSettings = { baseUrl: string; model: string; apiKey: string };
+export type AiProviderFormat = "openai" | "anthropic" | "gemini";
+
+export type AiProviderSettings = {
+  format: AiProviderFormat;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+};
+
+export const PROVIDER_FORMATS: readonly AiProviderFormat[] = ["openai", "anthropic", "gemini"];
+
+const DEFAULT_BASE_URLS: Record<AiProviderFormat, string> = {
+  openai: "https://api.openai.com/v1",
+  anthropic: "https://api.anthropic.com/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta",
+};
+
+export function defaultBaseUrl(format: AiProviderFormat): string {
+  return DEFAULT_BASE_URLS[format];
+}
+
+export function isAiProviderFormat(value: unknown): value is AiProviderFormat {
+  return value === "openai" || value === "anthropic" || value === "gemini";
+}
 
 export const DEFAULT_PROVIDER: AiProviderSettings = {
-  baseUrl: "https://api.openai.com/v1",
+  format: "openai",
+  baseUrl: defaultBaseUrl("openai"),
   model: "",
   apiKey: "",
 };
 
+export const ANTHROPIC_MAX_TOKENS = 8192;
+
 const STORAGE_KEY = "bgm-tools.ai.provider";
 const REQUEST_TIMEOUT_MS = 300_000;
 const MAX_ERROR_SNIPPET = 300;
+
+const PROVIDER_LABELS: Record<AiProviderFormat, string> = {
+  openai: "Provider",
+  anthropic: "Anthropic",
+  gemini: "Gemini",
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -22,6 +54,67 @@ function missingContent(): never {
   throw new Error("Unexpected provider response: missing text content.");
 }
 
+function normalizedBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "");
+}
+
+function secretVariants(apiKey: string): string[] {
+  const keys = [apiKey.trim(), apiKey].filter(
+    (key, index, all) => key.trim() !== "" && all.indexOf(key) === index,
+  );
+  const variants = new Set<string>();
+  for (const key of keys) {
+    variants.add(key);
+    // JSON bodies escape quotes, backslashes and control characters.
+    variants.add(JSON.stringify(key).slice(1, -1));
+    try {
+      const encoded = encodeURIComponent(key);
+      variants.add(encoded);
+      variants.add(encoded.replace(/%[0-9A-F]{2}/g, (match) => match.toLowerCase()));
+    } catch {
+      // Lone surrogates cannot be percent-encoded; the literal variants still apply.
+    }
+  }
+  return [...variants].filter((variant) => variant !== "").sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Replace any literal, JSON-escaped or percent-encoded form of the configured
+ * API key in server-derived error text. An empty key leaves the text unchanged.
+ */
+export function redactSecrets(
+  settings: Pick<AiProviderSettings, "apiKey">,
+  text: string,
+): string {
+  if (text === "") return text;
+  return secretVariants(settings.apiKey).reduce(
+    (result, secret) => result.split(secret).join("[redacted]"),
+    text,
+  );
+}
+
+/** Redact before slicing so a key crossing the limit cannot leave a prefix behind. */
+function redactAndTruncate(
+  settings: Pick<AiProviderSettings, "apiKey">,
+  text: string,
+  limit = MAX_ERROR_SNIPPET,
+): string {
+  return redactSecrets(settings, redactSecrets(settings, text).slice(0, limit));
+}
+
+async function readBodyText(
+  settings: Pick<AiProviderSettings, "apiKey">,
+  response: Response,
+): Promise<string> {
+  try {
+    return await response.text();
+  } catch (error) {
+    throw new Error(
+      redactSecrets(settings, `Request to the AI provider failed: ${messageOf(error)}`),
+    );
+  }
+}
+
 /** Storage may be unavailable (privacy mode, opaque origin); callers get defaults. */
 function resolveStorage(storage?: Storage): Storage {
   return storage ?? window.localStorage;
@@ -29,7 +122,8 @@ function resolveStorage(storage?: Storage): Storage {
 
 /**
  * Read provider settings from one JSON blob. Any failure (no storage, bad JSON,
- * wrong field types) falls back to the default without throwing.
+ * wrong field types) falls back to the default without throwing. Legacy settings
+ * without `format` are read as OpenAI-compatible.
  */
 export function loadProviderSettings(storage?: Storage): AiProviderSettings {
   try {
@@ -37,10 +131,13 @@ export function loadProviderSettings(storage?: Storage): AiProviderSettings {
     if (raw === null) return { ...DEFAULT_PROVIDER };
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) return { ...DEFAULT_PROVIDER };
+    const format = isAiProviderFormat(parsed.format) ? parsed.format : "openai";
     return {
-      baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl : DEFAULT_PROVIDER.baseUrl,
-      model: typeof parsed.model === "string" ? parsed.model : DEFAULT_PROVIDER.model,
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : DEFAULT_PROVIDER.apiKey,
+      format,
+      baseUrl:
+        typeof parsed.baseUrl === "string" ? parsed.baseUrl : defaultBaseUrl(format),
+      model: typeof parsed.model === "string" ? parsed.model : "",
+      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
     };
   } catch {
     return { ...DEFAULT_PROVIDER };
@@ -50,15 +147,39 @@ export function loadProviderSettings(storage?: Storage): AiProviderSettings {
 /** Persist settings; a storage failure only loses persistence, never the in-memory value. */
 export function saveProviderSettings(settings: AiProviderSettings, storage?: Storage): void {
   try {
-    resolveStorage(storage).setItem(STORAGE_KEY, JSON.stringify(settings));
+    resolveStorage(storage).setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        format: settings.format,
+        baseUrl: settings.baseUrl,
+        model: settings.model,
+        apiKey: settings.apiKey,
+      }),
+    );
   } catch {
     // localStorage can be unavailable or full; settings stay in memory.
   }
 }
 
+/**
+ * Pick the base URL after switching format: blank values and any known default are
+ * replaced with the new format's default; custom URLs are kept as-is.
+ */
+export function baseUrlForFormatSwitch(
+  currentBaseUrl: string,
+  nextFormat: AiProviderFormat,
+): string {
+  const current = normalizedBaseUrl(currentBaseUrl);
+  const isDefault = PROVIDER_FORMATS.some(
+    (format) => normalizedBaseUrl(defaultBaseUrl(format)) === current,
+  );
+  if (current === "" || isDefault) return defaultBaseUrl(nextFormat);
+  return currentBaseUrl;
+}
+
 /** `{baseUrl}/chat/completions`, tolerant of trailing slashes; "" for a blank base. */
 export function chatCompletionsUrl(baseUrl: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, "");
+  const base = normalizedBaseUrl(baseUrl);
   return base === "" ? "" : `${base}/chat/completions`;
 }
 
@@ -66,96 +187,188 @@ export function buildChatRequest(
   settings: AiProviderSettings,
   prompt: string,
 ): { url: string; init: RequestInit } {
+  const base = normalizedBaseUrl(settings.baseUrl);
+  const model = settings.model.trim();
+  const apiKey = settings.apiKey.trim();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "text/event-stream, application/json",
+    // Explicit UA overrides tauri-plugin-http's default so the Magpie gateway can identify this client.
+    "User-Agent": "bgm-tools/0.1.0",
+  };
+
+  let url: string;
+  let body: unknown;
+  if (settings.format === "anthropic") {
+    url = `${base}/messages`;
+    headers["x-api-key"] = apiKey;
+    headers["anthropic-version"] = "2023-06-01";
+    body = {
+      model,
+      max_tokens: ANTHROPIC_MAX_TOKENS,
+      messages: [{ role: "user", content: prompt }],
+      stream: true,
+    };
+  } else if (settings.format === "gemini") {
+    url = `${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+    headers["x-goog-api-key"] = apiKey;
+    body = { contents: [{ role: "user", parts: [{ text: prompt }] }] };
+  } else {
+    url = chatCompletionsUrl(settings.baseUrl);
+    headers.Authorization = `Bearer ${apiKey}`;
+    body = {
+      model,
+      messages: [{ role: "user", content: prompt }],
+      stream: true,
+    };
+  }
+
   return {
-    url: chatCompletionsUrl(settings.baseUrl),
-    init: {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream, application/json",
-        Authorization: `Bearer ${settings.apiKey}`,
-        // Explicit UA overrides tauri-plugin-http's default so the Magpie gateway can identify this client.
-        "User-Agent": "bgm-tools/0.1.0",
-      },
-      body: JSON.stringify({
-        model: settings.model,
-        messages: [{ role: "user", content: prompt }],
-        stream: true,
-      }),
-    },
+    url,
+    init: { method: "POST", headers, body: JSON.stringify(body) },
   };
 }
 
-/** Read `choices[0].message.content`, joining array parts that are `type: "text"`. */
-export function extractMessageContent(body: unknown): string {
-  if (!isRecord(body)) missingContent();
-  const { choices } = body;
-  if (!Array.isArray(choices) || choices.length === 0) missingContent();
+/** In-stream `/error` fields are only treated as errors when present and non-empty. */
+function nonEmptyError(value: unknown): unknown | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (value === "") return undefined;
+  return value;
+}
+
+function streamErrorMessage(format: AiProviderFormat, error: unknown): string {
+  if (format !== "anthropic" && typeof error === "string") return error;
+  if (isRecord(error) && typeof error.message === "string") return error.message;
+  return "unknown";
+}
+
+function openaiDeltaText(chunk: unknown): string {
+  const choice = isRecord(chunk) && Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
+  const delta = isRecord(choice) ? choice.delta : undefined;
+  if (!isRecord(delta)) return "";
+  const piece = delta.content;
+  if (typeof piece === "string") return piece;
+  if (!Array.isArray(piece)) return "";
+  return piece
+    .map((part) =>
+      isRecord(part) && part.type === "text" && typeof part.text === "string" ? part.text : "",
+    )
+    .join("");
+}
+
+function anthropicDeltaText(chunk: unknown): string {
+  if (!isRecord(chunk) || chunk.type !== "content_block_delta") return "";
+  const delta = chunk.delta;
+  return isRecord(delta) && delta.type === "text_delta" && typeof delta.text === "string"
+    ? delta.text
+    : "";
+}
+
+function geminiPartsText(parts: unknown): string {
+  if (!Array.isArray(parts)) return "";
+  return parts
+    .map((part) =>
+      isRecord(part) && typeof part.text === "string" && part.thought !== true ? part.text : "",
+    )
+    .join("");
+}
+
+function geminiResponseText(body: unknown): string {
+  if (!isRecord(body) || !Array.isArray(body.candidates) || body.candidates.length === 0) {
+    return "";
+  }
+  const candidate = body.candidates[0];
+  if (!isRecord(candidate) || !isRecord(candidate.content)) return "";
+  return geminiPartsText(candidate.content.parts);
+}
+
+function openaiMessageText(body: unknown): string {
+  if (!isRecord(body)) return "";
+  const choices = body.choices;
+  if (!Array.isArray(choices) || choices.length === 0) return "";
   const first = choices[0];
-  if (!isRecord(first) || !isRecord(first.message)) missingContent();
+  if (!isRecord(first) || !isRecord(first.message)) return "";
   const content = first.message.content;
-  if (typeof content === "string") {
-    if (content.trim() === "") missingContent();
-    return content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) =>
+      isRecord(part) && part.type === "text" && typeof part.text === "string" ? part.text : "",
+    )
+    .join("");
+}
+
+function anthropicMessageText(body: unknown): string {
+  if (!isRecord(body) || !Array.isArray(body.content)) return "";
+  return body.content
+    .map((block) =>
+      isRecord(block) && block.type === "text" && typeof block.text === "string" ? block.text : "",
+    )
+    .join("");
+}
+
+/** Extract assistant text from a non-stream JSON response for the given protocol. */
+export function extractResponseContent(format: AiProviderFormat, body: unknown): string {
+  let text: string;
+  if (format === "anthropic") {
+    text = anthropicMessageText(body);
+  } else if (format === "gemini") {
+    text = (Array.isArray(body) ? body : [body]).map(geminiResponseText).join("");
+  } else {
+    text = openaiMessageText(body);
   }
-  if (Array.isArray(content)) {
-    const text = content
-      .map((part) =>
-        isRecord(part) && part.type === "text" && typeof part.text === "string" ? part.text : "",
-      )
-      .join("");
-    if (text.trim() === "") missingContent();
-    return text;
-  }
-  missingContent();
+  if (text.trim() === "") missingContent();
+  return text;
+}
+
+/** Extract assistant text from one parsed SSE JSON payload. */
+function streamChunkText(format: AiProviderFormat, chunk: unknown): string {
+  if (format === "anthropic") return anthropicDeltaText(chunk);
+  if (format === "gemini") return geminiResponseText(chunk);
+  return openaiDeltaText(chunk);
 }
 
 /**
- * Concatenate `choices[0].delta.content` from an OpenAI-compatible SSE stream.
- * Only `data:` lines are read; `[DONE]` ends the stream early. Malformed chunks,
- * in-stream error events and read failures all throw with a provider-prefixed message.
+ * Concatenate text from an SSE stream in the given protocol's wire format.
+ * Only `data:` lines are read. OpenAI ends on `[DONE]`, Anthropic on `message_stop`,
+ * Gemini at EOF. Malformed chunks, in-stream error events and read failures throw
+ * with a protocol-prefixed message.
  */
-export async function readSseContent(body: ReadableStream<Uint8Array>): Promise<string> {
+export async function readSseContent(
+  body: ReadableStream<Uint8Array>,
+  format: AiProviderFormat = "openai",
+): Promise<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const label = PROVIDER_LABELS[format];
   let content = "";
   let buffer = "";
 
-  /** Handle one complete line; returns true when the `[DONE]` sentinel is seen. */
+  /** Handle one complete line; returns true when the protocol's end marker is seen. */
   function consume(line: string): boolean {
     if (!line.startsWith("data:")) return false;
     const data = line.slice(5).trim();
     if (data === "") return false;
-    if (data === "[DONE]") return true;
+    if (format === "openai" && data === "[DONE]") return true;
     let chunk: unknown;
     try {
       chunk = JSON.parse(data);
     } catch {
-      throw new Error("Provider returned malformed stream chunk.");
+      throw new Error(`${label} returned malformed stream chunk.`);
     }
-    if (isRecord(chunk) && chunk.error !== undefined) {
-      const message =
-        typeof chunk.error === "string"
-          ? chunk.error
-          : isRecord(chunk.error) && typeof chunk.error.message === "string"
-            ? chunk.error.message
-            : "unknown";
-      throw new Error(`Provider stream error: ${message}`);
-    }
-    const choice = isRecord(chunk) && Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
-    const delta = isRecord(choice) ? choice.delta : undefined;
-    if (isRecord(delta)) {
-      const piece = delta.content;
-      if (typeof piece === "string") {
-        content += piece;
-      } else if (Array.isArray(piece)) {
-        for (const part of piece) {
-          if (isRecord(part) && part.type === "text" && typeof part.text === "string") {
-            content += part.text;
-          }
+    if (isRecord(chunk)) {
+      const error = nonEmptyError(chunk.error);
+      if (format === "anthropic") {
+        if (chunk.type === "error" || error !== undefined) {
+          const message = error === undefined ? "unknown" : streamErrorMessage(format, error);
+          throw new Error(`${label} stream error: ${message}`);
         }
+      } else if (error !== undefined) {
+        throw new Error(`${label} stream error: ${streamErrorMessage(format, error)}`);
       }
     }
+    if (format === "anthropic" && isRecord(chunk) && chunk.type === "message_stop") return true;
+    content += streamChunkText(format, chunk);
     return false;
   }
 
@@ -166,7 +379,7 @@ export async function readSseContent(body: ReadableStream<Uint8Array>): Promise<
       try {
         result = await reader.read();
       } catch (error) {
-        throw new Error(`Provider stream interrupted: ${messageOf(error)}`);
+        throw new Error(`${label} stream interrupted: ${messageOf(error)}`);
       }
       if (result.done) break;
       buffer += decoder.decode(result.value, { stream: true });
@@ -198,9 +411,9 @@ export async function readSseContent(body: ReadableStream<Uint8Array>): Promise<
 }
 
 /**
- * Ask an OpenAI-compatible provider for one assistant message. Errors never include
- * the API key; request details are never logged. `fetchImpl` is injected so tests can
- * run without Tauri.
+ * Ask an AI provider for one assistant message using the configured protocol.
+ * Errors never include the API key; request details are never logged. `fetchImpl`
+ * is injected so tests can run without Tauri.
  */
 export async function requestAiProject(
   settings: AiProviderSettings,
@@ -220,27 +433,44 @@ export async function requestAiProject(
   try {
     response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   } catch (error) {
-    throw new Error(`Request to the AI provider failed: ${messageOf(error)}`);
+    throw new Error(
+      redactSecrets(settings, `Request to the AI provider failed: ${messageOf(error)}`),
+    );
   }
 
   if (!response.ok) {
-    const snippet = (await response.text()).slice(0, MAX_ERROR_SNIPPET);
+    const snippet = redactAndTruncate(settings, await readBodyText(settings, response));
     const statusText = response.statusText ? ` ${response.statusText}` : "";
-    throw new Error(`Provider returned HTTP ${response.status}${statusText}: ${snippet}`);
+    throw new Error(
+      redactSecrets(
+        settings,
+        `Provider returned HTTP ${response.status}${statusText}: ${snippet}`,
+      ),
+    );
   }
 
   const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
   if (contentType.includes("text/event-stream")) {
     if (!response.body) throw new Error("Provider returned no stream body.");
-    return readSseContent(response.body);
+    try {
+      return await readSseContent(response.body, settings.format);
+    } catch (error) {
+      throw new Error(redactSecrets(settings, messageOf(error)));
+    }
   }
 
+  // Parse from redacted source text: runtime JSON.parse errors can echo a body
+  // preview that cuts a long API key mid-way, so their message is never exposed.
+  const responseText = await readBodyText(settings, response);
   let body: unknown;
   try {
-    body = await response.json();
-  } catch (error) {
-    throw new Error(`Provider returned non-JSON response: ${messageOf(error).slice(0, MAX_ERROR_SNIPPET)}`);
+    body = JSON.parse(responseText);
+  } catch {
+    const detail = redactAndTruncate(settings, responseText);
+    throw new Error(
+      redactSecrets(settings, `Provider returned non-JSON response: ${detail}`),
+    );
   }
 
-  return extractMessageContent(body);
+  return extractResponseContent(settings.format, body);
 }
