@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/core", () => core);
 
 import {
   applyProjectPatch,
+  deleteSoundSource,
   fileName,
   importSoundSource,
   isSafeExportName,
@@ -115,6 +116,8 @@ describe("listSoundSources", () => {
         {
           id: "synth_8bit",
           name: "Built-in 8-bit Synth",
+          version: "0.1.0",
+          builtin: true,
           type: "synth",
           commercial_use: "allowed",
           presets: [{ id: "square_lead", name: "Square Lead" }],
@@ -143,37 +146,147 @@ describe("listSoundSources", () => {
       issues: [],
     });
   });
+
+  it("degrades missing or malformed version/builtin fields on each source", async () => {
+    core.invoke.mockResolvedValue({
+      directory: "/data/sound-sources",
+      sources: [
+        {
+          id: "piano",
+          name: "Piano",
+          type: "sfz",
+          commercial_use: "unknown",
+          presets: [{ id: "a", name: "A" }, null, { id: 3 }],
+        },
+        {
+          id: "bad",
+          name: "Bad",
+          version: 3,
+          builtin: "yes",
+          type: "sf2",
+          commercial_use: "unknown",
+          presets: null,
+        },
+        null,
+      ],
+      issues: [],
+    });
+    await expect(listSoundSources()).resolves.toEqual({
+      directory: "/data/sound-sources",
+      sources: [
+        {
+          id: "piano",
+          name: "Piano",
+          version: "",
+          builtin: false,
+          type: "sfz",
+          commercial_use: "unknown",
+          presets: [{ id: "a", name: "A" }, { id: "", name: "" }],
+        },
+        {
+          id: "bad",
+          name: "Bad",
+          version: "",
+          builtin: false,
+          type: "sf2",
+          commercial_use: "unknown",
+          presets: [],
+        },
+      ],
+      issues: [],
+    });
+  });
 });
 
 describe("importSoundSource", () => {
-  it("invokes the import command with the picked folder and returns the payload", async () => {
+  it("invokes the import command with sourcePath/overwrite and returns the payload", async () => {
     const payload = {
       ok: true,
       directory: "/data/sound-sources",
+      imported: ["Piano"],
+      conflicts: [],
       issues: [],
     };
     core.invoke.mockResolvedValue(payload);
 
-    await expect(importSoundSource("/tmp/MyPack")).resolves.toEqual(payload);
+    await expect(importSoundSource("/tmp/Piano.zip")).resolves.toEqual(payload);
     expect(core.invoke).toHaveBeenCalledWith("import_sound_source", {
-      sourceDir: "/tmp/MyPack",
+      sourcePath: "/tmp/Piano.zip",
+      overwrite: false,
+    });
+
+    await importSoundSource("/tmp/Piano.zip", true);
+    expect(core.invoke).toHaveBeenLastCalledWith("import_sound_source", {
+      sourcePath: "/tmp/Piano.zip",
+      overwrite: true,
     });
   });
 
-  it("keeps failure issues and passes them through", async () => {
+  it("passes conflicts and issues through with normalized conflict structure", async () => {
+    const conflict = {
+      name: "Piano",
+      folder: "Piano",
+      existing: { version: "1.9", file_count: 2, total_bytes: 100 },
+      incoming: { version: "1.10", file_count: 1, total_bytes: 50 },
+      comparison: "newer",
+    };
+    core.invoke.mockResolvedValue({
+      ok: false,
+      directory: "/data/sound-sources",
+      imported: [],
+      conflicts: [
+        conflict,
+        {
+          name: 1,
+          existing: { version: 2, file_count: -1, total_bytes: Number.NaN },
+          incoming: null,
+          comparison: "sideways",
+        },
+        null,
+      ],
+      issues: [],
+    });
+
+    await expect(importSoundSource("/tmp/Piano")).resolves.toEqual({
+      ok: false,
+      directory: "/data/sound-sources",
+      imported: [],
+      conflicts: [
+        conflict,
+        {
+          name: "",
+          folder: "",
+          existing: { version: "", file_count: 0, total_bytes: 0 },
+          incoming: { version: "", file_count: 0, total_bytes: 0 },
+          comparison: "unknown",
+        },
+      ],
+      issues: [],
+    });
+  });
+
+  it("keeps failure issues and filters malformed imported ids", async () => {
     const issues = [
       {
         code: "E_FORMAT_UNSUPPORTED",
-        path: "example.source.json",
-        message: "resource path 'GM_Basic.sf2' does not exist in the package",
-        hint: "把资源放进音源包。",
+        path: "Piano.sf2",
+        message: "failed to parse SoundFont 'Piano.sf2': missing phdr chunk",
+        hint: "确认是标准 SF2。",
       },
     ];
-    core.invoke.mockResolvedValue({ ok: false, directory: "/data/sound-sources", issues });
+    core.invoke.mockResolvedValue({
+      ok: false,
+      directory: "/data/sound-sources",
+      imported: ["Good", 3, null],
+      conflicts: [],
+      issues,
+    });
 
     await expect(importSoundSource("/tmp/Broken")).resolves.toEqual({
       ok: false,
       directory: "/data/sound-sources",
+      imported: ["Good"],
+      conflicts: [],
       issues,
     });
   });
@@ -183,11 +296,65 @@ describe("importSoundSource", () => {
     await expect(importSoundSource("/tmp/MyPack")).resolves.toEqual({
       ok: false,
       directory: "",
+      imported: [],
+      conflicts: [],
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({
+      ok: "yes",
+      directory: 3,
+      imported: "nope",
+      conflicts: "nope",
+      issues: "nope",
+    });
+    await expect(importSoundSource("/tmp/MyPack")).resolves.toEqual({
+      ok: false,
+      directory: "",
+      imported: [],
+      conflicts: [],
+      issues: [],
+    });
+  });
+});
+
+describe("deleteSoundSource", () => {
+  it("invokes the delete command with sourceId and returns the payload", async () => {
+    const payload = { ok: true, directory: "/data/sound-sources", issues: [] };
+    core.invoke.mockResolvedValue(payload);
+
+    await expect(deleteSoundSource("Piano")).resolves.toEqual(payload);
+    expect(core.invoke).toHaveBeenCalledWith("delete_sound_source", { sourceId: "Piano" });
+  });
+
+  it("passes failure issues through", async () => {
+    const issues = [
+      {
+        code: "E_SOURCE_NOT_FOUND",
+        path: "",
+        message: "sound source 'Ghost' is not installed in the sound source library",
+        hint: "确认 source_id 后重试。",
+      },
+    ];
+    core.invoke.mockResolvedValue({ ok: false, directory: "/data/sound-sources", issues });
+
+    await expect(deleteSoundSource("Ghost")).resolves.toEqual({
+      ok: false,
+      directory: "/data/sound-sources",
+      issues,
+    });
+  });
+
+  it("degrades missing or malformed fields to a failed empty result", async () => {
+    core.invoke.mockResolvedValue(null);
+    await expect(deleteSoundSource("Piano")).resolves.toEqual({
+      ok: false,
+      directory: "",
       issues: [],
     });
 
     core.invoke.mockResolvedValue({ ok: "yes", directory: 3, issues: "nope" });
-    await expect(importSoundSource("/tmp/MyPack")).resolves.toEqual({
+    await expect(deleteSoundSource("Piano")).resolves.toEqual({
       ok: false,
       directory: "",
       issues: [],

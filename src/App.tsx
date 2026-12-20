@@ -672,7 +672,15 @@ export function App() {
         aria-labelledby="tab-sounds"
         hidden={activeTab !== "sounds"}
       >
-        <SoundSourcesPanel disabled={exporting || busy} />
+        <SoundSourcesPanel
+          disabled={exporting || busy}
+          tracks={(parsed.project?.tracks ?? []).map((track) => ({
+            id: track.id,
+            name: track.name,
+            sourceId: track.instrument_ref.source_id,
+          }))}
+          onFallbackSource={(sourceId) => applyEdit({ kind: "fallback_source", sourceId })}
+        />
       </div>
 
       <div

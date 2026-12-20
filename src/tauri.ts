@@ -22,6 +22,8 @@ export type SoundSourcePresetSummary = { id: string; name: string };
 export type SoundSourceSummary = {
   id: string;
   name: string;
+  version: string;
+  builtin: boolean;
   type: string;
   commercial_use: string;
   presets: SoundSourcePresetSummary[];
@@ -33,11 +35,87 @@ export type SoundSourceList = {
   issues: ValidationIssue[];
 };
 
+export type SoundSourceImportStats = {
+  version: string;
+  file_count: number;
+  total_bytes: number;
+};
+
+export type SoundSourceImportComparison = "newer" | "older" | "same" | "unknown";
+
+export type SoundSourceImportConflict = {
+  name: string;
+  folder: string;
+  existing: SoundSourceImportStats;
+  incoming: SoundSourceImportStats;
+  comparison: SoundSourceImportComparison;
+};
+
 export type SoundSourceImport = {
+  ok: boolean;
+  directory: string;
+  imported: string[];
+  conflicts: SoundSourceImportConflict[];
+  issues: ValidationIssue[];
+};
+
+export type SoundSourceDelete = {
   ok: boolean;
   directory: string;
   issues: ValidationIssue[];
 };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeSourceSummary(value: unknown): SoundSourceSummary | null {
+  if (!isRecord(value)) return null;
+  const presets: SoundSourcePresetSummary[] = Array.isArray(value["presets"])
+    ? value["presets"].filter(isRecord).map((preset) => ({
+        id: typeof preset["id"] === "string" ? preset["id"] : "",
+        name: typeof preset["name"] === "string" ? preset["name"] : "",
+      }))
+    : [];
+  return {
+    id: typeof value["id"] === "string" ? value["id"] : "",
+    name: typeof value["name"] === "string" ? value["name"] : "",
+    version: typeof value["version"] === "string" ? value["version"] : "",
+    builtin: typeof value["builtin"] === "boolean" ? value["builtin"] : false,
+    type: typeof value["type"] === "string" ? value["type"] : "",
+    commercial_use:
+      typeof value["commercial_use"] === "string" ? value["commercial_use"] : "",
+    presets,
+  };
+}
+
+function normalizeImportStats(value: unknown): SoundSourceImportStats {
+  const stats = isRecord(value) ? value : {};
+  const count = (raw: unknown): number =>
+    typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : 0;
+  return {
+    version: typeof stats["version"] === "string" ? stats["version"] : "",
+    file_count: count(stats["file_count"]),
+    total_bytes: count(stats["total_bytes"]),
+  };
+}
+
+const COMPARISONS: readonly string[] = ["newer", "older", "same", "unknown"];
+
+function normalizeImportConflict(value: unknown): SoundSourceImportConflict | null {
+  if (!isRecord(value)) return null;
+  const comparison =
+    typeof value["comparison"] === "string" && COMPARISONS.includes(value["comparison"])
+      ? (value["comparison"] as SoundSourceImportComparison)
+      : "unknown";
+  return {
+    name: typeof value["name"] === "string" ? value["name"] : "",
+    folder: typeof value["folder"] === "string" ? value["folder"] : "",
+    existing: normalizeImportStats(value["existing"]),
+    incoming: normalizeImportStats(value["incoming"]),
+    comparison,
+  };
+}
 
 /** True inside the Tauri webview, false in a plain browser. */
 export function isTauri(): boolean {
@@ -51,17 +129,46 @@ export function validateJson(json: string): Promise<ValidationReport> {
 /** Installed sound sources and load issues; missing fields degrade to empty values. */
 export async function listSoundSources(): Promise<SoundSourceList> {
   const list = await invoke<Partial<SoundSourceList> | null>("list_sound_sources");
+  const sources = Array.isArray(list?.sources)
+    ? list.sources
+        .map(normalizeSourceSummary)
+        .filter((source): source is SoundSourceSummary => source !== null)
+    : [];
   return {
     directory: typeof list?.directory === "string" ? list.directory : "",
-    sources: Array.isArray(list?.sources) ? list.sources : [],
+    sources,
     issues: Array.isArray(list?.issues) ? list.issues : [],
   };
 }
 
-/** Import one sound source package folder; missing fields degrade to a failed result. */
-export async function importSoundSource(sourceDir: string): Promise<SoundSourceImport> {
+/** Import one folder, `.zip` or `.sf2` file; missing fields degrade to a failed result. */
+export async function importSoundSource(
+  sourcePath: string,
+  overwrite = false,
+): Promise<SoundSourceImport> {
   const result = await invoke<Partial<SoundSourceImport> | null>("import_sound_source", {
-    sourceDir,
+    sourcePath,
+    overwrite,
+  });
+  return {
+    ok: result?.ok === true,
+    directory: typeof result?.directory === "string" ? result.directory : "",
+    imported: Array.isArray(result?.imported)
+      ? result.imported.filter((id): id is string => typeof id === "string")
+      : [],
+    conflicts: Array.isArray(result?.conflicts)
+      ? result.conflicts
+          .map(normalizeImportConflict)
+          .filter((conflict): conflict is SoundSourceImportConflict => conflict !== null)
+      : [],
+    issues: Array.isArray(result?.issues) ? result.issues : [],
+  };
+}
+
+/** Delete one managed sound source; missing fields degrade to a failed result. */
+export async function deleteSoundSource(sourceId: string): Promise<SoundSourceDelete> {
+  const result = await invoke<Partial<SoundSourceDelete> | null>("delete_sound_source", {
+    sourceId,
   });
   return {
     ok: result?.ok === true,

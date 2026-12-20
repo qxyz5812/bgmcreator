@@ -119,6 +119,17 @@ export type SetInstrumentPatch = {
   instrument_ref: InstrumentRef;
 };
 
+export const FALLBACK_SOURCE_ID = "synth_8bit";
+
+export function fallbackPresetForRole(role: string): string {
+  if (role === "bass") return "triangle_bass";
+  if (role === "percussion") return "noise_perc";
+  return "square_lead";
+}
+
+/** Replace every track referencing `sourceId` with the built-in 8-bit fallback preset. */
+export type FallbackSourcePatch = { kind: "fallback_source"; sourceId: string };
+
 export type AddBarPatch = { kind: "add_bar"; length_ticks: number };
 
 /** One atomic multi-note write against a track: updates merge like `update`; deletes use original indices. */
@@ -135,6 +146,7 @@ export type ProjectPatch =
   | BatchNotesPatch
   | AddTrackPatch
   | SetInstrumentPatch
+  | FallbackSourcePatch
   | AddBarPatch;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -562,6 +574,31 @@ function setInstrumentInJson(
   return JSON.stringify(value, null, 2);
 }
 
+function applyFallbackSourceToJson(
+  text: string,
+  value: Record<string, unknown>,
+  tracks: unknown[],
+  patch: FallbackSourcePatch,
+): string | null {
+  if (typeof patch.sourceId !== "string" || patch.sourceId === "") return null;
+  let changed = false;
+  for (const raw of tracks) {
+    if (!isRecord(raw)) return null;
+    const instrument = raw["instrument_ref"];
+    if (!isRecord(instrument)) return null;
+    const sourceId = instrument["source_id"];
+    if (typeof sourceId !== "string") return null;
+    if (sourceId !== patch.sourceId) continue;
+    const role = raw["role"];
+    raw["instrument_ref"] = {
+      source_id: FALLBACK_SOURCE_ID,
+      preset: fallbackPresetForRole(typeof role === "string" ? role : ""),
+    };
+    changed = true;
+  }
+  return changed ? JSON.stringify(value, null, 2) : text;
+}
+
 function addBarToJson(value: Record<string, unknown>, patch: AddBarPatch): string | null {
   const oldLength = value["length_ticks"];
   const newLength = patch.length_ticks;
@@ -664,6 +701,9 @@ export function applyProjectToJson(text: string, patch: ProjectPatch): string | 
   if (patch.kind === "add_track") return addTrackToJson(value, tracks, patch);
   if (patch.kind === "set_instrument") {
     return setInstrumentInJson(text, value, tracks, patch);
+  }
+  if (patch.kind === "fallback_source") {
+    return applyFallbackSourceToJson(text, value, tracks, patch);
   }
 
   const rawTrack = tracks.find(

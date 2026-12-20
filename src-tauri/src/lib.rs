@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use music_core::{
     app_sound_sources, apply_patch, save_project_json, validate_project_with_available_sources,
-    SoundSourceIndex, SoundSourceSummary, ValidationIssue, ValidationReport,
+    SoundSourceDeleteOutcome, SoundSourceImportConflict, SoundSourceImportOutcome,
+    SoundSourceIndex, SoundSourceSummary, ValidationIssue, ValidationReport, BUILTIN_SOURCE_ID,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -210,42 +211,116 @@ fn list_sound_sources(app: tauri::AppHandle) -> SoundSourceList {
     }
 }
 
-/// Result of importing one sound source package (contract §10.4).
+/// Result of importing one sound source input (contract §10.7).
 #[derive(Serialize)]
 struct SoundSourceImport {
+    ok: bool,
+    directory: String,
+    imported: Vec<String>,
+    conflicts: Vec<SoundSourceImportConflict>,
+    issues: Vec<ValidationIssue>,
+}
+
+/// Result of deleting one managed sound source (contract §10.7).
+#[derive(Serialize)]
+struct SoundSourceDelete {
     ok: bool,
     directory: String,
     issues: Vec<ValidationIssue>,
 }
 
-/// Import a sound source package folder into the app-level library directory (contract §10.2).
-/// Expected failures return `ok: false` with issues, never a panic or command error.
+fn load_failure_issue(message: String, hint: &str) -> ValidationIssue {
+    ValidationIssue {
+        code: "E_LOAD_FAILED".to_owned(),
+        path: String::new(),
+        message,
+        hint: Some(hint.to_owned()),
+    }
+}
+
+fn import_failure(directory: &str, message: String) -> SoundSourceImport {
+    SoundSourceImport {
+        ok: false,
+        directory: directory.to_owned(),
+        imported: Vec::new(),
+        conflicts: Vec::new(),
+        issues: vec![load_failure_issue(
+            message,
+            "无法定位音源库目录（可执行文件所在目录或应用数据目录）；未导入任何文件。",
+        )],
+    }
+}
+
+fn delete_failure(directory: &str, message: String) -> SoundSourceDelete {
+    SoundSourceDelete {
+        ok: false,
+        directory: directory.to_owned(),
+        issues: vec![load_failure_issue(
+            message,
+            "无法定位音源库目录（可执行文件所在目录或应用数据目录）；未删除任何文件。",
+        )],
+    }
+}
+
+fn to_import_outcome(directory: &Path, outcome: SoundSourceImportOutcome) -> SoundSourceImport {
+    SoundSourceImport {
+        ok: outcome.ok,
+        directory: directory.to_string_lossy().into_owned(),
+        imported: outcome.imported,
+        conflicts: outcome.conflicts,
+        issues: outcome.issues,
+    }
+}
+
+fn to_delete_outcome(directory: &Path, outcome: SoundSourceDeleteOutcome) -> SoundSourceDelete {
+    SoundSourceDelete {
+        ok: outcome.ok,
+        directory: directory.to_string_lossy().into_owned(),
+        issues: outcome.issues,
+    }
+}
+
+/// Import a folder, `.zip` or single `.sf2` into the app-level library directory
+/// (contract §10.2–§10.4). Expected failures return `ok: false` with issues, never a panic.
 #[tauri::command]
-fn import_sound_source(source_dir: String, app: tauri::AppHandle) -> SoundSourceImport {
+fn import_sound_source(
+    source_path: String,
+    overwrite: bool,
+    app: tauri::AppHandle,
+) -> SoundSourceImport {
     let directory = match sound_source_dir(&app) {
         Ok(dir) => dir,
-        Err(error) => {
-            return SoundSourceImport {
-                ok: false,
-                directory: String::new(),
-                issues: vec![ValidationIssue {
-                    code: "E_LOAD_FAILED".to_owned(),
-                    path: String::new(),
-                    message: error,
-                    hint: Some(
-                        "无法定位音源库目录（可执行文件所在目录或应用数据目录）；未导入任何文件。"
-                            .to_owned(),
-                    ),
-                }],
-            };
-        }
+        Err(error) => return import_failure("", error),
     };
-    let result = music_core::import_sound_source(Path::new(&source_dir), &directory);
-    SoundSourceImport {
-        ok: result.ok,
-        directory: directory.to_string_lossy().into_owned(),
-        issues: result.issues,
+    let result = music_core::import_sound_source(Path::new(&source_path), &directory, overwrite);
+    to_import_outcome(&directory, result)
+}
+
+/// Delete one managed sound source from the app-level library directory (contract §10.5).
+/// The built-in `synth_8bit` is rejected before library resolution; expected failures
+/// return `ok: false` with issues, never a panic.
+#[tauri::command]
+fn delete_sound_source(source_id: String, app: tauri::AppHandle) -> SoundSourceDelete {
+    if source_id == BUILTIN_SOURCE_ID {
+        let directory = sound_source_dir(&app).ok();
+        let result = music_core::delete_sound_source(
+            &source_id,
+            directory.as_deref().unwrap_or_else(|| Path::new("")),
+        );
+        return SoundSourceDelete {
+            ok: result.ok,
+            directory: directory
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            issues: result.issues,
+        };
     }
+    let directory = match sound_source_dir(&app) {
+        Ok(dir) => dir,
+        Err(error) => return delete_failure("", error),
+    };
+    let result = music_core::delete_sound_source(&source_id, &directory);
+    to_delete_outcome(&directory, result)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -260,7 +335,8 @@ pub fn run() {
             save_project_file,
             apply_project_patch,
             list_sound_sources,
-            import_sound_source
+            import_sound_source,
+            delete_sound_source
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -270,8 +346,17 @@ pub fn run() {
 mod tests {
     #[cfg(not(target_os = "macos"))]
     use super::executable_sound_source_dir;
+    use super::{
+        delete_failure, import_failure, to_delete_outcome, to_import_outcome, SoundSourceDelete,
+        SoundSourceImport,
+    };
+    use music_core::{
+        SoundSourceDeleteOutcome, SoundSourceImportConflict, SoundSourceImportOutcome,
+        SoundSourceImportStats, BUILTIN_SOURCE_ID,
+    };
+    use std::path::Path;
     #[cfg(not(target_os = "macos"))]
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     #[cfg(not(target_os = "macos"))]
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -365,5 +450,91 @@ mod tests {
             executable_sound_source_dir(Some(Path::new("/")), None),
             None
         );
+    }
+
+    #[test]
+    fn import_failure_response_is_empty_and_reports_load_failure() {
+        let response: SoundSourceImport = import_failure("", "cannot resolve".to_owned());
+        assert!(!response.ok);
+        assert_eq!(response.directory, "");
+        assert!(response.imported.is_empty());
+        assert!(response.conflicts.is_empty());
+        assert_eq!(response.issues.len(), 1);
+        assert_eq!(response.issues[0].code, "E_LOAD_FAILED");
+        assert_eq!(response.issues[0].path, "");
+        assert_eq!(response.issues[0].message, "cannot resolve");
+    }
+
+    #[test]
+    fn delete_failure_response_keeps_directory_and_reports_load_failure() {
+        let response: SoundSourceDelete =
+            delete_failure("/opt/bgm/sound-sources", "cannot resolve".to_owned());
+        assert!(!response.ok);
+        assert_eq!(response.directory, "/opt/bgm/sound-sources");
+        assert_eq!(response.issues.len(), 1);
+        assert_eq!(response.issues[0].code, "E_LOAD_FAILED");
+    }
+
+    #[test]
+    fn import_outcome_maps_directory_imported_conflicts_and_issues() {
+        let outcome = SoundSourceImportOutcome {
+            ok: false,
+            imported: vec!["Piano".to_owned()],
+            conflicts: vec![SoundSourceImportConflict {
+                name: "Piano".to_owned(),
+                folder: "Piano".to_owned(),
+                existing: SoundSourceImportStats {
+                    version: "1.9".to_owned(),
+                    file_count: 2,
+                    total_bytes: 100,
+                },
+                incoming: SoundSourceImportStats {
+                    version: "1.10".to_owned(),
+                    file_count: 1,
+                    total_bytes: 50,
+                },
+                comparison: "newer".to_owned(),
+            }],
+            issues: Vec::new(),
+        };
+        let response = to_import_outcome(Path::new("/opt/bgm/sound-sources"), outcome);
+        assert!(!response.ok);
+        assert_eq!(response.directory, "/opt/bgm/sound-sources");
+        assert_eq!(response.imported, ["Piano"]);
+        assert_eq!(response.conflicts.len(), 1);
+        assert_eq!(response.conflicts[0].folder, "Piano");
+        assert_eq!(response.conflicts[0].comparison, "newer");
+        assert!(response.issues.is_empty());
+    }
+
+    #[test]
+    fn delete_outcome_maps_directory_and_issues() {
+        let outcome = SoundSourceDeleteOutcome {
+            ok: false,
+            issues: vec![music_core::ValidationIssue {
+                code: "E_FORMAT_UNSUPPORTED".to_owned(),
+                path: "Piano".to_owned(),
+                message: "not managed".to_owned(),
+                hint: None,
+            }],
+        };
+        let response = to_delete_outcome(Path::new("/opt/bgm/sound-sources"), outcome);
+        assert!(!response.ok);
+        assert_eq!(response.directory, "/opt/bgm/sound-sources");
+        assert_eq!(response.issues.len(), 1);
+        assert_eq!(response.issues[0].code, "E_FORMAT_UNSUPPORTED");
+    }
+
+    #[test]
+    fn builtin_delete_is_rejected_without_a_library_directory() {
+        let outcome = music_core::delete_sound_source(
+            BUILTIN_SOURCE_ID,
+            std::path::Path::new("/definitely/not/a/sound-sources"),
+        );
+        assert!(!outcome.ok);
+        assert!(outcome
+            .issues
+            .iter()
+            .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED"));
     }
 }

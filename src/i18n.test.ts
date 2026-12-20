@@ -103,16 +103,22 @@ describe("translate", () => {
     expect(translate("zh-Hant", "trackInstrumentLabel", { name: "Lead" })).toBe("Lead 樂器");
   });
 
-  it("translates the sound source import and library location copy in all languages", () => {
-    expect(translate("en", "import")).toBe("Import");
+  it("translates the sound source import, conflict, delete and library copy in all languages", () => {
+    expect(translate("en", "soundSourcesImportFile")).toBe("Import file");
+    expect(translate("en", "soundSourcesImportFolder")).toBe("Import folder");
+    expect(translate("zh-Hans", "soundSourcesImportFile")).toBe("导入文件");
+    expect(translate("zh-Hans", "soundSourcesImportFolder")).toBe("导入文件夹");
+    expect(translate("zh-Hant", "soundSourcesImportFile")).toBe("匯入檔案");
+    expect(translate("zh-Hant", "soundSourcesImportFolder")).toBe("匯入資料夾");
     expect(translate("en", "importing")).toBe("Importing…");
-    expect(translate("zh-Hans", "import")).toBe("导入");
     expect(translate("zh-Hans", "importing")).toBe("导入中…");
-    expect(translate("zh-Hant", "import")).toBe("匯入");
     expect(translate("zh-Hant", "importing")).toBe("匯入中…");
-    expect(translate("en", "soundSourcesImportSucceeded")).toBe("Sound source package imported.");
-    expect(translate("zh-Hans", "soundSourcesImportSucceeded")).toBe("音源包已导入。");
-    expect(translate("zh-Hant", "soundSourcesImportSucceeded")).toBe("音源包已匯入。");
+    expect(translate("en", "deleting")).toBe("Deleting…");
+    expect(translate("zh-Hans", "deleting")).toBe("删除中…");
+    expect(translate("zh-Hant", "deleting")).toBe("刪除中…");
+    expect(translate("en", "soundSourcesImportSucceeded")).toBe("Sound source imported.");
+    expect(translate("zh-Hans", "soundSourcesImportSucceeded")).toBe("音源已导入。");
+    expect(translate("zh-Hant", "soundSourcesImportSucceeded")).toBe("音源已匯入。");
     expect(translate("en", "soundSourcesImportFailed")).toBe("Import failed.");
     expect(translate("zh-Hans", "soundSourcesImportFailed")).toBe("导入失败。");
     expect(translate("zh-Hant", "soundSourcesImportFailed")).toBe("匯入失敗。");
@@ -122,6 +128,36 @@ describe("translate", () => {
     expect(translate("zh-Hant", "soundSourcesImportError", { error: "boom" })).toBe(
       "匯入失敗：boom",
     );
+    expect(translate("en", "soundSourcesDeleteSucceeded")).toBe("Sound source deleted.");
+    expect(translate("zh-Hans", "soundSourcesDeleteSucceeded")).toBe("音源已删除。");
+    expect(translate("zh-Hant", "soundSourcesDeleteSucceeded")).toBe("音源已刪除。");
+    expect(translate("en", "soundSourcesDeleteFailed")).toBe("Delete failed.");
+    expect(translate("zh-Hans", "soundSourcesDeleteFailed")).toBe("删除失败。");
+    expect(translate("zh-Hant", "soundSourcesDeleteFailed")).toBe("刪除失敗。");
+
+    expect(translate("en", "comparisonNewer")).toBe("newer than existing");
+    expect(translate("en", "comparisonOlder")).toBe("older than existing");
+    expect(translate("en", "comparisonSame")).toBe("same as existing");
+    expect(translate("en", "comparisonUnknown")).toBe("unknown (cannot compare)");
+    expect(translate("zh-Hans", "comparisonNewer")).toBe("比现有更新");
+    expect(translate("zh-Hant", "comparisonOlder")).toBe("比現有更舊");
+    expect(translate("zh-Hans", "comparisonUnknown")).toBe("未知（无法比较）");
+    expect(translate("zh-Hant", "comparisonUnknown")).toBe("未知（無法比較）");
+    expect(
+      translate("zh-Hans", "soundSourcesConflictExisting", {
+        version: "1.0",
+        files: 2,
+        bytes: 12,
+      }),
+    ).toBe("现有：版本 1.0，2 个文件，12 字节");
+    expect(
+      translate("en", "soundSourcesDeleteFallback"),
+    ).toContain("bass → triangle_bass");
+    expect(translate("zh-Hans", "soundSourcesDeleteUndo")).toContain("撤销");
+    expect(translate("zh-Hant", "soundSourcesDeleteUndo")).toContain("復原");
+    expect(translate("en", "sourceBuiltin")).toBe("built-in");
+    expect(translate("zh-Hans", "sourceBuiltin")).toBe("内置");
+    expect(translate("zh-Hant", "sourceBuiltin")).toBe("內建");
 
     for (const language of ["en", "zh-Hans", "zh-Hant"] as Language[]) {
       const copy = `${translate(language, "soundSourcesScanPrefix")}sound-sources${translate(
@@ -130,9 +166,13 @@ describe("translate", () => {
       )}`;
       expect(copy).toContain("AppImage");
       expect(copy).toContain("macOS");
+      expect(copy).toContain("<folder>/");
+      expect(copy).toContain("<folder>.source.json");
       expect(copy).not.toContain("current project file");
       expect(copy).not.toContain("当前工程文件");
       expect(copy).not.toContain("目前專案檔案");
+      expect(copy).not.toContain("sound source package");
+      expect(copy).not.toContain("音源包");
     }
   });
 

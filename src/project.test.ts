@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
-import { parseProject } from "./project";
+import { parseProject, applyProjectToJson, FALLBACK_SOURCE_ID, fallbackPresetForRole, type ProjectPatch } from "./project";
 
 describe("parseProject", () => {
   it("parses the demo project", () => {
@@ -272,5 +272,143 @@ describe("parseProject v1.3 layers and layer_id", () => {
       expect(error).toBeNull();
       expect(project?.adaptive?.invalid).toBe('tracks[1] (id "t_pad"): "layer_id" must be a string.');
     }
+  });
+});
+
+describe("fallback source patch", () => {
+  it("maps roles to built-in synth presets", () => {
+    expect(FALLBACK_SOURCE_ID).toBe("synth_8bit");
+    expect(fallbackPresetForRole("bass")).toBe("triangle_bass");
+    expect(fallbackPresetForRole("percussion")).toBe("noise_perc");
+    expect(fallbackPresetForRole("melody")).toBe("square_lead");
+    expect(fallbackPresetForRole("harmony")).toBe("square_lead");
+    expect(fallbackPresetForRole("rhythm")).toBe("square_lead");
+    expect(fallbackPresetForRole("pad")).toBe("square_lead");
+    expect(fallbackPresetForRole("other")).toBe("square_lead");
+    expect(fallbackPresetForRole("")).toBe("square_lead");
+    expect(fallbackPresetForRole("unknown-role")).toBe("square_lead");
+  });
+
+  function fallbackProject(): unknown {
+    return {
+      schema_version: "1.0",
+      id: "prj_fallback",
+      title: "Fallback",
+      ppq: 480,
+      tempo: 120,
+      time_signature: { numerator: 4, denominator: 4 },
+      key: { tonic: "C", mode: "major" },
+      length_ticks: 1920,
+      metadata: { version: "1", source: { kind: "human" } },
+      custom_top: { keep: true },
+      tracks: [
+        {
+          id: "t_lead",
+          name: "Lead",
+          role: "melody",
+          instrument_ref: { source_id: "sf2_x", preset: "flute" },
+          mixer: { gain_db: -2 },
+          notes: [{ pitch: 60, start_tick: 0, duration_ticks: 480, velocity: 90 }],
+          custom_track: 7,
+        },
+        {
+          id: "t_bass",
+          name: "Bass",
+          role: "bass",
+          instrument_ref: { source_id: "sf2_x", preset: "low" },
+          notes: [],
+        },
+        {
+          id: "t_perc",
+          name: "Perc",
+          role: "percussion",
+          instrument_ref: { source_id: "sf2_x", preset: "kick" },
+          notes: [],
+        },
+        {
+          id: "t_missing_role",
+          name: "No role",
+          instrument_ref: { source_id: "sf2_x", preset: "ghost" },
+          notes: [],
+        },
+        {
+          id: "t_other",
+          name: "Other",
+          role: "pad",
+          instrument_ref: { source_id: "sf2_other", preset: "strings", keep_ref: 1 },
+          notes: [],
+        },
+      ],
+    };
+  }
+
+  it("replaces every matching track and keeps other tracks and fields", () => {
+    const text = JSON.stringify(fallbackProject(), null, 2);
+    const patch: ProjectPatch = { kind: "fallback_source", sourceId: "sf2_x" };
+    const applied = applyProjectToJson(text, patch);
+    expect(applied).not.toBeNull();
+    const value = JSON.parse(applied!) as {
+      custom_top: { keep: boolean };
+      tracks: Array<Record<string, unknown>>;
+    };
+    expect(value.custom_top).toEqual({ keep: true });
+    const byId = Object.fromEntries(value.tracks.map((track) => [track["id"], track]));
+    expect(byId["t_lead"]["instrument_ref"]).toEqual({
+      source_id: "synth_8bit",
+      preset: "square_lead",
+    });
+    expect(byId["t_bass"]["instrument_ref"]).toEqual({
+      source_id: "synth_8bit",
+      preset: "triangle_bass",
+    });
+    expect(byId["t_perc"]["instrument_ref"]).toEqual({
+      source_id: "synth_8bit",
+      preset: "noise_perc",
+    });
+    expect(byId["t_missing_role"]["instrument_ref"]).toEqual({
+      source_id: "synth_8bit",
+      preset: "square_lead",
+    });
+    // Unmatched source and its fields are untouched, including unknown fields.
+    expect(byId["t_other"]["instrument_ref"]).toEqual({
+      source_id: "sf2_other",
+      preset: "strings",
+      keep_ref: 1,
+    });
+    expect(byId["t_lead"]["mixer"]).toEqual({ gain_db: -2 });
+    expect(byId["t_lead"]["custom_track"]).toBe(7);
+    expect(byId["t_lead"]["notes"]).toHaveLength(1);
+  });
+
+  it("is a no-op when no track references the deleted source", () => {
+    const text = JSON.stringify(fallbackProject(), null, 2);
+    expect(applyProjectToJson(text, { kind: "fallback_source", sourceId: "ghost" })).toBe(text);
+  });
+
+  it("rejects an empty or non-string sourceId and malformed track structures", () => {
+    const text = JSON.stringify(fallbackProject());
+    expect(applyProjectToJson(text, { kind: "fallback_source", sourceId: "" })).toBeNull();
+    expect(
+      applyProjectToJson(text, { kind: "fallback_source", sourceId: 3 as unknown as string }),
+    ).toBeNull();
+
+    const nonObjectTrack = JSON.stringify({ ...(fallbackProject() as object), tracks: [null] });
+    expect(
+      applyProjectToJson(nonObjectTrack, { kind: "fallback_source", sourceId: "sf2_x" }),
+    ).toBeNull();
+
+    const missingInstrument = JSON.stringify({
+      tracks: [{ id: "t", name: "T", role: "melody", notes: [] }],
+    });
+    expect(
+      applyProjectToJson(missingInstrument, { kind: "fallback_source", sourceId: "sf2_x" }),
+    ).toBeNull();
+
+    expect(
+      applyProjectToJson(JSON.stringify({ tracks: "nope" }), {
+        kind: "fallback_source",
+        sourceId: "sf2_x",
+      }),
+    ).toBeNull();
   });
 });
