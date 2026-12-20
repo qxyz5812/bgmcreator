@@ -154,6 +154,8 @@ const en = {
   aiModifyHeading: "AI Modify",
   aiModifyDesktopOnly: "AI modification runs in the desktop app.",
   modificationRequest: "Modification request",
+  aiModifySelectionSummary:
+    'Selected notes: {count} note(s) on track "{track}" ({trackId}) · bars {fromBar}–{toBar} (exclusive end).',
   placeholderModification: "e.g. make the melody in bar 2 more tense",
   modifyProject: "Modify project",
   modifying: "Modifying…",
@@ -421,6 +423,8 @@ const zhHans: Dictionary = {
   aiModifyHeading: "AI 修改",
   aiModifyDesktopOnly: "AI 修改在桌面应用中运行。",
   modificationRequest: "修改请求",
+  aiModifySelectionSummary:
+    "选中音符：{count} 个 · 轨道“{track}”（{trackId}）· 小节 {fromBar}–{toBar}（终点不含）。",
   placeholderModification: "例如：让第 2 小节的主旋律更紧张",
   modifyProject: "修改工程",
   modifying: "修改中…",
@@ -676,6 +680,8 @@ const zhHant: Dictionary = {
   aiModifyHeading: "AI 修改",
   aiModifyDesktopOnly: "AI 修改在桌面應用程式中執行。",
   modificationRequest: "修改請求",
+  aiModifySelectionSummary:
+    "已選取音符：{count} 個 · 軌道「{track}」（{trackId}）· 小節 {fromBar}–{toBar}（終點不含）。",
   placeholderModification: "例如：讓第 2 小節的主旋律更緊張",
   modifyProject: "修改專案",
   modifying: "修改中…",

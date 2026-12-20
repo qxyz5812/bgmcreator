@@ -1,8 +1,16 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { AiCreatePanel } from "./ai/AiCreatePanel";
 import { AiModifyPanel } from "./ai/AiModifyPanel";
+import type { SelectedNotesContext } from "./ai/selectionContext";
 import {
   loadProviderSettings,
   saveProviderSettings,
@@ -92,6 +100,8 @@ export function App() {
   const [activeTab, setActiveTab] = useState<Tab>("edit");
   const [provider, setProvider] = useState<AiProviderSettings>(() => loadProviderSettings());
   const [modifyInstruction, setModifyInstruction] = useState("");
+  const [selectedNotesContext, setSelectedNotesContext] =
+    useState<SelectedNotesContext | null>(null);
   const [aiNotice, setAiNotice] = useState<{ summary: string; warnings: number } | null>(null);
   const jsonText = history.present;
   const parsed = useMemo(() => parseProject(jsonText), [jsonText]);
@@ -129,11 +139,17 @@ export function App() {
     setStatus(nextStatus);
     setLoadNonce((nonce) => nonce + 1);
     setDirty(dirty);
+    setSelectedNotesContext(null);
     setManifestFile(null);
     setStemFiles(null);
     setAiNotice(null);
     return true;
   }
+
+  const handleSelectionChange = useCallback(
+    (context: SelectedNotesContext | null) => setSelectedNotesContext(context),
+    [],
+  );
 
   function updateProvider(next: AiProviderSettings) {
     setProvider(next);
@@ -620,6 +636,7 @@ export function App() {
                 setModifyInstruction(instruction);
                 setActiveTab("ai-modify");
               }}
+              onSelectionChange={handleSelectionChange}
             />
           </>
         ) : (
@@ -656,6 +673,7 @@ export function App() {
       >
         <AiModifyPanel
           projectJson={jsonText}
+          selectedNotes={selectedNotesContext}
           provider={provider}
           instruction={modifyInstruction}
           onInstructionChange={setModifyInstruction}

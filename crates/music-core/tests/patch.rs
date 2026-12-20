@@ -257,16 +257,81 @@ fn from_bar_must_start_at_one() {
 }
 
 #[test]
-fn to_bar_beyond_project_is_rejected() {
+fn last_bar_is_targetable_with_exclusive_to_bar_equal_to_bars_plus_one() {
+    let before = demo();
+    let patch = json!({
+        "op": "replace_range",
+        // 4-bar demo: last bar (bar 4) covers ticks [5760, 7680), so to_bar = 4 + 1.
+        "target": { "track_ids": ["t_lead"], "from_bar": 4, "to_bar": 5 },
+        "payload": { "notes": [
+            { "pitch": 72, "start_tick": 5760, "duration_ticks": 1920, "velocity": 90 }
+        ]}
+    });
+    let output = apply_ok(&before, &patch);
+    let lead = notes(&output, "t_lead");
+    assert_eq!(lead.len(), 5, "bars 1-3 notes kept (4) + 1 payload note");
+    for (index, note) in notes(&before, "t_lead").iter().take(4).enumerate() {
+        assert_eq!(&lead[index], note, "out-of-range note {index} changed");
+    }
+    assert_eq!(lead[4]["start_tick"], 5760);
+    assert_eq!(lead[4]["duration_ticks"], 1920);
+    assert_eq!(track(&output, "t_pad"), track(&before, "t_pad"));
+    assert_eq!(track(&output, "t_bass"), track(&before, "t_bass"));
+    for key in ["sections", "harmony", "metadata", "loop"] {
+        assert_eq!(output[key], before[key], "{key} changed");
+    }
+    assert!(
+        validate_document(&output).valid,
+        "errors: {:?}",
+        validate_document(&output).errors
+    );
+    assert_eq!(before, demo(), "input document must not be mutated");
+}
+
+#[test]
+fn last_bar_replacement_drops_notes_starting_inside_the_last_bar() {
+    let patch = json!({
+        "op": "replace_range",
+        "target": { "track_ids": ["t_pad"], "from_bar": 4, "to_bar": 5 },
+        "payload": { "notes": [] }
+    });
+    let output = apply_ok(&demo(), &patch);
+    // t_pad starts at 0, 1920, 3840, 5760: only the bar-4 note at 5760 is removed.
+    assert_eq!(starts(&output, "t_pad"), vec![0, 1920, 3840]);
+}
+
+#[test]
+fn to_bar_beyond_project_plus_one_is_rejected() {
     let mut patch = contract_example();
     patch["target"]["from_bar"] = json!(4);
-    patch["target"]["to_bar"] = json!(5);
+    patch["target"]["to_bar"] = json!(6);
     let report = apply_err(&demo(), &patch);
     assert_error_at(&report, "E_RANGE", "/length_ticks");
-    assert!(report
-        .errors
-        .iter()
-        .any(|issue| issue.code == "E_RANGE" && issue.message.contains("4 bars")));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|issue| issue.message.contains("4 bars") && issue.message.contains("5")),
+        "message should explain the bars + 1 exclusive limit: {:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn last_bar_payload_note_cannot_pass_length_ticks() {
+    let mut patch = json!({
+        "op": "replace_range",
+        "target": { "track_ids": ["t_lead"], "from_bar": 4, "to_bar": 5 },
+        "payload": { "notes": [
+            { "pitch": 72, "start_tick": 5760, "duration_ticks": 1921, "velocity": 90 }
+        ]}
+    });
+    assert_error_at(&apply_err(&demo(), &patch), "E_LENGTH", "/payload/notes/0");
+
+    patch["payload"]["notes"] = json!([
+        { "pitch": 72, "start_tick": 7680, "duration_ticks": 480, "velocity": 90 }
+    ]);
+    assert_error_at(&apply_err(&demo(), &patch), "E_LENGTH", "/payload/notes/0");
 }
 
 #[test]

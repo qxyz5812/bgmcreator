@@ -67,15 +67,17 @@ pub fn apply_patch(document: &Value, patch: &Value) -> Result<Value, ValidationR
         return Err(failure(errors));
     }
     let bars = length / bar_ticks;
-    if target.to_bar > bars {
+    // Contract §8: 1 ≤ from_bar < to_bar ≤ bars + 1, so to_bar = bars + 1 targets the last bar.
+    if target.to_bar > bars.saturating_add(1) {
         errors.push(issue(
             "E_RANGE",
             "/length_ticks",
             format!(
-                "patch targets bar {} but the project has only {bars} bars (length_ticks {length})",
-                target.to_bar
+                "patch targets bar {} but the project has only {bars} bars (to_bar may be at most {})",
+                target.to_bar,
+                bars.saturating_add(1)
             ),
-            "把 to_bar 收进工程小节数内，或延长工程。",
+            "把 to_bar 收进工程小节数 + 1 内，或延长工程。",
         ));
         return Err(failure(errors));
     }

@@ -268,6 +268,19 @@ describe("translate", () => {
     expect(translate("zh-Hant", "addTrackFormHeading")).toBe("新增軌道");
   });
 
+  it("translates the AI Modify selection summary in all three languages", () => {
+    const params = { count: 2, track: "Lead", trackId: "t_lead", fromBar: 2, toBar: 4 };
+    expect(translate("en", "aiModifySelectionSummary", params)).toBe(
+      'Selected notes: 2 note(s) on track "Lead" (t_lead) · bars 2–4 (exclusive end).',
+    );
+    expect(translate("zh-Hans", "aiModifySelectionSummary", params)).toBe(
+      "选中音符：2 个 · 轨道“Lead”（t_lead）· 小节 2–4（终点不含）。",
+    );
+    expect(translate("zh-Hant", "aiModifySelectionSummary", params)).toBe(
+      "已選取音符：2 個 · 軌道「Lead」（t_lead）· 小節 2–4（終點不含）。",
+    );
+  });
+
   it("replaces placeholders for counts, filenames, track names and paths", () => {
     expect(translate("zh-Hans", "aiNotice", { summary: "Tempo 120 → 130 BPM", warnings: 2 }))
       .toBe("AI 修改已应用：Tempo 120 → 130 BPM · 2 条警告。");

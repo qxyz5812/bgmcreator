@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 
 import { AudioPlayer } from "../audio/player";
+import { buildSelectedNotesContext, type SelectedNotesContext } from "../ai/selectionContext";
 import {
   buildSchedule,
   defaultTrackSetting,
@@ -51,6 +52,8 @@ type Props = {
   onOpenAiModify: () => void;
   /** Switch to AI Modify with the given instruction prefill. */
   onModifyNoteWithAi: (instruction: string) => void;
+  /** Reports the active-track selected-notes context for AI Modify; null when none. */
+  onSelectionChange?: (context: SelectedNotesContext | null) => void;
   ref?: Ref<EditorHandle>;
 };
 
@@ -106,6 +109,7 @@ export function Editor({
   onEdit,
   onOpenAiModify,
   onModifyNoteWithAi,
+  onSelectionChange,
   ref,
 }: Props) {
   const { t } = useI18n();
@@ -151,6 +155,14 @@ export function Editor({
     () => validSelections(project, selectedTrackId, selectedNotes),
     [project, selectedTrackId, selectedNotes],
   );
+  const selectionContext = useMemo(
+    () => buildSelectedNotesContext(project, selectedTrackId, activeSelections),
+    [project, selectedTrackId, activeSelections],
+  );
+
+  useEffect(() => {
+    onSelectionChange?.(selectionContext);
+  }, [selectionContext, onSelectionChange]);
 
   // After edits/undo the selected track or selected notes can disappear.
   useEffect(() => {

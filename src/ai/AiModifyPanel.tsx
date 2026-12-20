@@ -7,10 +7,13 @@ import { summarizeProjectChange } from "./changeSummary";
 import { parseAiPatch } from "./parse";
 import { buildPatchPrompt, buildPatchRepairPrompt, formatPatchErrors } from "./patchPrompt";
 import { requestAiProject, type AiProviderSettings } from "./provider";
+import type { SelectedNotesContext } from "./selectionContext";
 
 type Props = {
   /** Current project JSON text, sent to the provider as the edit base. */
   projectJson: string;
+  /** Active-track selected notes from the editor, or null when nothing is selected. */
+  selectedNotes?: SelectedNotesContext | null;
   provider: AiProviderSettings;
   instruction: string;
   onInstructionChange: (value: string) => void;
@@ -23,6 +26,7 @@ type Props = {
 
 export function AiModifyPanel({
   projectJson,
+  selectedNotes = null,
   provider,
   instruction,
   onInstructionChange,
@@ -74,7 +78,7 @@ export function AiModifyPanel({
     setError(null);
     setStatus({ key: "requestingProvider" });
     try {
-      const first = await attempt(buildPatchPrompt(projectJson, request));
+      const first = await attempt(buildPatchPrompt(projectJson, request, selectedNotes));
       if (first.ok) {
         const summary = summarizeProjectChange(projectJson, first.json);
         onLoad(first.json, summary, first.warnings);
@@ -87,7 +91,13 @@ export function AiModifyPanel({
       }
       // Parse or validation failed: retry exactly once with the concrete errors.
       setStatus({ key: "retryingValidation" });
-      const repair = buildPatchRepairPrompt(projectJson, request, first.output, first.errors);
+      const repair = buildPatchRepairPrompt(
+        projectJson,
+        request,
+        first.output,
+        first.errors,
+        selectedNotes,
+      );
       const second = await attempt(repair);
       if (second.ok) {
         const summary = summarizeProjectChange(projectJson, second.json);
@@ -116,6 +126,17 @@ export function AiModifyPanel({
         <p className="muted">{t("aiModifyDesktopOnly")}</p>
       ) : (
         <div className="ai-form">
+          {selectedNotes && (
+            <p className="muted ai-wide">
+              {t("aiModifySelectionSummary", {
+                count: selectedNotes.notes.length,
+                track: selectedNotes.track_name,
+                trackId: selectedNotes.track_id,
+                fromBar: selectedNotes.from_bar,
+                toBar: selectedNotes.to_bar,
+              })}
+            </p>
+          )}
           <label className="ai-wide">
             {t("modificationRequest")}
             <textarea
