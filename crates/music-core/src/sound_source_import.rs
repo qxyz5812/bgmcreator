@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use zip::result::ZipError;
 use zip::{CompressionMethod, ZipArchive};
 
 use crate::sound_source::{
-    issue, read_directory_manifests, validate_sound_source, BUILTIN_SOURCE_ID,
+    is_valid_uri, issue, read_directory_manifests, validate_sound_source, BUILTIN_SOURCE_ID,
 };
 use crate::validation::ValidationIssue;
 
@@ -497,7 +497,34 @@ pub fn update_sound_source_tags(
         Ok(tags) => tags,
         Err(issue) => return tags_update_error(vec![issue]),
     };
+    let written = normalized.clone();
+    let result = rewrite_managed_manifest(library_dir, source_id, "tags", move |object| {
+        object.insert(
+            "tags".to_owned(),
+            Value::Array(written.into_iter().map(Value::String).collect()),
+        );
+    });
+    match result {
+        Ok(()) => SoundSourceTagsUpdate {
+            ok: true,
+            tags: normalized,
+            issues: Vec::new(),
+        },
+        Err(issues) => tags_update_error(issues),
+    }
+}
 
+/// Re-read one managed source's manifest, apply `mutate`, validate and write it atomically.
+///
+/// Shared by `update_sound_source_tags` and `update_sound_source_license` (contract §10.7):
+/// finds the first valid manifest by file name, enforces the managed layout, preserves
+/// every untouched field and leaves the original file unchanged on any failure.
+fn rewrite_managed_manifest(
+    library_dir: &Path,
+    source_id: &str,
+    action: &str,
+    mutate: impl FnOnce(&mut Map<String, Value>),
+) -> Result<(), Issues> {
     let (manifests, manifest_issues) = read_directory_manifests(library_dir);
     let load_issues: Issues = manifest_issues
         .into_iter()
@@ -509,14 +536,14 @@ pub fn update_sound_source_tags(
         })
         .collect();
     if !load_issues.is_empty() {
-        return tags_update_error(load_issues);
+        return Err(load_issues);
     }
 
     let Some((file_name, manifest)) = manifests
         .into_iter()
         .find(|(_, manifest)| manifest.get("id").and_then(Value::as_str) == Some(source_id))
     else {
-        return tags_update_error(vec![issue(
+        return Err(vec![issue(
             "E_SOURCE_NOT_FOUND",
             "",
             format!("sound source '{source_id}' is not installed in the sound source library"),
@@ -525,13 +552,15 @@ pub fn update_sound_source_tags(
     };
 
     let Some(folder) = file_name.strip_suffix(".source.json") else {
-        return tags_update_error(vec![update_layout_issue(
+        return Err(vec![update_layout_issue(
+            action,
             &file_name,
             "manifest name is not <folder>.source.json",
         )]);
     };
     if !is_valid_folder_name(folder) {
-        return tags_update_error(vec![update_layout_issue(
+        return Err(vec![update_layout_issue(
+            action,
             &file_name,
             "target folder name is not a single directory name",
         )]);
@@ -541,7 +570,8 @@ pub fn update_sound_source_tags(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if path_value != folder && !path_value.starts_with(&format!("{folder}/")) {
-        return tags_update_error(vec![update_layout_issue(
+        return Err(vec![update_layout_issue(
+            action,
             &file_name,
             format!("manifest path '{path_value}' is not inside target folder '{folder}'"),
         )]);
@@ -551,19 +581,21 @@ pub fn update_sound_source_tags(
     match fs::symlink_metadata(&manifest_path) {
         Ok(metadata) if metadata.file_type().is_file() => {}
         Ok(_) => {
-            return tags_update_error(vec![update_layout_issue(
+            return Err(vec![update_layout_issue(
+                action,
                 &file_name,
                 "manifest is not a regular file (symbolic link or special file)",
             )]);
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return tags_update_error(vec![update_layout_issue(
+            return Err(vec![update_layout_issue(
+                action,
                 &file_name,
                 "manifest no longer exists",
             )]);
         }
         Err(error) => {
-            return tags_update_error(vec![issue(
+            return Err(vec![issue(
                 "E_LOAD_FAILED",
                 file_name.clone(),
                 format!(
@@ -577,14 +609,15 @@ pub fn update_sound_source_tags(
     match fs::symlink_metadata(library_dir.join(folder)) {
         Ok(metadata) if metadata.file_type().is_dir() => {}
         Ok(_) => {
-            return tags_update_error(vec![update_layout_issue(
+            return Err(vec![update_layout_issue(
+                action,
                 &file_name,
                 "target folder is not a regular directory (or is a symbolic link or special file)",
             )]);
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
-            return tags_update_error(vec![issue(
+            return Err(vec![issue(
                 "E_LOAD_FAILED",
                 folder.to_owned(),
                 format!(
@@ -599,7 +632,7 @@ pub fn update_sound_source_tags(
     let text = match fs::read_to_string(&manifest_path) {
         Ok(text) => text,
         Err(error) => {
-            return tags_update_error(vec![issue(
+            return Err(vec![issue(
                 "E_LOAD_FAILED",
                 file_name.clone(),
                 format!(
@@ -613,7 +646,7 @@ pub fn update_sound_source_tags(
     let mut value: Value = match serde_json::from_str(&text) {
         Ok(value) => value,
         Err(error) => {
-            return tags_update_error(vec![issue(
+            return Err(vec![issue(
                 "E_LOAD_FAILED",
                 file_name.clone(),
                 format!("sound source manifest '{file_name}' is no longer valid JSON: {error}"),
@@ -622,17 +655,14 @@ pub fn update_sound_source_tags(
         }
     };
     let Some(object) = value.as_object_mut() else {
-        return tags_update_error(vec![issue(
+        return Err(vec![issue(
             "E_LOAD_FAILED",
             file_name.clone(),
             format!("sound source manifest '{file_name}' is no longer a JSON object"),
             "The manifest changed during the update; no changes were written.",
         )]);
     };
-    object.insert(
-        "tags".to_owned(),
-        Value::Array(normalized.iter().cloned().map(Value::String).collect()),
-    );
+    mutate(object);
 
     let report = validate_sound_source(&value);
     if !report.valid {
@@ -641,7 +671,7 @@ pub fn update_sound_source_tags(
             .first()
             .map(|error| error.message.clone())
             .unwrap_or_else(|| "invalid manifest".to_owned());
-        return tags_update_error(vec![issue(
+        return Err(vec![issue(
             "E_LOAD_FAILED",
             file_name.clone(),
             format!("updated manifest '{file_name}' is invalid: {detail}"),
@@ -651,7 +681,7 @@ pub fn update_sound_source_tags(
     let serialized = match serde_json::to_string_pretty(&value) {
         Ok(text) => text,
         Err(error) => {
-            return tags_update_error(vec![issue(
+            return Err(vec![issue(
                 "E_LOAD_FAILED",
                 file_name.clone(),
                 format!("failed to serialize sound source manifest '{file_name}': {error}"),
@@ -660,7 +690,7 @@ pub fn update_sound_source_tags(
         }
     };
     if let Err(error) = crate::save::write_atomically(&manifest_path, &serialized) {
-        return tags_update_error(vec![issue(
+        return Err(vec![issue(
             "E_LOAD_FAILED",
             file_name.clone(),
             format!(
@@ -670,11 +700,148 @@ pub fn update_sound_source_tags(
             "Check that the sound source library is writable and retry; the original manifest was left unchanged.",
         )]);
     }
+    Ok(())
+}
 
-    SoundSourceTagsUpdate {
-        ok: true,
-        tags: normalized,
-        issues: Vec::new(),
+/// Normalized license fields ready to be written into a manifest (contract §10.7 v1.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundSourceLicenseInput {
+    pub name: String,
+    pub url: Option<String>,
+    pub attribution: Option<String>,
+    pub commercial_use: String,
+}
+
+/// Result of updating one managed source's license metadata (contract §10.7 v1.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SoundSourceLicenseUpdate {
+    pub ok: bool,
+    pub license_name: String,
+    pub license_url: String,
+    pub license_attribution: String,
+    pub commercial_use: String,
+    pub issues: Vec<ValidationIssue>,
+}
+
+/// In-memory validation for `update_sound_source_license` (contract §10.7 v1.4).
+///
+/// Rejects the built-in `synth_8bit` first, then validates the four inputs without I/O.
+/// The URL check reuses the same `format: uri` validator as the embedded manifest schema.
+pub fn validate_sound_source_license_request(
+    source_id: &str,
+    license_name: &str,
+    license_url: &str,
+    license_attribution: &str,
+    commercial_use: &str,
+) -> Result<SoundSourceLicenseInput, ValidationIssue> {
+    if source_id == BUILTIN_SOURCE_ID {
+        return Err(issue(
+            "E_FORMAT_UNSUPPORTED",
+            "",
+            format!("built-in sound source '{BUILTIN_SOURCE_ID}' license cannot be modified"),
+            "The built-in sound source is read-only; its license cannot be edited.",
+        ));
+    }
+    let name = license_name.trim();
+    let name_length = name.chars().count();
+    if name_length == 0 || name_length > 200 {
+        return Err(issue(
+            "E_FORMAT_UNSUPPORTED",
+            "",
+            "license name must be 1-200 characters after trimming",
+            "Provide a non-empty license name of at most 200 characters.",
+        ));
+    }
+    let url = license_url.trim();
+    if !url.is_empty() && !is_valid_uri(url) {
+        return Err(issue(
+            "E_FORMAT_UNSUPPORTED",
+            "",
+            "license url must be a valid URI",
+            "Use a full URI such as https://example.com/license, or leave the field empty.",
+        ));
+    }
+    let attribution = license_attribution.trim();
+    if !matches!(commercial_use, "allowed" | "not_allowed" | "unknown") {
+        return Err(issue(
+            "E_FORMAT_UNSUPPORTED",
+            "",
+            "commercial_use must be 'allowed', 'not_allowed' or 'unknown'",
+            "Set commercial_use to allowed, not_allowed or unknown.",
+        ));
+    }
+    Ok(SoundSourceLicenseInput {
+        name: name.to_owned(),
+        url: (!url.is_empty()).then(|| url.to_owned()),
+        attribution: (!attribution.is_empty()).then(|| attribution.to_owned()),
+        commercial_use: commercial_use.to_owned(),
+    })
+}
+
+/// Update the `license` and `commercial_use` of one managed library source (contract §10.7 v1.4).
+///
+/// Built-ins are rejected before any directory access; input is validated before reading
+/// the library; only managed layout sources are rewritten, atomically, with all other
+/// manifest fields preserved. Never panics on expected failures.
+pub fn update_sound_source_license(
+    source_id: &str,
+    license_name: &str,
+    license_url: &str,
+    license_attribution: &str,
+    commercial_use: &str,
+    library_dir: &Path,
+) -> SoundSourceLicenseUpdate {
+    let normalized = match validate_sound_source_license_request(
+        source_id,
+        license_name,
+        license_url,
+        license_attribution,
+        commercial_use,
+    ) {
+        Ok(normalized) => normalized,
+        Err(issue) => return license_update_error(vec![issue]),
+    };
+    let written_name = normalized.name.clone();
+    let written_url = normalized.url.clone();
+    let written_attribution = normalized.attribution.clone();
+    let written_commercial_use = normalized.commercial_use.clone();
+    let result = rewrite_managed_manifest(library_dir, source_id, "license", move |object| {
+        let mut license = Map::new();
+        license.insert("name".to_owned(), Value::String(normalized.name));
+        if let Some(url) = normalized.url {
+            license.insert("url".to_owned(), Value::String(url));
+        }
+        if let Some(attribution) = normalized.attribution {
+            license.insert("attribution".to_owned(), Value::String(attribution));
+        }
+        object.insert("license".to_owned(), Value::Object(license));
+        object.insert(
+            "commercial_use".to_owned(),
+            Value::String(normalized.commercial_use),
+        );
+    });
+    match result {
+        Ok(()) => SoundSourceLicenseUpdate {
+            ok: true,
+            license_name: written_name,
+            license_url: written_url.unwrap_or_default(),
+            license_attribution: written_attribution.unwrap_or_default(),
+            commercial_use: written_commercial_use,
+            issues: Vec::new(),
+        },
+        Err(issues) => license_update_error(issues),
+    }
+}
+
+fn license_update_error(mut issues: Issues) -> SoundSourceLicenseUpdate {
+    issues.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.message.cmp(&b.message)));
+    SoundSourceLicenseUpdate {
+        ok: false,
+        license_name: String::new(),
+        license_url: String::new(),
+        license_attribution: String::new(),
+        commercial_use: String::new(),
+        issues,
     }
 }
 
@@ -691,11 +858,14 @@ fn tags_update_error(mut issues: Issues) -> SoundSourceTagsUpdate {
     }
 }
 
-fn update_layout_issue(path: &str, reason: impl Into<String>) -> ValidationIssue {
+fn update_layout_issue(action: &str, path: &str, reason: impl Into<String>) -> ValidationIssue {
     issue(
         "E_FORMAT_UNSUPPORTED",
         path.to_owned(),
-        format!("cannot update sound source tags: {}", reason.into()),
+        format!(
+            "cannot update sound source {action}: {}",
+            reason.into()
+        ),
         "Only managed library sources (<folder>/ plus <folder>.source.json) can be updated; fix the layout manually.",
     )
 }

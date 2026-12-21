@@ -159,6 +159,9 @@ pub struct SoundSourceSummary {
     pub builtin: bool,
     #[serde(rename = "type")]
     pub source_type: String,
+    pub license_name: String,
+    pub license_url: String,
+    pub license_attribution: String,
     pub commercial_use: String,
     pub tags: Vec<String>,
     pub default_preset: String,
@@ -348,6 +351,9 @@ impl SoundSourceIndex {
                     version: source.version.clone(),
                     builtin: source.builtin,
                     source_type: source.source_type.clone(),
+                    license_name: source.license_name.clone(),
+                    license_url: source.license_url.clone(),
+                    license_attribution: source.license_attribution.clone(),
                     commercial_use: source.commercial_use.clone(),
                     tags: source.tags.clone(),
                     default_preset: source.default_preset.clone(),
@@ -471,6 +477,8 @@ struct IndexedSource {
     builtin: bool,
     source_type: String,
     license_name: String,
+    license_url: String,
+    license_attribution: String,
     commercial_use: String,
     tags: Vec<String>,
     default_preset: String,
@@ -507,6 +515,18 @@ impl IndexedSource {
         let license_name = manifest
             .get("license")
             .and_then(|license| license.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let license_url = manifest
+            .get("license")
+            .and_then(|license| license.get("url"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let license_attribution = manifest
+            .get("license")
+            .and_then(|license| license.get("attribution"))
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
@@ -553,6 +573,8 @@ impl IndexedSource {
             builtin,
             source_type,
             license_name,
+            license_url,
+            license_attribution,
             commercial_use,
             tags,
             default_preset,
@@ -667,6 +689,23 @@ pub fn validate_project_with_available_sources(
             ));
     }
     report
+}
+
+fn uri_format_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| {
+        let schema: Value = serde_json::json!({ "type": "string", "format": "uri" });
+        jsonschema::options()
+            .should_validate_formats(true)
+            .build(&schema)
+            .expect("uri format schema compiles")
+    })
+}
+
+/// Whether `value` satisfies the schema's `format: uri`, using the same validator as the
+/// embedded manifest schema (contract §10.7 v1.4 license URL check).
+pub(crate) fn is_valid_uri(value: &str) -> bool {
+    uri_format_validator().is_valid(&Value::String(value.to_owned()))
 }
 
 fn validator() -> &'static jsonschema::Validator {

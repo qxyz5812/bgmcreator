@@ -2,9 +2,11 @@ use std::path::{Path, PathBuf};
 
 use music_core::{
     app_sound_sources, apply_patch, normalize_sound_source_tags, save_project_json,
-    validate_project_with_available_sources, SoundSourceDeleteOutcome, SoundSourceImportConflict,
-    SoundSourceImportOutcome, SoundSourceIndex, SoundSourcePreview, SoundSourceSummary,
-    SoundSourceTagsUpdate, ValidationIssue, ValidationReport, BUILTIN_SOURCE_ID,
+    validate_project_with_available_sources, validate_sound_source_license_request,
+    ProjectRenderOutcome, SoundSourceDeleteOutcome, SoundSourceImportConflict,
+    SoundSourceImportOutcome, SoundSourceIndex, SoundSourceLicenseUpdate, SoundSourcePreview,
+    SoundSourceSummary, SoundSourceTagsUpdate, ValidationIssue, ValidationReport,
+    BUILTIN_SOURCE_ID,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -371,6 +373,76 @@ fn update_sound_source_tags(
     music_core::update_sound_source_tags(&source_id, &tags, &directory)
 }
 
+fn license_update_failure(issues: Vec<ValidationIssue>) -> SoundSourceLicenseUpdate {
+    SoundSourceLicenseUpdate {
+        ok: false,
+        license_name: String::new(),
+        license_url: String::new(),
+        license_attribution: String::new(),
+        commercial_use: String::new(),
+        issues,
+    }
+}
+
+/// In-memory validation for `update_sound_source_license` (contract §10.7 v1.4): the
+/// built-in source is rejected first, then the license inputs are checked before any
+/// directory access.
+fn validate_license_request(
+    source_id: &str,
+    license_name: &str,
+    license_url: &str,
+    license_attribution: &str,
+    commercial_use: &str,
+) -> Result<(), ValidationIssue> {
+    validate_sound_source_license_request(
+        source_id,
+        license_name,
+        license_url,
+        license_attribution,
+        commercial_use,
+    )
+    .map(|_| ())
+}
+
+/// Update the `license` and `commercial_use` of one managed library source
+/// (contract §10.7 v1.4).
+#[tauri::command]
+fn update_sound_source_license(
+    source_id: String,
+    license_name: String,
+    license_url: String,
+    license_attribution: String,
+    commercial_use: String,
+    app: tauri::AppHandle,
+) -> SoundSourceLicenseUpdate {
+    if let Err(issue) = validate_license_request(
+        &source_id,
+        &license_name,
+        &license_url,
+        &license_attribution,
+        &commercial_use,
+    ) {
+        return license_update_failure(vec![issue]);
+    }
+    let directory = match sound_source_dir(&app) {
+        Ok(dir) => dir,
+        Err(error) => {
+            return license_update_failure(vec![load_failure_issue(
+                error,
+                "Could not resolve the sound source library directory; no license was changed.",
+            )])
+        }
+    };
+    music_core::update_sound_source_license(
+        &source_id,
+        &license_name,
+        &license_url,
+        &license_attribution,
+        &commercial_use,
+        &directory,
+    )
+}
+
 fn preview_task_failure(message: String) -> SoundSourcePreview {
     SoundSourcePreview {
         ok: false,
@@ -407,6 +479,44 @@ async fn preview_sound_source(
     }
 }
 
+fn render_task_failure(message: String) -> Vec<u8> {
+    let outcome = ProjectRenderOutcome {
+        ok: false,
+        sample_rate: 44_100,
+        channels: 1,
+        encoding: "i16le".to_owned(),
+        frames: 0,
+        tracks: Vec::new(),
+        issues: vec![ValidationIssue {
+            code: "E_RENDER_FAILED".to_owned(),
+            path: String::new(),
+            message,
+            hint: Some(
+                "Project rendering failed on the background thread; retry the render.".to_owned(),
+            ),
+        }],
+    };
+    music_core::encode_render_container(&outcome)
+}
+
+/// Render external project tracks to `BTPR` v1 bytes on a background thread
+/// (contract `project-render.md` §4.1). An unresolvable sound source directory is passed
+/// to the core as `None` (per-track `E_LOAD_FAILED`), never as a command error.
+#[tauri::command]
+async fn render_project_tracks(json: String, app: tauri::AppHandle) -> tauri::ipc::Response {
+    let directory = sound_source_dir(&app).ok();
+    match tauri::async_runtime::spawn_blocking(move || {
+        music_core::render_project_tracks(&json, directory.as_deref())
+    })
+    .await
+    {
+        Ok(outcome) => tauri::ipc::Response::new(music_core::encode_render_container(&outcome)),
+        Err(error) => tauri::ipc::Response::new(render_task_failure(format!(
+            "project render task failed: {error}"
+        ))),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -422,7 +532,9 @@ pub fn run() {
             import_sound_source,
             delete_sound_source,
             update_sound_source_tags,
-            preview_sound_source
+            update_sound_source_license,
+            preview_sound_source,
+            render_project_tracks
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -433,9 +545,10 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     use super::executable_sound_source_dir;
     use super::{
-        delete_failure, import_failure, load_failure_issue, preview_task_failure,
-        tags_update_failure, to_delete_outcome, to_import_outcome, validate_tags_request,
-        SoundSourceDelete, SoundSourceImport,
+        delete_failure, import_failure, license_update_failure, load_failure_issue,
+        preview_task_failure, render_task_failure, tags_update_failure, to_delete_outcome,
+        to_import_outcome, validate_license_request, validate_tags_request, SoundSourceDelete,
+        SoundSourceImport,
     };
     use music_core::{
         SoundSourceDeleteOutcome, SoundSourceImportConflict, SoundSourceImportOutcome,
@@ -781,5 +894,89 @@ mod tests {
         assert_eq!(preview.mime, "audio/wav");
         assert!(!preview.audio_base64.is_empty());
         assert!(preview.issues.is_empty());
+    }
+
+    #[test]
+    fn license_request_rejects_builtin_before_input_validation() {
+        for (name, url, attribution, commercial_use) in [
+            ("MIT", "https://example.com/license", "", "allowed"),
+            ("", "not a url", "", "bogus"),
+        ] {
+            let issue =
+                validate_license_request(BUILTIN_SOURCE_ID, name, url, attribution, commercial_use)
+                    .unwrap_err();
+            assert_eq!(issue.code, "E_FORMAT_UNSUPPORTED");
+            assert_eq!(issue.path, "");
+            assert!(issue.message.contains("built-in"));
+            assert!(issue.hint.is_some());
+        }
+    }
+
+    #[test]
+    fn license_request_validates_inputs_in_memory() {
+        for (name, url, commercial_use) in [
+            ("", "https://example.com/license", "allowed"),
+            ("MIT", "not a url", "allowed"),
+            ("MIT", "https://example.com/license", "maybe"),
+            ("MIT", "https://example.com/license", ""),
+        ] {
+            let issue =
+                validate_license_request("piano", name, url, "", commercial_use).unwrap_err();
+            assert_eq!(issue.code, "E_FORMAT_UNSUPPORTED");
+            assert_eq!(issue.path, "");
+        }
+        assert!(validate_license_request(
+            "piano",
+            "MIT",
+            "https://example.com/license",
+            "Alice",
+            "allowed"
+        )
+        .is_ok());
+        assert!(validate_license_request("piano", "MIT", "", "", "unknown").is_ok());
+    }
+
+    #[test]
+    fn license_update_failure_is_an_empty_failed_shape() {
+        let response = license_update_failure(vec![load_failure_issue(
+            "cannot resolve".to_owned(),
+            "Retry.",
+        )]);
+        assert!(!response.ok);
+        assert_eq!(response.license_name, "");
+        assert_eq!(response.license_url, "");
+        assert_eq!(response.license_attribution, "");
+        assert_eq!(response.commercial_use, "");
+        assert_eq!(response.issues.len(), 1);
+        assert_eq!(response.issues[0].code, "E_LOAD_FAILED");
+    }
+
+    #[test]
+    fn render_task_failure_is_a_top_level_failed_container() {
+        let bytes = render_task_failure("task failed".to_owned());
+        assert_eq!(&bytes[..4], b"BTPR");
+        let header_length = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+        assert_eq!(bytes.len(), 8 + header_length);
+        let header: serde_json::Value =
+            serde_json::from_slice(&bytes[8..8 + header_length]).expect("header JSON");
+        assert_eq!(header["version"], serde_json::json!(1));
+        assert_eq!(header["ok"], serde_json::json!(false));
+        assert_eq!(header["sample_rate"], serde_json::json!(44100));
+        assert_eq!(header["channels"], serde_json::json!(1));
+        assert_eq!(header["encoding"], serde_json::json!("i16le"));
+        assert_eq!(header["frames"], serde_json::json!(0));
+        assert_eq!(header["tracks"], serde_json::json!([]));
+        assert_eq!(
+            header["issues"][0]["code"],
+            serde_json::json!("E_RENDER_FAILED")
+        );
+        assert_eq!(header["issues"][0]["path"], serde_json::json!(""));
+        assert_eq!(
+            header["issues"][0]["message"],
+            serde_json::json!("task failed")
+        );
+        assert!(header["issues"][0]["hint"]
+            .as_str()
+            .is_some_and(|hint| !hint.is_empty()));
     }
 }

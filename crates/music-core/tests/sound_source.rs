@@ -940,6 +940,15 @@ fn app_sound_sources_merges_directory_after_builtins() {
         .expect("directory sf2 source is summarized");
     assert_eq!(sf2_summary.version, "1.0.0");
     assert!(!sf2_summary.builtin);
+    assert_eq!(sf2_summary.license_name, "CC0 1.0 (placeholder)");
+    assert_eq!(
+        sf2_summary.license_url,
+        "https://creativecommons.org/publicdomain/zero/1.0/"
+    );
+    assert_eq!(
+        sf2_summary.license_attribution,
+        "Placeholder entry; verify before shipping"
+    );
     assert_eq!(sf2_summary.tags, Vec::<String>::new());
     assert_eq!(sf2_summary.default_preset, "flute");
     assert_eq!(sf2_summary.presets[0].id, "acoustic_bass");
@@ -957,6 +966,9 @@ fn app_sound_sources_merges_directory_after_builtins() {
     assert_eq!(synth.version, "0.1.0");
     assert!(synth.builtin);
     assert_eq!(synth.source_type, "synth");
+    assert_eq!(synth.license_name, "Project license (TBD)");
+    assert_eq!(synth.license_url, "");
+    assert_eq!(synth.license_attribution, "");
     assert_eq!(synth.commercial_use, "allowed");
     assert_eq!(
         synth.tags,
@@ -982,6 +994,9 @@ fn app_sound_sources_merges_directory_after_builtins() {
         "version",
         "builtin",
         "type",
+        "license_name",
+        "license_url",
+        "license_attribution",
         "commercial_use",
         "tags",
         "default_preset",
@@ -994,6 +1009,18 @@ fn app_sound_sources_merges_directory_after_builtins() {
     }
     assert_eq!(synth_json["version"], json!("0.1.0"));
     assert_eq!(synth_json["builtin"], json!(true));
+    assert_eq!(synth_json["license_name"], json!("Project license (TBD)"));
+    assert_eq!(synth_json["license_url"], json!(""));
+    assert_eq!(synth_json["license_attribution"], json!(""));
+    assert_eq!(json[0]["license_name"], json!("CC0 1.0 (placeholder)"));
+    assert_eq!(
+        json[0]["license_url"],
+        json!("https://creativecommons.org/publicdomain/zero/1.0/")
+    );
+    assert_eq!(
+        json[0]["license_attribution"],
+        json!("Placeholder entry; verify before shipping")
+    );
     assert_eq!(
         synth_json["tags"],
         json!(["8-bit", "chiptune", "synth", "retro", "electronic"])
@@ -1195,4 +1222,24 @@ fn summaries_expose_manifest_top_level_tags_in_manifest_order() {
         .expect("source summarized");
     assert_eq!(summary.tags, ["orchestral", "warm", "8-bit"]);
     assert_eq!(summary.default_preset, "flute");
+}
+
+#[test]
+fn summaries_fall_back_when_license_url_and_attribution_are_missing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut manifest = sf2();
+    manifest["license"] = json!({ "name": "Unknown" });
+    write_source(dir.path(), "bare-license.source.json", &manifest);
+
+    let (index, issues) = SoundSourceIndex::from_directory(dir.path());
+    assert!(issues.is_empty(), "got {issues:?}");
+    let summaries = index.summaries();
+    let summary = summaries
+        .iter()
+        .find(|summary| summary.id == "sf2_gm_basic")
+        .expect("source summarized");
+    assert_eq!(summary.license_name, "Unknown");
+    assert_eq!(summary.license_url, "");
+    assert_eq!(summary.license_attribution, "");
+    assert_eq!(summary.commercial_use, "unknown");
 }

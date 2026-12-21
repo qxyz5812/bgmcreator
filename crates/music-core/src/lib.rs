@@ -36,8 +36,10 @@ pub use sound_source::{
 };
 pub use sound_source_import::{
     delete_sound_source, import_sound_source, normalize_sound_source_tags,
-    update_sound_source_tags, SoundSourceDeleteOutcome, SoundSourceImportConflict,
-    SoundSourceImportOutcome, SoundSourceImportStats, SoundSourceTagsUpdate,
+    update_sound_source_license, update_sound_source_tags, validate_sound_source_license_request,
+    SoundSourceDeleteOutcome, SoundSourceImportConflict, SoundSourceImportOutcome,
+    SoundSourceImportStats, SoundSourceLicenseInput, SoundSourceLicenseUpdate,
+    SoundSourceTagsUpdate,
 };
 pub use synth::BuiltinSynth;
 pub use validation::{validate_document, ValidationIssue, ValidationReport, SCHEMA_JSON};
