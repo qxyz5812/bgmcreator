@@ -7,6 +7,7 @@ mod document;
 mod patch;
 mod preview;
 mod project;
+mod project_render;
 mod provider;
 mod save;
 mod sound_source;
@@ -20,6 +21,9 @@ pub use preview::{preview_sound_source, SoundSourcePreview};
 pub use project::{
     Harmony, InstrumentRef, Key, Loop, Metadata, MetadataSource, Mixer, Note, PitchRange,
     Progression, Project, Section, Slide, TimeSignature, Track,
+};
+pub use project_render::{
+    encode_render_container, render_project_tracks, ProjectRenderOutcome, ProjectRenderTrack,
 };
 pub use provider::{Handle, PresetInfo, ProviderError, SoundSourceProvider};
 pub use save::{save_project_json, write_atomically, SaveError};

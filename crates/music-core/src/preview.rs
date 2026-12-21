@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
-use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
+use rustysynth_ext::{SoundFont, Synthesizer, SynthesizerSettings};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -92,7 +92,7 @@ fn normalize_issues(mut issues: Vec<ValidationIssue>) -> Vec<ValidationIssue> {
     issues
 }
 
-fn preview_issue(
+pub(crate) fn preview_issue(
     code: &str,
     path: impl Into<String>,
     message: impl Into<String>,
@@ -106,7 +106,7 @@ fn preview_issue(
     }
 }
 
-fn io_error_kind(error: &io::Error) -> String {
+pub(crate) fn io_error_kind(error: &io::Error) -> String {
     format!("{:?}", error.kind())
 }
 
@@ -219,13 +219,13 @@ fn find_manifest_preset<'a>(
 // Source layout, path safety and file helpers
 // ---------------------------------------------------------------------------
 
-struct SourceLayout {
-    source_folder: PathBuf,
-    managed_folder: Option<String>,
-    manifest_path: String,
+pub(crate) struct SourceLayout {
+    pub(crate) source_folder: PathBuf,
+    pub(crate) managed_folder: Option<String>,
+    pub(crate) manifest_path: String,
 }
 
-fn source_layout(library_dir: &Path, file_name: &str, manifest: &Value) -> SourceLayout {
+pub(crate) fn source_layout(library_dir: &Path, file_name: &str, manifest: &Value) -> SourceLayout {
     let manifest_path = manifest
         .get("path")
         .and_then(Value::as_str)
@@ -250,17 +250,17 @@ fn source_layout(library_dir: &Path, file_name: &str, manifest: &Value) -> Sourc
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ResourceKind {
+pub(crate) enum ResourceKind {
     File,
     Dir,
 }
 
-struct ResolvedResource {
-    path: PathBuf,
-    display_rel: String,
+pub(crate) struct ResolvedResource {
+    pub(crate) path: PathBuf,
+    pub(crate) display_rel: String,
 }
 
-fn resolve_manifest_resource(
+pub(crate) fn resolve_manifest_resource(
     layout: &SourceLayout,
     expected: ResourceKind,
 ) -> Result<ResolvedResource, Vec<ValidationIssue>> {
@@ -288,7 +288,7 @@ fn resolve_manifest_resource(
 }
 
 /// Split a relative resource path (manifest path or SFZ sample path) into safe segments.
-fn safe_relative_segments(raw: &str) -> Option<Vec<String>> {
+pub(crate) fn safe_relative_segments(raw: &str) -> Option<Vec<String>> {
     let normalized = raw.replace('\\', "/");
     if normalized.contains('\0') || normalized.starts_with('/') {
         return None;
@@ -327,7 +327,7 @@ fn safe_relative_segments(raw: &str) -> Option<Vec<String>> {
     Some(segments)
 }
 
-fn checked_resolve(
+pub(crate) fn checked_resolve(
     base: &Path,
     segments: &[String],
     expected: ResourceKind,
@@ -421,7 +421,10 @@ fn checked_resolve(
     Ok(current)
 }
 
-fn read_utf8_file(path: &Path, display_rel: &str) -> Result<String, Vec<ValidationIssue>> {
+pub(crate) fn read_utf8_file(
+    path: &Path,
+    display_rel: &str,
+) -> Result<String, Vec<ValidationIssue>> {
     fs::read_to_string(path).map_err(|error| {
         vec![preview_issue(
             "E_LOAD_FAILED",
@@ -432,13 +435,13 @@ fn read_utf8_file(path: &Path, display_rel: &str) -> Result<String, Vec<Validati
     })
 }
 
-struct CollectedFile {
-    rel_base: String,
-    display_rel: String,
-    path: PathBuf,
+pub(crate) struct CollectedFile {
+    pub(crate) rel_base: String,
+    pub(crate) display_rel: String,
+    pub(crate) path: PathBuf,
 }
 
-fn collect_files_under(
+pub(crate) fn collect_files_under(
     base: &Path,
     base_display: &str,
     extension: &str,
@@ -541,14 +544,14 @@ fn join_display(base_display: &str, rel_dir: &str, name: &str, rel_dir_empty: bo
     }
 }
 
-fn has_sfz_suffix(path: &str) -> bool {
+pub(crate) fn has_sfz_suffix(path: &str) -> bool {
     path.len() >= 4
         && path
             .get(path.len() - 4..)
             .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".sfz"))
 }
 
-fn extension_matches(name: &str, extension: &str) -> bool {
+pub(crate) fn extension_matches(name: &str, extension: &str) -> bool {
     Path::new(name)
         .extension()
         .and_then(|value| value.to_str())
@@ -659,12 +662,15 @@ fn render_synth_chunk(
 // WAV decoding and sample-based previews
 // ---------------------------------------------------------------------------
 
-struct DecodedSample {
-    samples: Vec<f32>,
-    sample_rate: f64,
+pub(crate) struct DecodedSample {
+    pub(crate) samples: Vec<f32>,
+    pub(crate) sample_rate: f64,
 }
 
-fn decode_wav(path: &Path, display_rel: &str) -> Result<DecodedSample, Vec<ValidationIssue>> {
+pub(crate) fn decode_wav(
+    path: &Path,
+    display_rel: &str,
+) -> Result<DecodedSample, Vec<ValidationIssue>> {
     let file = fs::File::open(path).map_err(|error| {
         vec![preview_issue(
             "E_LOAD_FAILED",
@@ -794,7 +800,7 @@ fn decode_wav(path: &Path, display_rel: &str) -> Result<DecodedSample, Vec<Valid
     })
 }
 
-fn add_resampled_note(
+pub(crate) fn add_resampled_note(
     out: &mut [f32],
     sample: &DecodedSample,
     root_pitch: f64,
@@ -835,7 +841,9 @@ fn render_single_sample_preview(sample: &DecodedSample, root_pitch: f64) -> Vec<
     output
 }
 
-fn render_wav_folder_preview(layout: &SourceLayout) -> Result<Vec<f32>, Vec<ValidationIssue>> {
+pub(crate) fn load_wav_folder_sample(
+    layout: &SourceLayout,
+) -> Result<(DecodedSample, String), Vec<ValidationIssue>> {
     let dir = resolve_manifest_resource(layout, ResourceKind::Dir)?;
     let files = collect_files_under(&dir.path, &dir.display_rel, "wav")?;
     let Some(first) = files.first() else {
@@ -847,6 +855,11 @@ fn render_wav_folder_preview(layout: &SourceLayout) -> Result<Vec<f32>, Vec<Vali
         )]);
     };
     let sample = decode_wav(&first.path, &first.display_rel)?;
+    Ok((sample, first.display_rel.clone()))
+}
+
+fn render_wav_folder_preview(layout: &SourceLayout) -> Result<Vec<f32>, Vec<ValidationIssue>> {
+    let (sample, _) = load_wav_folder_sample(layout)?;
     Ok(render_single_sample_preview(&sample, 60.0))
 }
 
@@ -855,23 +868,23 @@ fn render_wav_folder_preview(layout: &SourceLayout) -> Result<Vec<f32>, Vec<Vali
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-struct SfzRegionSpec {
-    sample: Option<String>,
-    pitch_keycenter: i32,
-    lokey: i32,
-    hikey: i32,
-    lovel: i32,
-    hivel: i32,
-    valid: bool,
+pub(crate) struct SfzRegionSpec {
+    pub(crate) sample: Option<String>,
+    pub(crate) pitch_keycenter: i32,
+    pub(crate) lokey: i32,
+    pub(crate) hikey: i32,
+    pub(crate) lovel: i32,
+    pub(crate) hivel: i32,
+    pub(crate) valid: bool,
 }
 
-struct SfzRegion {
-    lokey: i32,
-    hikey: i32,
-    lovel: i32,
-    hivel: i32,
-    root_pitch: f64,
-    sample: Option<DecodedSample>,
+pub(crate) struct SfzRegion {
+    pub(crate) lokey: i32,
+    pub(crate) hikey: i32,
+    pub(crate) lovel: i32,
+    pub(crate) hivel: i32,
+    pub(crate) root_pitch: f64,
+    pub(crate) sample: Option<DecodedSample>,
 }
 
 fn sfz_tokens(line: &str) -> Vec<String> {
@@ -968,7 +981,7 @@ fn parse_sfz_region_map(
     }
 }
 
-fn parse_sfz_regions(text: &str) -> Vec<SfzRegionSpec> {
+pub(crate) fn parse_sfz_regions(text: &str) -> Vec<SfzRegionSpec> {
     let mut global: HashMap<String, String> = HashMap::new();
     let mut group: HashMap<String, String> = HashMap::new();
     let mut local: Option<HashMap<String, String>> = None;
@@ -1062,7 +1075,7 @@ fn path_starts_with(path: &Path, base: &Path) -> bool {
         && path_segments[..base_segments.len()] == base_segments[..]
 }
 
-fn build_sfz_regions(
+pub(crate) fn build_sfz_regions(
     specs: Vec<SfzRegionSpec>,
     sfz_path: &Path,
     source_folder: &Path,
@@ -1090,22 +1103,22 @@ fn build_sfz_regions(
         .collect()
 }
 
-fn region_matches(region: &SfzRegion, pitch: u8) -> bool {
+pub(crate) fn region_matches(region: &SfzRegion, pitch: u8, velocity: u8) -> bool {
     let pitch = pitch as i32;
-    let velocity = PREVIEW_VELOCITY as i32;
+    let velocity = velocity as i32;
     region.lokey <= pitch
         && pitch <= region.hikey
         && region.lovel <= velocity
         && velocity <= region.hivel
 }
 
-fn render_sfz_preview(
+pub(crate) fn resolve_sfz_target(
     layout: &SourceLayout,
     preset: &str,
-) -> Result<Vec<f32>, Vec<ValidationIssue>> {
-    let (sfz_path, sfz_display) = if has_sfz_suffix(&layout.manifest_path) {
+) -> Result<(PathBuf, String), Vec<ValidationIssue>> {
+    if has_sfz_suffix(&layout.manifest_path) {
         let resolved = resolve_manifest_resource(layout, ResourceKind::File)?;
-        (resolved.path, resolved.display_rel)
+        Ok((resolved.path, resolved.display_rel))
     } else {
         let dir = resolve_manifest_resource(layout, ResourceKind::Dir)?;
         let files = collect_files_under(&dir.path, &dir.display_rel, "sfz")?;
@@ -1145,18 +1158,24 @@ fn render_sfz_preview(
                 "Use a preset id derived from an existing .sfz file path.",
             )]);
         };
-        target
-    };
+        Ok(target)
+    }
+}
+
+fn render_sfz_preview(
+    layout: &SourceLayout,
+    preset: &str,
+) -> Result<Vec<f32>, Vec<ValidationIssue>> {
+    let (sfz_path, sfz_display) = resolve_sfz_target(layout, preset)?;
 
     let text = read_utf8_file(&sfz_path, &sfz_display)?;
     let specs = parse_sfz_regions(&text);
     let regions = build_sfz_regions(specs, &sfz_path, &layout.source_folder);
     let mut output = vec![0.0f32; PREVIEW_TOTAL_FRAMES];
     for (pitch, start, end) in PREVIEW_NOTES {
-        let Some(region) = regions
-            .iter()
-            .find(|region| region.sample.is_some() && region_matches(region, pitch))
-        else {
+        let Some(region) = regions.iter().find(|region| {
+            region.sample.is_some() && region_matches(region, pitch, PREVIEW_VELOCITY)
+        }) else {
             return Err(vec![preview_issue(
                 "E_LOAD_FAILED",
                 sfz_display,
@@ -1176,7 +1195,7 @@ fn render_sfz_preview(
 
 /// Read an integral manifest field the same way as `sound_source::byte_field`
 /// (JSON Schema `integer` also accepts `73.0`), or `None` when missing/invalid.
-fn preset_int_field(value: &Value, key: &str, bounds: (i32, i32)) -> Option<i32> {
+pub(crate) fn preset_int_field(value: &Value, key: &str, bounds: (i32, i32)) -> Option<i32> {
     let number = value.get(key)?.as_f64()?;
     (number.is_finite()
         && number.fract() == 0.0
@@ -1185,10 +1204,9 @@ fn preset_int_field(value: &Value, key: &str, bounds: (i32, i32)) -> Option<i32>
         .then_some(number as i32)
 }
 
-fn render_sf2_preview(
+pub(crate) fn load_soundfont(
     layout: &SourceLayout,
-    preset_value: &Value,
-) -> Result<Vec<f32>, Vec<ValidationIssue>> {
+) -> Result<(Arc<SoundFont>, String), Vec<ValidationIssue>> {
     let resource = resolve_manifest_resource(layout, ResourceKind::File)?;
     let display_rel = resource.display_rel.clone();
     let file = fs::File::open(&resource.path).map_err(|error| {
@@ -1208,9 +1226,17 @@ fn render_sf2_preview(
             "E_LOAD_FAILED",
             display_rel.clone(),
             format!("failed to parse SoundFont '{display_rel}': {error}"),
-            "Use a standard SF2 SoundFont file; SF3 and damaged files are not supported.",
+            "Use a standard SF2 or SF3 SoundFont file; damaged files are not supported.",
         )]
     })?;
+    Ok((Arc::new(sound_font), display_rel))
+}
+
+fn render_sf2_preview(
+    layout: &SourceLayout,
+    preset_value: &Value,
+) -> Result<Vec<f32>, Vec<ValidationIssue>> {
+    let (sound_font, display_rel) = load_soundfont(layout)?;
     let bank = preset_int_field(preset_value, "bank", (0, 128)).unwrap_or(0);
     let program = preset_int_field(preset_value, "program", (0, 127)).unwrap_or(0);
     // If several presets share a bank/program, rustysynth's internal bank/program lookup
@@ -1227,7 +1253,6 @@ fn render_sf2_preview(
             "Check the preset bank/program in the manifest, or use a SoundFont that contains it.",
         )]);
     }
-    let sound_font = Arc::new(sound_font);
     let mut settings = SynthesizerSettings::new(PREVIEW_SAMPLE_RATE_I32);
     settings.block_size = 8;
     settings.enable_reverb_and_chorus = false;
@@ -1263,7 +1288,7 @@ fn render_sf2_preview(
     Ok(output)
 }
 
-fn render_sf2_chunk(synth: &mut Synthesizer, out: &mut [f32]) {
+pub(crate) fn render_sf2_chunk(synth: &mut Synthesizer, out: &mut [f32]) {
     if out.is_empty() {
         return;
     }

@@ -1,6 +1,6 @@
 //! Sound source library import/delete (contract `docs/contracts/sound-source.md` §10.2–§10.6).
 //!
-//! Import accepts a folder, a `.zip` archive or a single `.sf2` file, auto-detects the
+//! Import accepts a folder, a `.zip` archive or a single `.sf2`/`.sf3` file, auto-detects the
 //! sound source type, generates the manifest and writes one `<folder>/` plus its root
 //! manifest `<folder>.source.json`. All checks are read-only and complete before anything
 //! is written; issues carry relative paths only (never absolute paths).
@@ -58,7 +58,7 @@ pub struct SoundSourceDeleteOutcome {
 
 type Issues = Vec<ValidationIssue>;
 
-/// Import a folder, `.zip` or single `.sf2` into the app-level sound source library.
+/// Import a folder, `.zip` or single `.sf2`/`.sf3` into the app-level sound source library.
 ///
 /// Never panics on expected failures; errors are returned as `issues`.
 pub fn import_sound_source(
@@ -889,7 +889,7 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
             "E_LOAD_FAILED",
             "",
             "sound source path is empty",
-            "选择一个音源文件夹、.zip 压缩包或 .sf2 文件后重试。",
+            "选择一个音源文件夹、.zip 压缩包或 .sf2/.sf3 文件后重试。",
         )]);
     }
     let metadata = match fs::symlink_metadata(source_path) {
@@ -958,7 +958,7 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
                 _temp_dir: Some(temp_dir),
             });
         }
-        if extension.eq_ignore_ascii_case("sf2") {
+        if extension.eq_ignore_ascii_case("sf2") || extension.eq_ignore_ascii_case("sf3") {
             let date = metadata.modified().ok().and_then(system_time_utc_date);
             let tree = Tree {
                 dirs: Vec::new(),
@@ -978,8 +978,10 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
         return Err(vec![issue(
             "E_FORMAT_UNSUPPORTED",
             "",
-            format!("unsupported sound source file type '{file_name}'; expected .zip or .sf2"),
-            "选择 .zip 压缩包、单个 .sf2 文件，或包含 .sf2/.sfz/.wav 的文件夹。",
+            format!(
+                "unsupported sound source file type '{file_name}'; expected .zip, .sf2 or .sf3"
+            ),
+            "选择 .zip 压缩包、单个 .sf2/.sf3 文件，或包含 .sf2/.sf3/.sfz/.wav 的文件夹。",
         )]);
     }
     Err(vec![issue(
@@ -1760,7 +1762,7 @@ fn detect_sources(
 
     let sf2_files: Vec<&ContentFile> = content_files
         .iter()
-        .filter(|entry| extension_eq(&entry.rel, "sf2"))
+        .filter(|entry| extension_eq(&entry.rel, "sf2") || extension_eq(&entry.rel, "sf3"))
         .collect();
     if !sf2_files.is_empty() {
         let mut parsed = Vec::new();
@@ -1773,7 +1775,7 @@ fn detect_sources(
                         "E_LOAD_FAILED",
                         entry.file.rel.clone(),
                         format!("failed to read SoundFont '{}': {error}", entry.file.rel),
-                        "确认 .sf2 文件可读后重试。",
+                        "确认 .sf2/.sf3 文件可读后重试。",
                     ));
                     continue;
                 }
@@ -1784,7 +1786,7 @@ fn detect_sources(
                     "E_FORMAT_UNSUPPORTED",
                     entry.file.rel.clone(),
                     format!("failed to parse SoundFont '{}': {reason}", entry.file.rel),
-                    "确认是标准 SF2（RIFF SoundFont 2）；不支持 SF3/损坏文件。",
+                    "确认是标准 SF2/SF3（RIFF SoundFont 2/3）；损坏或不支持的文件会导入失败。",
                 )),
             }
         }
@@ -1844,8 +1846,8 @@ fn detect_sources(
     Err(vec![issue(
         "E_FORMAT_UNSUPPORTED",
         "",
-        "no supported sound source files found (.sf2, .sfz or .wav)",
-        "导入包含 .sf2、.sfz 或 .wav 文件的 .zip 压缩包或文件夹。",
+        "no supported sound source files found (.sf2, .sf3, .sfz or .wav)",
+        "导入包含 .sf2、.sf3、.sfz 或 .wav 文件的 .zip 压缩包或文件夹。",
     )])
 }
 
@@ -1968,7 +1970,7 @@ fn parse_sf2_presets(bytes: &[u8]) -> Result<Vec<Value>, String> {
             return Err("truncated ifil chunk".to_owned());
         }
         let major = u16::from_le_bytes([ifil[0], ifil[1]]);
-        if major != 2 {
+        if major != 2 && major != 3 {
             return Err(format!("unsupported SoundFont version {major}"));
         }
     }
@@ -2997,9 +2999,15 @@ mod tests {
         assert_eq!(presets[1]["id"], "Strings");
         assert!(!presets.iter().any(|preset| preset["name"] == "EOP"));
 
-        // ifil major 3 (SF3) is rejected.
+        // ifil major 3 (SF3) is accepted; majors other than 2 or 3 are rejected.
         let sf3 = build_sf2_for_test(3, &phdr);
-        assert!(parse_sf2_presets(&sf3).is_err());
+        let sf3_presets = parse_sf2_presets(&sf3).expect("valid sf3 header");
+        assert_eq!(sf3_presets.len(), 2);
+        assert!(parse_sf2_presets(&build_sf2_for_test(1, &phdr)).is_err());
+        assert!(parse_sf2_presets(&build_sf2_for_test(4, &phdr)).is_err());
+        // Missing ifil keeps the existing behavior (parse phdr).
+        let no_ifil = riff_sfbk(&riff_list(b"pdta", &riff_chunk(b"phdr", &phdr)));
+        assert_eq!(parse_sf2_presets(&no_ifil).expect("missing ifil").len(), 2);
 
         // Missing phdr is rejected.
         let missing = riff_sfbk(&riff_list(b"INFO", &ifil_chunk(2, 1)));

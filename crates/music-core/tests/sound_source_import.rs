@@ -455,7 +455,8 @@ fn sf2_parse_failures_reject_the_whole_import() {
         ("missing_phdr", build_sf2(Some(2), None)),
         ("truncated_riff", truncated),
         ("truncated_phdr", build_sf2(Some(2), Some(&truncated_phdr))),
-        ("sf3_version", build_sf2(Some(3), Some(&valid_phdr))),
+        ("sf1_version", build_sf2(Some(1), Some(&valid_phdr))),
+        ("sf4_version", build_sf2(Some(4), Some(&valid_phdr))),
         (
             "only_terminator",
             build_sf2(Some(2), Some(&only_terminator)),
@@ -483,6 +484,90 @@ fn sf2_parse_failures_reject_the_whole_import() {
         assert_no_absolute_paths(&outcome.issues, &[&sf2_path, &library]);
         assert!(!library.exists(), "{case} must not write anything");
     }
+}
+
+#[test]
+fn import_single_sf3_and_zip_containing_sf3_generate_sf2_sources() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+
+    // Single `.sf3` file: ifil major 3 is accepted and `type` stays `sf2`.
+    let sf3_path = root.path().join("Dummy SF3 1.0.SF3");
+    let bytes = build_sf2(Some(3), Some(&phdr_data(&[("DummyPreset", 3, 1)])));
+    fs::write(&sf3_path, bytes).expect("write sf3");
+    let outcome = import_sound_source(&sf3_path, &library, false);
+    assert!(outcome.ok, "issues: {:?}", outcome.issues);
+    assert_eq!(outcome.imported, ["DummySF31.0"]);
+    let manifest = assert_generated_manifest_valid(&library, "Dummy SF3 1.0");
+    assert_eq!(manifest["type"], json!("sf2"));
+    assert_eq!(manifest["path"], json!("Dummy SF3 1.0/Dummy SF3 1.0.SF3"));
+    assert_eq!(
+        manifest["presets"],
+        json!([{ "id": "DummyPreset", "name": "DummyPreset", "program": 3, "bank": 1 }])
+    );
+    assert!(library.join("Dummy SF3 1.0/Dummy SF3 1.0.SF3").exists());
+
+    // Zip with one `.sf2` and one `.sf3`: one sf2 source per file.
+    let zip_path = root.path().join("Mixed Fonts.zip");
+    let sf2_bytes = minimal_sf2(&[("Piano", 0, 0)]);
+    let sf3_bytes = build_sf2(Some(3), Some(&phdr_data(&[("Synth", 5, 0)])));
+    write_zip(
+        &zip_path,
+        &[
+            ("Fonts/Piano.sf2", &sf2_bytes),
+            ("Fonts/Keys.SF3", &sf3_bytes),
+        ],
+    );
+    let outcome = import_sound_source(&zip_path, &library, false);
+    assert!(outcome.ok, "issues: {:?}", outcome.issues);
+    assert_eq!(outcome.imported, ["Keys", "Piano"]);
+    for (folder, file, preset) in [
+        ("Keys", "Keys.SF3", "Synth"),
+        ("Piano", "Piano.sf2", "Piano"),
+    ] {
+        let manifest = assert_generated_manifest_valid(&library, folder);
+        assert_eq!(manifest["type"], json!("sf2"));
+        assert_eq!(manifest["path"], json!(format!("{folder}/{file}")));
+        assert_eq!(manifest["presets"][0]["id"], json!(preset));
+        assert!(library.join(folder).join(file).exists());
+    }
+
+    // Folder with only `.sf3` is detected as an sf2 source too.
+    let folder_source = root.path().join("Folder Sf3");
+    write_file(&folder_source, "Inst.sf3", &sf3_bytes);
+    let outcome = import_sound_source(&folder_source, &library, false);
+    assert!(outcome.ok, "issues: {:?}", outcome.issues);
+    let manifest = assert_generated_manifest_valid(&library, "Folder Sf3");
+    assert_eq!(manifest["type"], json!("sf2"));
+    assert_eq!(manifest["path"], json!("Folder Sf3/Inst.sf3"));
+}
+
+// Fixture `tests/fixtures/dummy.sf3` comes from
+// https://github.com/beicause/rustysynth `samples/dummy.sf3`; its ICOP chunk declares
+// "Licensed Creative Commons Zero" (CC0). It contains one preset `dummy_preset`
+// at bank 0 program 0.
+const DUMMY_SF3: &[u8] = include_bytes!("fixtures/dummy.sf3");
+
+#[test]
+fn import_real_sf3_fixture_parses_phdr_presets() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+    let sf3_path = root.path().join("Dummy.sf3");
+    fs::write(&sf3_path, DUMMY_SF3).expect("write dummy sf3");
+    let outcome = import_sound_source(&sf3_path, &library, false);
+    assert!(outcome.ok, "issues: {:?}", outcome.issues);
+    assert_eq!(outcome.imported, ["Dummy"]);
+    let manifest = assert_generated_manifest_valid(&library, "Dummy");
+    assert_eq!(manifest["type"], json!("sf2"));
+    assert_eq!(manifest["path"], json!("Dummy/Dummy.sf3"));
+    assert_eq!(
+        manifest["presets"],
+        json!([{ "id": "dummy_preset", "name": "dummy_preset", "program": 0, "bank": 0 }])
+    );
+    assert_eq!(
+        fs::read(library.join("Dummy/Dummy.sf3")).expect("copied sf3"),
+        DUMMY_SF3
+    );
 }
 
 #[test]

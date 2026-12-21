@@ -1127,6 +1127,33 @@ fn sf2_preview_is_deterministic_with_duplicate_bank_program_presets() {
     );
 }
 
+// Fixture `tests/fixtures/dummy.sf3` comes from
+// https://github.com/beicause/rustysynth `samples/dummy.sf3`; its ICOP chunk declares
+// "Licensed Creative Commons Zero" (CC0). It contains one preset `dummy_preset`
+// at bank 0 program 0.
+const DUMMY_SF3: &[u8] = include_bytes!("fixtures/dummy.sf3");
+
+#[test]
+fn sf3_preview_renders_dummy_soundfont_through_rustysynth_ext() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+    let folder = library.join("DummySf3");
+    fs::create_dir_all(&folder).expect("create folder");
+    fs::write(folder.join("dummy.sf3"), DUMMY_SF3).expect("write sf3");
+    install_manifest(
+        &library,
+        "DummySf3",
+        &manifest(
+            "sf3_src",
+            "sf2",
+            "DummySf3/dummy.sf3",
+            json!([{ "id": "dummy", "name": "Dummy", "program": 0, "bank": 0 }]),
+        ),
+    );
+    let preview = preview_sound_source("sf3_src", "dummy", Some(&library));
+    decode_preview_audio(&preview);
+}
+
 #[test]
 fn sf2_preview_reports_missing_corrupt_and_unmatched_bank_program() {
     let root = tempfile::tempdir().expect("temp dir");
