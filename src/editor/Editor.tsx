@@ -1,11 +1,24 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 
 import { AudioPlayer } from "../audio/player";
+import { EXPORT_SAMPLE_RATE, loopSamples } from "../audio/export";
+import {
+  cancelPendingProjectRender,
+  exportTrackWarnings,
+  externalPcmMap,
+  getCachedProjectRender,
+  hasExternalTracks,
+  invalidateProjectRender,
+  isDesktopRuntime,
+  loadProjectRender,
+  renderCacheKey,
+} from "../audio/projectRender";
 import { buildSelectedNotesContext, type SelectedNotesContext } from "../ai/selectionContext";
 import {
   buildSchedule,
   defaultTrackSetting,
   defaultTrackSettings,
+  loopWindow,
   secondsToTicks,
   ticksToSeconds,
   trackMix,
@@ -18,7 +31,13 @@ import {
   type ProjectView,
 } from "../project";
 import { useI18n } from "../i18n";
-import { isTauri, listSoundSources } from "../tauri";
+import { IssueList } from "../IssueList";
+import {
+  isTauri,
+  listSoundSources,
+  type ProjectRenderResult,
+  type ValidationIssue,
+} from "../tauri";
 import {
   addBarPatch,
   addTrackPatch,
@@ -58,6 +77,19 @@ type Props = {
 };
 
 const SNAP_OPTIONS = [4, 8, 16];
+
+function playbackLoop(
+  project: ProjectView,
+  loopOn: boolean,
+): { start: number; end: number | null } | null {
+  if (!loopOn) return null;
+  const loop = loopSamples(project);
+  if (!loop) return { start: 0, end: null };
+  return {
+    start: loop.startSample / EXPORT_SAMPLE_RATE,
+    end: loop.endSample / EXPORT_SAMPLE_RATE,
+  };
+}
 
 export type EditorShortcut = "select-all" | "clear-selection" | "delete-notes" | null;
 
@@ -124,9 +156,27 @@ export function Editor({
   const [snap, setSnap] = useState(16);
   const [loopOn, setLoopOn] = useState(project.loop !== undefined);
   const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [playhead, setPlayhead] = useState(0);
   const [audioError, setAudioError] = useState(false);
+  const [playError, setPlayError] = useState<{ message: string; issues: ValidationIssue[] } | null>(
+    null,
+  );
+  const [playWarnings, setPlayWarnings] = useState<ValidationIssue[]>([]);
   const playerRef = useRef<AudioPlayer | null>(null);
+  const playTokenRef = useRef(0);
+  const loadingRef = useRef(false);
+  loadingRef.current = loading;
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const loopOnRef = useRef(loopOn);
+  loopOnRef.current = loopOn;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const projectRenderKey = renderCacheKey(project);
+  const projectRenderKeyRef = useRef(projectRenderKey);
 
   function getPlayer(): AudioPlayer {
     if (!playerRef.current) playerRef.current = new AudioPlayer();
@@ -136,20 +186,38 @@ export function Editor({
   useImperativeHandle(ref, () => ({ stop, trackSettings: () => settings }), [settings]);
 
   // Unmount: drop oscillators, timer, RAF and the AudioContext.
-  useEffect(() => () => playerRef.current?.dispose(), []);
+  useEffect(
+    () => () => {
+      playTokenRef.current += 1;
+      cancelPendingProjectRender();
+      playerRef.current?.dispose();
+    },
+    [],
+  );
 
   // Load demo / Open JSON: reset playback, mixer, selection. Edits keep resetKey stable.
   useEffect(() => {
-    playerRef.current?.stop();
-    setPlaying(false);
-    setPlayhead(0);
+    stop();
     setSettings(defaultTrackSettings(project));
     setSelectedTrackId(project.tracks[0]?.id ?? null);
     setSelectedNotes([]);
     setLoopOn(project.loop !== undefined);
+    setAudioError(false);
+    setPlayError(null);
+    setPlayWarnings([]);
+    invalidateProjectRender();
     // Only a fresh load resets; project edits must not touch session state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
+
+  // Project view changes (edits, undo/redo, fallback, reload) stop playback and invalidate PCM.
+  useEffect(() => {
+    if (projectRenderKeyRef.current === projectRenderKey) return;
+    projectRenderKeyRef.current = projectRenderKey;
+    invalidateProjectRender();
+    if (playingRef.current || loadingRef.current) stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectRenderKey]);
 
   const activeSelections = useMemo(
     () => validSelections(project, selectedTrackId, selectedNotes),
@@ -175,7 +243,19 @@ export function Editor({
     }
   }, [project.tracks, selectedTrackId, selectedNotes, activeSelections]);
 
-  // Mute/solo/volume/loop changes reach a running player immediately.
+  const loopWindowTicks = loopWindow(project, loopOn);
+  const loopKey = `${loopOn}:${loopWindowTicks.startTick}:${loopWindowTicks.endTick}`;
+  const loopKeyRef = useRef(loopKey);
+
+  // Loop changes while playing/loading stop playback; the next Play uses the new window.
+  useEffect(() => {
+    if (loopKeyRef.current === loopKey) return;
+    loopKeyRef.current = loopKey;
+    if (playing || loading) stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loopKey, playing, loading]);
+
+  // Volume/mute/solo changes reach a running player immediately.
   useEffect(() => {
     const player = playerRef.current;
     if (!player?.playing) return;
@@ -225,11 +305,7 @@ export function Editor({
 
   // Editing while audio runs would keep scheduling stale notes; stop and rewind instead.
   function applyPatch(patch: ProjectPatch): boolean {
-    if (playing) {
-      playerRef.current?.stop();
-      setPlaying(false);
-      setPlayhead(0);
-    }
+    if (playing || loading) stop();
     return onEdit(patch);
   }
 
@@ -301,28 +377,128 @@ export function Editor({
     return () => window.removeEventListener("keydown", onKey);
   }, [active, activeSelections, editable, project, playing, onEdit, selectedTrackId]);
 
-  function play() {
-    const player = getPlayer();
-    player.onError = () => {
-      player.stop();
-      setPlaying(false);
-      setPlayhead(0);
-      setAudioError(true);
-    };
+  function startPlayback(
+    player: AudioPlayer,
+    external: Map<string, Int16Array | null> | undefined,
+    token: number,
+  ) {
+    if (token !== playTokenRef.current) return;
+    const currentProject = projectRef.current;
+    const currentSettings = settingsRef.current;
+    const schedule = buildSchedule(currentProject, {
+      loop: loopOnRef.current,
+      trackSettings: currentSettings,
+    });
+    const mix = trackMix(currentProject, currentSettings);
     const started = player.start(
-      buildSchedule(project, { loop: loopOn, trackSettings: settings }),
-      trackMix(project, settings),
+      schedule,
+      mix,
+      external,
+      playbackLoop(currentProject, loopOnRef.current),
     );
     if (!started) {
+      setLoading(false);
+      setPlaying(false);
+      setPlayhead(0);
       setAudioError(true);
       return;
     }
     setAudioError(false);
+    setLoading(false);
     setPlaying(true);
   }
 
+  function applyRenderResult(
+    player: AudioPlayer,
+    result: ProjectRenderResult,
+    token: number,
+  ) {
+    if (token !== playTokenRef.current) return;
+    if (!result.ok) {
+      setLoading(false);
+      setPlaying(false);
+      setPlayhead(0);
+      player.stop();
+      setPlayError({
+        message:
+          result.issues.map((issue) => `${issue.code}: ${issue.message}`).join("; ") ||
+          "Sound source rendering failed.",
+        issues: result.issues,
+      });
+      return;
+    }
+    setPlayWarnings(exportTrackWarnings(projectRef.current, result));
+    startPlayback(player, externalPcmMap(projectRef.current, result), token);
+  }
+
+  function play() {
+    if (playing || loading) return;
+    const player = getPlayer();
+    const token = ++playTokenRef.current;
+    player.onError = () => {
+      playTokenRef.current += 1;
+      cancelPendingProjectRender();
+      player.stop();
+      setLoading(false);
+      setPlaying(false);
+      setPlayhead(0);
+      setAudioError(true);
+    };
+    setAudioError(false);
+    setPlayError(null);
+    setPlayWarnings([]);
+    if (!player.prepare()) {
+      setLoading(false);
+      setPlaying(false);
+      setPlayhead(0);
+      setAudioError(true);
+      return;
+    }
+
+    if (!isDesktopRuntime() || !hasExternalTracks(projectRef.current)) {
+      startPlayback(player, undefined, token);
+      return;
+    }
+    const cached = getCachedProjectRender(projectRef.current);
+    if (cached) {
+      applyRenderResult(player, cached, token);
+      return;
+    }
+    setLoading(true);
+    setPlaying(false);
+    setPlayhead(0);
+    void loadProjectRender(projectRef.current).then(
+      (result) => {
+        if (token !== playTokenRef.current) return;
+        if (result === null) {
+          setLoading(false);
+          setPlaying(false);
+          setPlayhead(0);
+          player.stop();
+          return;
+        }
+        setLoading(false);
+        applyRenderResult(player, result, token);
+      },
+      (error: unknown) => {
+        if (token !== playTokenRef.current) return;
+        setLoading(false);
+        setPlaying(false);
+        setPlayhead(0);
+        player.stop();
+        setPlayError({
+          message: error instanceof Error ? error.message : String(error),
+          issues: [],
+        });
+      },
+    );
+  }
+
   function stop() {
+    playTokenRef.current += 1;
+    cancelPendingProjectRender();
     playerRef.current?.stop();
+    setLoading(false);
     setPlaying(false);
     setPlayhead(0);
   }
@@ -353,10 +529,10 @@ export function Editor({
       <h2>{t("playbackHeading")}</h2>
       <div className="transport">
         <div className="transport-group">
-          <button className="transport-primary" onClick={play} disabled={playing}>
+          <button className="transport-primary" onClick={play} disabled={playing || loading}>
             {t("play")}
           </button>
-          <button onClick={stop} disabled={!playing}>
+          <button onClick={stop} disabled={!playing && !loading}>
             {t("stop")}
           </button>
         </div>
@@ -397,9 +573,20 @@ export function Editor({
           <span>
             {playhead.toFixed(2)}s / {totalSeconds.toFixed(2)}s
           </span>
+          {loading && <span className="muted">{t("playbackLoading")}</span>}
           {audioError && <span className="error">{t("audioUnavailable")}</span>}
+          {playError && (
+            <span className="error">{t("playbackFailed", { error: playError.message })}</span>
+          )}
         </div>
       </div>
+      {playError && playError.issues.length > 0 && <IssueList issues={playError.issues} />}
+      {playWarnings.length > 0 && (
+        <>
+          <p className="muted">{t("playbackWarnings", { count: playWarnings.length })}</p>
+          <IssueList issues={playWarnings} />
+        </>
+      )}
       <div className="editor-grid">
         <TrackPanel
           project={project}

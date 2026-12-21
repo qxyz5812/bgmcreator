@@ -2,6 +2,8 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 
 import { formatMessage, useI18n, type Translate, type UiMessage } from "./i18n";
+import { invalidateProjectRender } from "./audio/projectRender";
+import { IssueList } from "./IssueList";
 import {
   TAG_SUGGESTIONS,
   addTagToInput,
@@ -19,6 +21,7 @@ import {
   isTauri,
   listSoundSources,
   previewSoundSource,
+  updateSoundSourceLicense,
   updateSoundSourceTags,
   type SoundSourceImport,
   type SoundSourceList,
@@ -55,6 +58,30 @@ type TagsFailure = {
   error?: string;
 };
 
+type LicenseDraft = {
+  name: string;
+  url: string;
+  attribution: string;
+  commercial_use: string;
+};
+
+const EMPTY_LICENSE_DRAFT: LicenseDraft = {
+  name: "",
+  url: "",
+  attribution: "",
+  commercial_use: "unknown",
+};
+
+type LicenseFailure = {
+  sourceId: string;
+  issues: ValidationIssue[];
+  error?: string;
+};
+
+function licenseCommercialUse(value: string): string {
+  return value === "allowed" || value === "not_allowed" || value === "unknown" ? value : "unknown";
+}
+
 function exportWarning(commercialUse: string, t: Translate): string | null {
   if (commercialUse === "not_allowed") {
     return t("commercialNotAllowed");
@@ -63,20 +90,6 @@ function exportWarning(commercialUse: string, t: Translate): string | null {
     return t("commercialUnknown");
   }
   return null;
-}
-
-function IssueList({ issues }: { issues: ValidationIssue[] }) {
-  return (
-    <ul className="issues">
-      {issues.map((issue, index) => (
-        <li key={index}>
-          <code>{issue.code}</code> <span className="path">{issue.path || "/"}</span>
-          <p>{issue.message}</p>
-          {issue.hint && <p className="hint">{issue.hint}</p>}
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSource }: Props) {
@@ -100,6 +113,10 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   const [editDraft, setEditDraft] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [tagsFailure, setTagsFailure] = useState<TagsFailure | null>(null);
+  const [licenseEditingId, setLicenseEditingId] = useState<string | null>(null);
+  const [licenseDraft, setLicenseDraft] = useState<LicenseDraft>(EMPTY_LICENSE_DRAFT);
+  const [licenseSavingId, setLicenseSavingId] = useState<string | null>(null);
+  const [licenseFailure, setLicenseFailure] = useState<LicenseFailure | null>(null);
   const requestRef = useRef(0);
   const previewTokenRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -126,13 +143,25 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
     setPreviewFailure(null);
   }
 
-  function discardEdit() {
+  function discardTagEdit() {
     setEditingId(null);
     setEditDraft("");
     setTagsFailure(null);
   }
 
+  function discardLicenseEdit() {
+    setLicenseEditingId(null);
+    setLicenseDraft(EMPTY_LICENSE_DRAFT);
+    setLicenseFailure(null);
+  }
+
+  function discardEdit() {
+    discardTagEdit();
+    discardLicenseEdit();
+  }
+
   async function load() {
+    invalidateProjectRender();
     stopPreview();
     discardEdit();
     const request = ++requestRef.current;
@@ -187,7 +216,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
           ? await open({
               multiple: false,
               directory: false,
-              filters: [{ name: t("soundSourcesFilterName"), extensions: ["zip", "sf2"] }],
+              filters: [{ name: t("soundSourcesFilterName"), extensions: ["zip", "sf2", "sf3"] }],
             })
           : await open({ directory: true, multiple: false });
       if (selected === null) return;
@@ -310,14 +339,15 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   }
 
   function startEdit(source: SoundSourceSummary) {
-    if (savingId !== null) return;
+    if (savingId !== null || licenseSavingId !== null) return;
+    discardLicenseEdit();
     setEditingId(source.id);
     setEditDraft(formatTagInput(source.tags));
     setTagsFailure(null);
   }
 
   async function saveTags(source: SoundSourceSummary) {
-    if (savingId !== null || controlsDisabled) return;
+    if (savingId !== null || licenseSavingId !== null || controlsDisabled) return;
     const tags = parseTagInput(editDraft);
     setSavingId(source.id);
     setTagsFailure(null);
@@ -343,6 +373,61 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
       setTagsFailure({ sourceId: source.id, issues: [], error: String(error) });
     } finally {
       setSavingId(null);
+    }
+  }
+
+  function startLicenseEdit(source: SoundSourceSummary) {
+    if (savingId !== null || licenseSavingId !== null) return;
+    discardTagEdit();
+    setLicenseEditingId(source.id);
+    setLicenseDraft({
+      name: source.license_name,
+      url: source.license_url,
+      attribution: source.license_attribution,
+      commercial_use: licenseCommercialUse(source.commercial_use),
+    });
+    setLicenseFailure(null);
+  }
+
+  async function saveLicense(source: SoundSourceSummary) {
+    if (licenseSavingId !== null || savingId !== null || controlsDisabled) return;
+    setLicenseSavingId(source.id);
+    setLicenseFailure(null);
+    try {
+      const result = await updateSoundSourceLicense(source.id, {
+        name: licenseDraft.name,
+        url: licenseDraft.url,
+        attribution: licenseDraft.attribution,
+        commercial_use: licenseDraft.commercial_use,
+      });
+      if (result.ok) {
+        setList((current) =>
+          current === null
+            ? current
+            : {
+                ...current,
+                sources: current.sources.map((item) =>
+                  item.id === source.id
+                    ? {
+                        ...item,
+                        license_name: result.license_name,
+                        license_url: result.license_url,
+                        license_attribution: result.license_attribution,
+                        commercial_use: result.commercial_use,
+                      }
+                    : item,
+                ),
+              },
+        );
+        setLicenseEditingId((current) => (current === source.id ? null : current));
+        setLicenseDraft(EMPTY_LICENSE_DRAFT);
+      } else {
+        setLicenseFailure({ sourceId: source.id, issues: result.issues });
+      }
+    } catch (error) {
+      setLicenseFailure({ sourceId: source.id, issues: [], error: String(error) });
+    } finally {
+      setLicenseSavingId(null);
     }
   }
 
@@ -413,6 +498,11 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                 const warning = exportWarning(source.commercial_use, t);
                 const editing = editingId === source.id;
                 const saving = savingId === source.id;
+                const editingLicense = licenseEditingId === source.id;
+                const savingLicense = licenseSavingId === source.id;
+                const savingAny = savingId !== null || licenseSavingId !== null;
+                const licenseFailureHere =
+                  licenseFailure?.sourceId === source.id ? licenseFailure : null;
                 const selectedPreset = selectedPresetFor(source);
                 const previewDisabled = controlsDisabled || source.presets.length === 0;
                 const activePreview = preview?.sourceId === source.id ? preview : null;
@@ -449,7 +539,8 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                       {t("sourceMeta", {
                         type: source.type,
                         version: source.version || t("unknownValue"),
-                        license: source.commercial_use,
+                        license: source.license_name || t("unknownValue"),
+                        commercial: source.commercial_use || t("unknownValue"),
                         count: source.presets.length,
                       })}
                     </p>
@@ -465,15 +556,23 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                         ))
                       )}
                     </div>
-                    {!source.builtin && !editing && (
+                    {!source.builtin && !editing && !editingLicense && (
                       <div className="source-actions">
                         <button
                           type="button"
                           onClick={() => startEdit(source)}
-                          disabled={controlsDisabled || savingId !== null}
+                          disabled={controlsDisabled || savingAny}
                           aria-label={t("sourceEditLabel", { name: source.name })}
                         >
                           {t("edit")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startLicenseEdit(source)}
+                          disabled={controlsDisabled || savingAny}
+                          aria-label={t("sourceEditLicenseLabel", { name: source.name })}
+                        >
+                          {t("editLicense")}
                         </button>
                       </div>
                     )}
@@ -501,7 +600,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                           </button>
                           <button
                             type="button"
-                            onClick={discardEdit}
+                            onClick={discardTagEdit}
                             disabled={controlsDisabled || saving}
                           >
                             {t("cancel")}
@@ -540,6 +639,100 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                         )}
                       </>
                     )}
+                    {!source.builtin && editingLicense && (
+                      <form
+                        className="source-license-editor"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void saveLicense(source);
+                        }}
+                      >
+                        <label>
+                          {t("licenseNameLabel")}
+                          <input
+                            type="text"
+                            value={licenseDraft.name}
+                            onChange={(event) =>
+                              setLicenseDraft((current) => ({
+                                ...current,
+                                name: event.target.value,
+                              }))
+                            }
+                            disabled={controlsDisabled || savingLicense}
+                            required
+                          />
+                        </label>
+                        <label>
+                          {t("licenseUrlLabel")}
+                          <input
+                            type="text"
+                            value={licenseDraft.url}
+                            onChange={(event) =>
+                              setLicenseDraft((current) => ({
+                                ...current,
+                                url: event.target.value,
+                              }))
+                            }
+                            disabled={controlsDisabled || savingLicense}
+                          />
+                        </label>
+                        <label>
+                          {t("licenseAttributionLabel")}
+                          <textarea
+                            value={licenseDraft.attribution}
+                            onChange={(event) =>
+                              setLicenseDraft((current) => ({
+                                ...current,
+                                attribution: event.target.value,
+                              }))
+                            }
+                            disabled={controlsDisabled || savingLicense}
+                            rows={2}
+                          />
+                        </label>
+                        <label>
+                          {t("licenseCommercialUseLabel")}
+                          <select
+                            value={licenseDraft.commercial_use}
+                            onChange={(event) =>
+                              setLicenseDraft((current) => ({
+                                ...current,
+                                commercial_use: event.target.value,
+                              }))
+                            }
+                            disabled={controlsDisabled || savingLicense}
+                          >
+                            <option value="allowed">{t("commercialUseAllowed")}</option>
+                            <option value="not_allowed">{t("commercialUseNotAllowed")}</option>
+                            <option value="unknown">{t("commercialUseUnknownOption")}</option>
+                          </select>
+                        </label>
+                        <div className="source-actions">
+                          <button type="submit" disabled={controlsDisabled || savingLicense}>
+                            {savingLicense ? t("saving") : t("save")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={discardLicenseEdit}
+                            disabled={controlsDisabled || savingLicense}
+                          >
+                            {t("cancel")}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                    {licenseFailureHere && (
+                      <>
+                        <p className="error">
+                          {licenseFailureHere.error
+                            ? t("sourceLicenseSaveError", { error: licenseFailureHere.error })
+                            : t("sourceLicenseSaveFailed")}
+                        </p>
+                        {licenseFailureHere.issues.length > 0 && (
+                          <IssueList issues={licenseFailureHere.issues} />
+                        )}
+                      </>
+                    )}
                     <div className="source-preview">
                       <select
                         value={selectedPreset}
@@ -547,7 +740,8 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                         disabled={
                           controlsDisabled ||
                           source.presets.length === 0 ||
-                          (editing && saving)
+                          (editing && saving) ||
+                          (editingLicense && savingLicense)
                         }
                         aria-label={t("sourcePresetLabel", { name: source.name })}
                       >

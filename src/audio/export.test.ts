@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import demo from "../../crates/music-core/tests/fixtures/demo.json";
 import { parseProject, type ProjectView } from "../project";
+import type { ProjectRenderResult, SoundSourceSummary } from "../tauri";
 import { MASTER_GAIN } from "./player";
+import { ExportBlockedError } from "./projectRender";
 import { buildSchedule, trackMix } from "./schedule";
 import {
   MAX_EXPORT_SECONDS,
@@ -195,12 +197,50 @@ class FakeOscillatorNode {
   }
 }
 
+class FakeBufferSourceNode {
+  buffer: FakeAudioBuffer | null = null;
+  loop = false;
+  connections: unknown[] = [];
+  starts: number[] = [];
+  stops: number[] = [];
+  connect(target: unknown): void {
+    this.connections.push(target);
+  }
+  disconnect(): void {}
+  start(when = 0): void {
+    this.starts.push(when);
+  }
+  stop(when = 0): void {
+    this.stops.push(when);
+  }
+}
+
+class FakeAudioBuffer {
+  readonly numberOfChannels: number;
+  readonly length: number;
+  readonly sampleRate: number;
+  private readonly data: Float32Array;
+
+  constructor(channels: number, length: number, sampleRate: number) {
+    this.numberOfChannels = channels;
+    this.length = length;
+    this.sampleRate = sampleRate;
+    this.data = new Float32Array(length);
+  }
+
+  getChannelData(): Float32Array {
+    return this.data;
+  }
+}
+
 class FakeOfflineAudioContext {
   static instances: FakeOfflineAudioContext[] = [];
   currentTime = 0;
   destination = {};
   gains: FakeGainNode[] = [];
   oscillators: FakeOscillatorNode[] = [];
+  bufferSources: FakeBufferSourceNode[] = [];
+  buffers: FakeAudioBuffer[] = [];
   rendered = false;
   readonly numberOfChannels: number;
   readonly length: number;
@@ -223,6 +263,18 @@ class FakeOfflineAudioContext {
     const osc = new FakeOscillatorNode();
     this.oscillators.push(osc);
     return osc;
+  }
+
+  createBuffer(channels: number, length: number, sampleRate: number): FakeAudioBuffer {
+    const buffer = new FakeAudioBuffer(channels, length, sampleRate);
+    this.buffers.push(buffer);
+    return buffer;
+  }
+
+  createBufferSource(): FakeBufferSourceNode {
+    const source = new FakeBufferSourceNode();
+    this.bufferSources.push(source);
+    return source;
   }
 
   startRendering(): Promise<AudioBuffer> {
@@ -271,6 +323,68 @@ const groupedDemo = (): ProjectView => ({
     track.id === "t_lead" ? track : { ...track, stem_id: "stem_low" },
   ),
 });
+
+/** Demo with t_pad using an external sound source (the other two stay synth_8bit). */
+const externalProject = (): ProjectView => ({
+  ...demoProject,
+  tracks: demoProject.tracks.map((track) =>
+    track.id === "t_pad"
+      ? { ...track, instrument_ref: { source_id: "sf2_pad", preset: "warm" } }
+      : track,
+  ),
+});
+
+const groupedExternalProject = (): ProjectView => {
+  const base = groupedDemo();
+  return {
+    ...base,
+    tracks: base.tracks.map((track) =>
+      track.id === "t_pad"
+        ? { ...track, instrument_ref: { source_id: "sf2_pad", preset: "warm" } }
+        : track,
+    ),
+  };
+};
+
+const EXTERNAL_PCM = new Int16Array([-32768, 0, 32767, 100]);
+
+function renderResultWith(
+  tracks: ProjectRenderResult["tracks"],
+  overrides: Partial<ProjectRenderResult> = {},
+): ProjectRenderResult {
+  return {
+    ok: true,
+    sample_rate: 44100,
+    channels: 1,
+    encoding: "i16le",
+    frames: 4,
+    tracks,
+    issues: [],
+    ...overrides,
+  };
+}
+
+function sourceSummary(
+  id: string,
+  commercialUse: string,
+  overrides: Partial<SoundSourceSummary> = {},
+): SoundSourceSummary {
+  return {
+    id,
+    name: id,
+    version: "1.0.0",
+    builtin: false,
+    type: "sf2",
+    license_name: "CC0 1.0",
+    license_url: "",
+    license_attribution: "",
+    commercial_use: commercialUse,
+    tags: [],
+    default_preset: "",
+    presets: [],
+    ...overrides,
+  };
+}
 
 const segmentA = { id: "seg_a", name: "Theme A", start_tick: 0, end_tick: 3840, section_id: "sec_a" };
 const segmentB = { id: "seg_b", name: "Theme A'", start_tick: 3840, end_tick: 7680, section_id: "sec_b" };
@@ -1354,5 +1468,253 @@ describe("v1.3 layers", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("external sound source rendering", () => {
+  beforeEach(stubOfflineAudio);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("renders external tracks from buffers without scheduling their oscillators", async () => {
+    const project = externalProject();
+    const pcm = new Int16Array([-32768, 0, 32767]);
+    await renderProject(project, {}, new Map([["t_pad", pcm]]));
+    const context = lastContext();
+    const notes = buildSchedule(project, { loop: false, trackSettings: {} }).first.notes;
+
+    expect(context.gains[0].gain.value).toBe(MASTER_GAIN);
+    expect(context.bufferSources).toHaveLength(1);
+    const source = context.bufferSources[0];
+    expect(source.starts).toEqual([0]);
+    expect(source.buffer).toBe(context.buffers[0]);
+    expect(source.buffer?.numberOfChannels).toBe(1);
+    expect(source.buffer?.sampleRate).toBe(44100);
+    expect(source.buffer?.length).toBe(3);
+    expect(Array.from(source.buffer!.getChannelData())).toEqual([-1, 0, 1]);
+    expect(context.oscillators).toHaveLength(
+      notes.filter((note) => note.trackId !== "t_pad").length,
+    );
+    const destination = source.connections[0] as FakeGainNode;
+    expect(destination).toBeInstanceOf(FakeGainNode);
+    expect(destination.gain.value).toBeCloseTo(trackMix(project, {}).t_pad, 6);
+  });
+
+  it("applies the session mix to external track gains", async () => {
+    const project = externalProject();
+    const settings = {
+      t_pad: { volume: 0.25, mute: false, solo: false },
+    };
+    await renderProject(project, settings, new Map([["t_pad", EXTERNAL_PCM]]));
+    const context = lastContext();
+    const destination = context.bufferSources[0].connections[0] as FakeGainNode;
+    expect(destination.gain.value).toBeCloseTo(0.25, 6);
+  });
+
+  it("keeps null external tracks silent and skips their oscillators", async () => {
+    const project = externalProject();
+    await renderProject(project, {}, new Map([["t_pad", null]]));
+    const context = lastContext();
+    const notes = buildSchedule(project, { loop: false, trackSettings: {} }).first.notes;
+    expect(context.bufferSources).toHaveLength(0);
+    expect(context.oscillators).toHaveLength(
+      notes.filter((note) => note.trackId !== "t_pad").length,
+    );
+  });
+
+  it("keeps browser-placeholder oscillators when no external map is passed", async () => {
+    const project = externalProject();
+    await renderProject(project, {});
+    const context = lastContext();
+    const notes = buildSchedule(project, { loop: false, trackSettings: {} }).first.notes;
+    expect(context.bufferSources).toHaveLength(0);
+    expect(context.oscillators).toHaveLength(notes.length);
+  });
+
+  it("adds warnings on success in browser mode and leaves browser audio unchanged", async () => {
+    const result = await exportProject(externalProject(), {});
+    expect(result.warnings).toEqual([]);
+    const context = lastContext();
+    const notes = buildSchedule(externalProject(), { loop: false, trackSettings: {} }).first.notes;
+    expect(context.bufferSources).toHaveLength(0);
+    expect(context.oscillators).toHaveLength(notes.length);
+  });
+
+  it("renders desktop external WAV export from PCM with no warnings on success", async () => {
+    const project = externalProject();
+    const result = await exportProject(project, {}, {
+      desktop: true,
+      sources: [sourceSummary("sf2_pad", "allowed")],
+      renderResult: renderResultWith([
+        { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+      ]),
+    });
+    expect(result.warnings).toEqual([]);
+    const context = lastContext();
+    expect(context.bufferSources).toHaveLength(1);
+    expect(context.bufferSources[0].starts).toEqual([0]);
+    const notes = buildSchedule(project, { loop: false, trackSettings: {} }).first.notes;
+    expect(context.oscillators).toHaveLength(
+      notes.filter((note) => note.trackId !== "t_pad").length,
+    );
+  });
+
+  it("silences a failed external track and reports W_INSTRUMENT_UNRESOLVED", async () => {
+    const project = externalProject();
+    const result = await exportProject(project, {}, {
+      desktop: true,
+      sources: [],
+      renderResult: renderResultWith([
+        {
+          track_id: "t_pad",
+          ok: false,
+          pcm: null,
+          issues: [
+            { code: "E_SOURCE_NOT_FOUND", path: "", message: "sound source 'sf2_pad' is not installed" },
+          ],
+        },
+      ]),
+    });
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toMatchObject({
+      code: "W_INSTRUMENT_UNRESOLVED",
+      path: "/tracks/1/instrument_ref",
+    });
+    expect(result.warnings[0].message).toContain("t_pad");
+    expect(result.warnings[0].message).toContain("E_SOURCE_NOT_FOUND");
+    const context = lastContext();
+    expect(context.bufferSources).toHaveLength(0);
+    const notes = buildSchedule(project, { loop: false, trackSettings: {} }).first.notes;
+    expect(context.oscillators).toHaveLength(
+      notes.filter((note) => note.trackId !== "t_pad").length,
+    );
+  });
+
+  it("blocks export before rendering when an installed source is not allowed", async () => {
+    const project = externalProject();
+    const sources = [sourceSummary("sf2_pad", "unknown")];
+    const options = {
+      desktop: true,
+      sources,
+      renderResult: renderResultWith([
+        { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+      ]),
+    };
+    let caught: unknown;
+    try {
+      await exportProject(project, {}, options);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ExportBlockedError);
+    const blocked = caught as ExportBlockedError;
+    expect(blocked.issues.map((issue) => issue.code)).toEqual([
+      "W_LICENSE_UNKNOWN",
+      "W_EXPORT_BLOCKED",
+    ]);
+    expect(blocked.message).toContain("sf2_pad");
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("rejects a failed render container with a readable error and no render", async () => {
+    const project = externalProject();
+    await expect(
+      exportProject(project, {}, {
+        desktop: true,
+        sources: [],
+        renderResult: renderResultWith([], {
+          ok: false,
+          frames: 0,
+          issues: [
+            { code: "E_RENDER_FAILED", path: "", message: "project is capped at 10 minutes" },
+          ],
+        }),
+      }),
+    ).rejects.toThrow(/E_RENDER_FAILED.*project is capped at 10 minutes/);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("renders ungrouped external stems at unit gain and skips their oscillators", async () => {
+    const project = externalProject();
+    const result = await exportStems(project, {
+      desktop: true,
+      sources: [sourceSummary("sf2_pad", "allowed")],
+      renderResult: renderResultWith([
+        { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+      ]),
+    });
+    expect(result.warnings).toEqual([]);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(3);
+    const externalContext = FakeOfflineAudioContext.instances[1];
+    expect(trackGains(externalContext)[0].gain.value).toBe(1);
+    expect(externalContext.bufferSources).toHaveLength(1);
+    expect(externalContext.bufferSources[0].starts).toEqual([0]);
+    expect(externalContext.bufferSources[0].connections[0]).toBe(trackGains(externalContext)[0]);
+    expect(externalContext.oscillators).toHaveLength(0);
+    const synthContext = FakeOfflineAudioContext.instances[0];
+    expect(synthContext.bufferSources).toHaveLength(0);
+    expect(synthContext.oscillators.length).toBeGreaterThan(0);
+  });
+
+  it("bakes grouped stem volume into external track gains", async () => {
+    const project = groupedExternalProject();
+    await exportStems(project, {
+      desktop: true,
+      sources: [sourceSummary("sf2_pad", "allowed")],
+      renderResult: renderResultWith([
+        { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+      ]),
+    });
+    const low = FakeOfflineAudioContext.instances[0];
+    const destination = low.bufferSources[0].connections[0] as FakeGainNode;
+    expect(low.bufferSources).toHaveLength(1);
+    expect(destination.gain.value).toBeCloseTo(stemDefaultVolume(demoProject.tracks[1]), 6);
+    expect(trackGains(low)).toContain(destination);
+    expect(low.oscillators).toHaveLength(
+      buildSchedule(project, { loop: false, trackSettings: {} }).first.notes.filter(
+        (note) => note.trackId === "t_bass",
+      ).length,
+    );
+  });
+
+  it("reports stem warnings for a failed external track", async () => {
+    const project = externalProject();
+    const result = await exportStems(project, {
+      desktop: true,
+      sources: [],
+      renderResult: renderResultWith([
+        {
+          track_id: "t_pad",
+          ok: false,
+          pcm: null,
+          issues: [{ code: "E_LOAD_FAILED", path: "", message: "source missing" }],
+        },
+      ]),
+    });
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0].code).toBe("W_INSTRUMENT_UNRESOLVED");
+    const externalContext = FakeOfflineAudioContext.instances[1];
+    expect(externalContext.bufferSources).toHaveLength(0);
+    expect(externalContext.oscillators).toHaveLength(0);
+  });
+
+  it("blocks stems export before rendering when licensing fails", async () => {
+    const project = externalProject();
+    let caught: unknown;
+    try {
+      await exportStems(project, {
+        desktop: true,
+        sources: [sourceSummary("sf2_pad", "not_allowed")],
+        renderResult: renderResultWith([
+          { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+        ]),
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ExportBlockedError);
+    expect((caught as ExportBlockedError).issues.map((issue) => issue.code)).toEqual([
+      "W_EXPORT_BLOCKED",
+    ]);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
   });
 });

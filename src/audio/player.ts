@@ -1,3 +1,4 @@
+import { pcmToAudioBuffer } from "./projectRender";
 import {
   waveformForInstrument,
   type Schedule,
@@ -13,6 +14,9 @@ const RELEASE_SECONDS = 0.08;
 const STOP_GRACE_SECONDS = 0.1;
 
 export const MASTER_GAIN = 0.9;
+
+/** Explicit external-buffer loop window; `end: null` loops the whole buffer. */
+export type PlaybackLoop = { start: number; end: number | null };
 
 type Voice = { osc: OscillatorNode; gain: GainNode };
 
@@ -72,6 +76,8 @@ export class AudioPlayer {
   private master: GainNode | null = null;
   private trackGains = new Map<string, GainNode>();
   private voices = new Set<Voice>();
+  private externalSources = new Set<AudioBufferSourceNode>();
+  private externalTrackIds = new Set<string>();
   private schedule: Schedule | null = null;
   private startTime = 0;
   private passIndex = 0;
@@ -83,24 +89,37 @@ export class AudioPlayer {
     return this.timer !== null;
   }
 
-  /** Must be called from a user gesture. Returns false when audio is unavailable. */
-  start(schedule: Schedule, mix: Record<string, number>): boolean {
-    let context: AudioContext;
+  /** Create/resume the AudioContext inside a user gesture; false when audio is unavailable. */
+  prepare(): boolean {
     try {
-      context = this.ensureContext();
+      const context = this.ensureContext();
       void context.resume().catch(() => this.fail());
+      return true;
     } catch {
       this.fail();
       return false;
     }
+  }
+
+  /** Must be called from a user gesture. Returns false when audio is unavailable. */
+  start(
+    schedule: Schedule,
+    mix: Record<string, number>,
+    external?: Map<string, Int16Array | null>,
+    loop?: PlaybackLoop | null,
+  ): boolean {
+    if (!this.prepare()) return false;
+    const context = this.context!;
     this.stopTimer();
     this.stopVoices();
     this.schedule = schedule;
+    this.externalTrackIds = new Set(external?.keys() ?? []);
     this.applyMix(mix);
     this.startTime = context.currentTime + START_DELAY_SECONDS;
     this.passIndex = 0;
     this.noteIndex = 0;
     this.scheduledUntil = Number.NEGATIVE_INFINITY;
+    this.startExternal(external, loop);
     this.timer = setInterval(() => this.pump(), PUMP_MS);
     this.pump();
     return true;
@@ -120,6 +139,7 @@ export class AudioPlayer {
     this.stopTimer();
     this.stopVoices();
     this.schedule = null;
+    this.externalTrackIds = new Set();
   }
 
   dispose(): void {
@@ -149,6 +169,7 @@ export class AudioPlayer {
     this.stopTimer();
     this.stopVoices();
     this.schedule = null;
+    this.externalTrackIds = new Set();
     this.onError?.();
   }
 
@@ -236,7 +257,7 @@ export class AudioPlayer {
 
   private startVoice(note: ScheduleNote, start: number, end: number): void {
     const context = this.context;
-    if (!context) return;
+    if (!context || this.externalTrackIds.has(note.trackId)) return;
     const voice = scheduleNote(context, this.trackGain(note.trackId), note, start, end);
     this.voices.add(voice);
     voice.osc.onended = () => {
@@ -244,6 +265,45 @@ export class AudioPlayer {
       voice.osc.disconnect();
       voice.gain.disconnect();
     };
+  }
+
+  private startExternal(
+    external?: Map<string, Int16Array | null>,
+    loop?: PlaybackLoop | null,
+  ): void {
+    const context = this.context;
+    const schedule = this.schedule;
+    if (!context || !schedule || !external) return;
+    const effectiveLoop =
+      loop === undefined
+        ? schedule.looping
+          ? {
+              start: Math.round(schedule.repeat.start * 44100) / 44100,
+              end: Math.round(schedule.first.end * 44100) / 44100,
+            }
+          : null
+        : loop;
+    for (const [trackId, pcm] of external) {
+      if (!pcm) continue;
+      const buffer = pcmToAudioBuffer(context, pcm);
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      if (effectiveLoop) {
+        source.loop = true;
+        source.loopStart = effectiveLoop.start;
+        source.loopEnd =
+          effectiveLoop.end === null ? buffer.length / 44100 : effectiveLoop.end;
+      } else {
+        source.loop = false;
+      }
+      source.connect(this.trackGain(trackId));
+      source.onended = () => {
+        this.externalSources.delete(source);
+        source.disconnect();
+      };
+      this.externalSources.add(source);
+      source.start(this.startTime, 0);
+    }
   }
 
   private trackGain(trackId: string): GainNode {
@@ -285,5 +345,15 @@ export class AudioPlayer {
       voice.gain.disconnect();
     }
     this.voices.clear();
+    for (const source of this.externalSources) {
+      try {
+        source.stop();
+      } catch {
+        // already stopped
+      }
+      source.onended = null;
+      source.disconnect();
+    }
+    this.externalSources.clear();
   }
 }

@@ -8,15 +8,21 @@ const PUMP_MS = 100;
 
 class FakeParam {
   value = 0;
+  targets: number[] = [];
   setValueAtTime(): void {}
   linearRampToValueAtTime(): void {}
-  setTargetAtTime(): void {}
+  setTargetAtTime(value: number): void {
+    this.targets.push(value);
+  }
 }
 
 class FakeGainNode {
   gain = new FakeParam();
+  connections: unknown[] = [];
   disconnectCalls = 0;
-  connect(): void {}
+  connect(target: unknown): void {
+    this.connections.push(target);
+  }
   disconnect(): void {
     this.disconnectCalls += 1;
   }
@@ -41,10 +47,55 @@ class FakeOscillatorNode {
   }
 }
 
+class FakeBufferSourceNode {
+  buffer: FakeAudioBuffer | null = null;
+  loop = false;
+  loopStart = 0;
+  loopEnd = 0;
+  onended: (() => void) | null = null;
+  connections: unknown[] = [];
+  starts: Array<[number, number | undefined]> = [];
+  stopCalls = 0;
+  disconnectCalls = 0;
+  connect(target: unknown): void {
+    this.connections.push(target);
+  }
+  disconnect(): void {
+    this.disconnectCalls += 1;
+  }
+  start(when = 0, offset?: number): void {
+    this.starts.push([when, offset]);
+  }
+  stop(): void {
+    this.stopCalls += 1;
+  }
+}
+
+class FakeAudioBuffer {
+  readonly numberOfChannels: number;
+  readonly length: number;
+  readonly sampleRate: number;
+  private readonly data: Float32Array;
+
+  constructor(channels: number, length: number, sampleRate: number) {
+    this.numberOfChannels = channels;
+    this.length = length;
+    this.sampleRate = sampleRate;
+    this.data = new Float32Array(length);
+  }
+
+  getChannelData(): Float32Array {
+    return this.data;
+  }
+}
+
 class FakeAudioContext {
   currentTime = 0;
   destination = {};
   oscillators: FakeOscillatorNode[] = [];
+  gains: FakeGainNode[] = [];
+  bufferSources: FakeBufferSourceNode[] = [];
+  buffers: FakeAudioBuffer[] = [];
   resumeCalls = 0;
   closed = false;
   resume(): Promise<void> {
@@ -56,16 +107,33 @@ class FakeAudioContext {
     return Promise.resolve();
   }
   createGain(): FakeGainNode {
-    return new FakeGainNode();
+    const gain = new FakeGainNode();
+    this.gains.push(gain);
+    return gain;
   }
   createOscillator(): FakeOscillatorNode {
     const osc = new FakeOscillatorNode();
     this.oscillators.push(osc);
     return osc;
   }
+  createBuffer(channels: number, length: number, sampleRate: number): FakeAudioBuffer {
+    const buffer = new FakeAudioBuffer(channels, length, sampleRate);
+    this.buffers.push(buffer);
+    return buffer;
+  }
+  createBufferSource(): FakeBufferSourceNode {
+    const source = new FakeBufferSourceNode();
+    this.bufferSources.push(source);
+    return source;
+  }
 }
 
-type NoteSpec = { pitch: number; start_tick: number; duration_ticks: number };
+type NoteSpec = {
+  pitch: number;
+  start_tick: number;
+  duration_ticks: number;
+  track_id?: string;
+};
 
 function makeProject(options: {
   notes: NoteSpec[];
@@ -74,7 +142,28 @@ function makeProject(options: {
   loop?: { start_tick: number; end_tick: number };
   role?: string;
   instrument?: { source_id: string; preset: string };
+  tracks?: Array<{ id: string; source_id: string; preset: string }>;
 }): ProjectView {
+  const tracks =
+    options.tracks?.map((spec) => ({
+      id: spec.id,
+      name: spec.id,
+      role: options.role ?? "melody",
+      instrument_ref: { source_id: spec.source_id, preset: spec.preset },
+      mixer: { gain_db: 0 },
+      notes: options.notes
+        .filter((note) => (note.track_id ?? "t") === spec.id)
+        .map((note) => ({ ...note, velocity: 100 })),
+    })) ?? [
+      {
+        id: "t",
+        name: "Test",
+        role: options.role ?? "melody",
+        instrument_ref: options.instrument ?? { source_id: "s", preset: "p" },
+        mixer: { gain_db: 0 },
+        notes: options.notes.map((note) => ({ ...note, velocity: 100 })),
+      },
+    ];
   return {
     schema_version: "1.0",
     id: "prj_test",
@@ -86,16 +175,7 @@ function makeProject(options: {
     length_ticks: options.length,
     loop: options.loop,
     metadata: { version: "1", source: { kind: "human" } },
-    tracks: [
-      {
-        id: "t",
-        name: "Test",
-        role: options.role ?? "melody",
-        instrument_ref: options.instrument ?? { source_id: "s", preset: "p" },
-        mixer: { gain_db: 0 },
-        notes: options.notes.map((note) => ({ ...note, velocity: 100 })),
-      },
-    ],
+    tracks,
   };
 }
 
@@ -295,5 +375,218 @@ describe("AudioPlayer", () => {
     player.start(buildSchedule(project, { loop: false }), { t: 1 });
     expect(context.oscillators).toHaveLength(1);
     expect(context.oscillators[0].type).toBe("sine");
+  });
+
+  it("creates/resumes the AudioContext in prepare and reports failure", () => {
+    const player = new AudioPlayer();
+    expect(player.prepare()).toBe(true);
+    expect(context.resumeCalls).toBe(1);
+    expect(player.playing).toBe(false);
+
+    const broken = new AudioPlayer();
+    const onError = vi.fn();
+    broken.onError = onError;
+    vi.stubGlobal("AudioContext", function BrokenAudioContext() {
+      throw new Error("no audio device");
+    });
+    expect(broken.prepare()).toBe(false);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("plays external PCM through the shared track gain and start time", () => {
+    const project = makeProject({
+      tempo: 60,
+      length: 1920,
+      notes: [{ pitch: 60, start_tick: 0, duration_ticks: 240, track_id: "t_ext" }],
+      tracks: [{ id: "t_ext", source_id: "sf2_x", preset: "p" }],
+    });
+    const pcm = new Int16Array([-32768, 0, 32767]);
+    const player = new AudioPlayer();
+    expect(
+      player.start(
+        buildSchedule(project, { loop: false }),
+        { t_ext: 0.5 },
+        new Map([["t_ext", pcm]]),
+      ),
+    ).toBe(true);
+
+    expect(context.oscillators).toHaveLength(0);
+    expect(context.bufferSources).toHaveLength(1);
+    const source = context.bufferSources[0];
+    expect(source.buffer).toBe(context.buffers[0]);
+    expect(source.buffer?.numberOfChannels).toBe(1);
+    expect(source.buffer?.sampleRate).toBe(44100);
+    expect(source.buffer?.length).toBe(3);
+    expect(Array.from(source.buffer!.getChannelData())).toEqual([-1, 0, 1]);
+    expect(source.loop).toBe(false);
+    expect(source.starts).toEqual([[0.08, 0]]);
+
+    const master = context.gains[0];
+    const trackGain = source.connections[0] as FakeGainNode;
+    expect(trackGain).toBeInstanceOf(FakeGainNode);
+    expect(trackGain.connections).toContain(master);
+    expect(trackGain.gain.targets.at(-1)).toBeCloseTo(0.5, 6);
+
+    player.update(buildSchedule(project, { loop: false }), { t_ext: 0.25 });
+    expect(trackGain.gain.targets.at(-1)).toBeCloseTo(0.25, 6);
+
+    player.stop();
+    expect(source.stopCalls).toBe(1);
+    expect(source.disconnectCalls).toBeGreaterThan(0);
+  });
+
+  it("keeps synth_8bit oscillators on the same start time as external buffers", () => {
+    const project = makeProject({
+      tempo: 60,
+      length: 1920,
+      notes: [
+        { pitch: 60, start_tick: 0, duration_ticks: 240, track_id: "t_synth" },
+        { pitch: 64, start_tick: 0, duration_ticks: 240, track_id: "t_ext" },
+      ],
+      tracks: [
+        { id: "t_synth", source_id: "synth_8bit", preset: "square_lead" },
+        { id: "t_ext", source_id: "sf2_x", preset: "p" },
+      ],
+    });
+    const player = new AudioPlayer();
+    player.start(
+      buildSchedule(project, { loop: false }),
+      { t_synth: 1, t_ext: 1 },
+      new Map([["t_ext", new Int16Array([1, 2, 3])]]),
+    );
+    expect(context.oscillators).toHaveLength(1);
+    expect(context.bufferSources).toHaveLength(1);
+    expect(context.oscillators[0].started[0]).toBeCloseTo(0.08, 6);
+    expect(context.bufferSources[0].starts[0][0]).toBeCloseTo(0.08, 6);
+    const master = context.gains[0];
+    const trackGains = context.gains.filter((gain) => gain.connections.includes(master));
+    expect(trackGains).toHaveLength(2);
+    expect(trackGains).toContain(context.bufferSources[0].connections[0]);
+    const voiceGain = context.gains.find((gain) =>
+      trackGains.some((trackGain) => gain.connections.includes(trackGain)),
+    );
+    expect(voiceGain).toBeDefined();
+  });
+
+  it("maps an explicit loop window to rounded sample loopStart/loopEnd and clears loop when off", () => {
+    const project = makeProject({
+      tempo: 96,
+      length: 7680,
+      loop: { start_tick: 480, end_tick: 960 },
+      notes: [{ pitch: 60, start_tick: 0, duration_ticks: 240, track_id: "t_ext" }],
+      tracks: [{ id: "t_ext", source_id: "sf2_x", preset: "p" }],
+    });
+    const pcm = new Int16Array([1, 2, 3]);
+    const player = new AudioPlayer();
+    player.start(
+      buildSchedule(project, { loop: true }),
+      { t_ext: 1 },
+      new Map([["t_ext", pcm]]),
+      { start: 27563 / 44100, end: 55125 / 44100 },
+    );
+    const source = context.bufferSources[0];
+    expect(source.loop).toBe(true);
+    expect(source.loopStart).toBeCloseTo(27563 / 44100, 8);
+    expect(source.loopEnd).toBeCloseTo(55125 / 44100, 8);
+    expect(source.starts).toEqual([[0.08, 0]]);
+    player.stop();
+
+    const linear = new AudioPlayer();
+    linear.start(
+      buildSchedule(project, { loop: false }),
+      { t_ext: 1 },
+      new Map([["t_ext", pcm]]),
+      null,
+    );
+    expect(context.bufferSources[1].loop).toBe(false);
+  });
+
+  it("loops the whole external buffer when loopOn has no usable project loop", () => {
+    const noLoop = makeProject({
+      tempo: 60,
+      length: 1920,
+      notes: [{ pitch: 60, start_tick: 0, duration_ticks: 240, track_id: "t_ext" }],
+      tracks: [{ id: "t_ext", source_id: "sf2_x", preset: "p" }],
+    });
+    const pcm = new Int16Array([1, 2, 3, 4]);
+    const player = new AudioPlayer();
+    player.start(
+      buildSchedule(noLoop, { loop: true }),
+      { t_ext: 1 },
+      new Map([["t_ext", pcm]]),
+      { start: 0, end: null },
+    );
+    const wholeSource = context.bufferSources[0];
+    expect(wholeSource.loop).toBe(true);
+    expect(wholeSource.loopStart).toBe(0);
+    expect(wholeSource.loopEnd).toBeCloseTo(4 / 44100, 10);
+    player.stop();
+
+    const invalidLoop = makeProject({
+      tempo: 60,
+      length: 1920,
+      loop: { start_tick: 3840, end_tick: 1920 },
+      notes: [{ pitch: 60, start_tick: 0, duration_ticks: 240, track_id: "t_ext" }],
+      tracks: [{ id: "t_ext", source_id: "sf2_x", preset: "p" }],
+    });
+    const invalidPlayer = new AudioPlayer();
+    invalidPlayer.start(
+      buildSchedule(invalidLoop, { loop: true }),
+      { t_ext: 1 },
+      new Map([["t_ext", pcm]]),
+      { start: 0, end: null },
+    );
+    const invalidSource = context.bufferSources[1];
+    expect(invalidSource.loop).toBe(true);
+    expect(invalidSource.loopStart).toBe(0);
+    expect(invalidSource.loopEnd).toBeCloseTo(4 / 44100, 10);
+  });
+
+  it("treats null external PCM as silent without scheduling oscillators", () => {
+    const project = makeProject({
+      tempo: 60,
+      length: 1920,
+      notes: [{ pitch: 60, start_tick: 0, duration_ticks: 240, track_id: "t_ext" }],
+      tracks: [{ id: "t_ext", source_id: "sf2_x", preset: "p" }],
+    });
+    const player = new AudioPlayer();
+    player.start(
+      buildSchedule(project, { loop: false }),
+      { t_ext: 1 },
+      new Map([["t_ext", null]]),
+    );
+    expect(context.bufferSources).toHaveLength(0);
+    expect(context.oscillators).toHaveLength(0);
+    expect(player.playing).toBe(true);
+  });
+
+  it("cleans up external buffer sources on dispose and natural end", () => {
+    const project = makeProject({
+      tempo: 60,
+      length: 1920,
+      notes: [{ pitch: 60, start_tick: 0, duration_ticks: 240, track_id: "t_ext" }],
+      tracks: [{ id: "t_ext", source_id: "sf2_x", preset: "p" }],
+    });
+    const player = new AudioPlayer();
+    player.start(
+      buildSchedule(project, { loop: true }),
+      { t_ext: 1 },
+      new Map([["t_ext", new Int16Array([1, 2, 3])]]),
+    );
+    const natural = context.bufferSources[0];
+    natural.onended?.();
+    expect(natural.disconnectCalls).toBeGreaterThan(0);
+
+    const second = new AudioPlayer();
+    second.start(
+      buildSchedule(project, { loop: true }),
+      { t_ext: 1 },
+      new Map([["t_ext", new Int16Array([1, 2, 3])]]),
+    );
+    const source = context.bufferSources[1];
+    second.dispose();
+    expect(context.closed).toBe(true);
+    expect(source.stopCalls).toBe(1);
+    expect(source.disconnectCalls).toBeGreaterThan(0);
   });
 });

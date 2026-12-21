@@ -1,6 +1,22 @@
 import type { ProjectView, Track } from "../project";
+import {
+  listSoundSources,
+  type ProjectRenderResult,
+  type SoundSourceSummary,
+  type ValidationIssue,
+} from "../tauri";
 import { encodeMidi } from "./midi";
 import { MASTER_GAIN, scheduleNote } from "./player";
+import {
+  ExportBlockedError,
+  exportTrackWarnings,
+  externalPcmMap,
+  hasExternalTracks,
+  isDesktopRuntime,
+  licenseGateIssues,
+  loadProjectRender,
+  pcmToAudioBuffer,
+} from "./projectRender";
 import {
   buildSchedule,
   gainDbToVolume,
@@ -48,6 +64,7 @@ export type ProjectExport = {
   manifest: ExportManifest;
   manifestFile: string;
   manifestJson: string;
+  warnings: ValidationIssue[];
 };
 
 /** One output stem; `track_ids` is `[track.id]` unless several tracks share a `stem_id`. */
@@ -124,7 +141,43 @@ export type AdaptiveExport = {
   manifestJson: string;
   /** Grouped stems first (adaptive.stems order), then ungrouped tracks (project order). */
   stems: Array<{ file: string; wav: Uint8Array<ArrayBuffer> }>;
+  warnings: ValidationIssue[];
 };
+
+/** Test injection points; production callers leave these unset. */
+export type ExportOptions = {
+  desktop?: boolean;
+  sources?: SoundSourceSummary[];
+  renderResult?: ProjectRenderResult;
+};
+
+function renderFailureMessage(result: ProjectRenderResult): string {
+  if (result.issues.length === 0) return "Sound source rendering failed.";
+  const details = result.issues
+    .map((issue) => `${issue.code}${issue.path ? ` (${issue.path})` : ""}: ${issue.message}`)
+    .join("; ");
+  return `Sound source rendering failed: ${details}`;
+}
+
+async function resolveExternalRender(
+  project: ProjectView,
+  options: ExportOptions,
+): Promise<{ external?: Map<string, Int16Array | null>; warnings: ValidationIssue[] }> {
+  const desktop = options.desktop ?? isDesktopRuntime();
+  if (!desktop || !hasExternalTracks(project)) return { warnings: [] };
+  const sources = options.sources ?? (await listSoundSources()).sources;
+  const blocked = licenseGateIssues(project, sources);
+  if (blocked.length > 0) throw new ExportBlockedError(blocked);
+  const result = options.renderResult ?? (await loadProjectRender(project));
+  if (result === null) {
+    throw new Error("The project changed while sound sources were rendering; please retry the export.");
+  }
+  if (!result.ok) throw new Error(renderFailureMessage(result));
+  return {
+    external: externalPcmMap(project, result),
+    warnings: exportTrackWarnings(project, result),
+  };
+}
 
 export function projectDurationSeconds(project: ProjectView): number {
   return ticksToSeconds(project.length_ticks, project.ppq, project.tempo);
@@ -233,6 +286,7 @@ function loopMetadata(project: ProjectView, sampleRate: number): ExportLoop | un
 export async function renderProject(
   project: ProjectView,
   settings: Record<string, TrackSetting>,
+  external?: Map<string, Int16Array | null>,
 ): Promise<AudioBuffer> {
   const frames = exportFrameCount(project);
   if (typeof OfflineAudioContext === "undefined") {
@@ -260,7 +314,17 @@ export async function renderProject(
 
   const schedule = buildSchedule(project, { loop: false, trackSettings: settings });
   for (const note of schedule.first.notes) {
+    if (external?.has(note.trackId)) continue;
     scheduleNote(context, destinationFor(note.trackId), note, note.start, note.end);
+  }
+  if (external) {
+    for (const [trackId, pcm] of external) {
+      if (!pcm) continue;
+      const source = context.createBufferSource();
+      source.buffer = pcmToAudioBuffer(context, pcm);
+      source.connect(destinationFor(trackId));
+      source.start(0);
+    }
   }
   return context.startRendering();
 }
@@ -288,9 +352,12 @@ export function encodeProjectWav(
 export async function exportProject(
   project: ProjectView,
   settings: Record<string, TrackSetting>,
+  options: ExportOptions = {},
 ): Promise<ProjectExport> {
   validateLoop(project); // fail before rendering and before any download
-  const buffer = await renderProject(project, settings);
+  exportFrameCount(project); // 10-minute cap fails before source lookup/rendering
+  const { external, warnings } = await resolveExternalRender(project, options);
+  const buffer = await renderProject(project, settings, external);
   const names = exportFileNames(project);
   const manifest = buildManifest(project, { frames: buffer.length });
   return {
@@ -299,6 +366,7 @@ export async function exportProject(
     manifest,
     manifestFile: names.manifest,
     manifestJson: JSON.stringify(manifest, null, 2),
+    warnings,
   };
 }
 
@@ -676,6 +744,7 @@ export function buildAdaptiveManifest(
 async function renderStemTracks(
   project: ProjectView,
   entries: Array<{ track: Track; gain: number }>,
+  external?: Map<string, Int16Array | null>,
 ): Promise<AudioBuffer> {
   const frames = exportFrameCount(project);
   if (typeof OfflineAudioContext === "undefined") {
@@ -699,15 +768,33 @@ async function renderStemTracks(
   );
   const schedule = buildSchedule(project, { loop: false, trackSettings: allAudible });
   for (const note of schedule.first.notes) {
+    if (external?.has(note.trackId)) continue;
     const destination = destinations.get(note.trackId);
     if (destination) scheduleNote(context, destination, note, note.start, note.end);
+  }
+  if (external) {
+    for (const { track } of entries) {
+      if (!external.has(track.id)) continue;
+      const pcm = external.get(track.id);
+      if (!pcm) continue;
+      const destination = destinations.get(track.id);
+      if (!destination) continue;
+      const source = context.createBufferSource();
+      source.buffer = pcmToAudioBuffer(context, pcm);
+      source.connect(destination);
+      source.start(0);
+    }
   }
   return context.startRendering();
 }
 
 /** One ungrouped track at unit gain, keeping only the shared master gain (v1.0 behavior). */
-export async function renderStem(project: ProjectView, track: Track): Promise<AudioBuffer> {
-  return renderStemTracks(project, [{ track, gain: 1 }]);
+export async function renderStem(
+  project: ProjectView,
+  track: Track,
+  external?: Map<string, Int16Array | null>,
+): Promise<AudioBuffer> {
+  return renderStemTracks(project, [{ track, gain: 1 }], external);
 }
 
 /** Stem WAVs use the full-song WAV layout, including the optional `smpl` chunk. */
@@ -721,9 +808,11 @@ export function encodeStemWav(
 /** Adaptive package: one stem WAV per planned stem plus the manifest that layers them. */
 export async function exportStems(
   project: ProjectView,
-  options: { onProgress?: (done: number, total: number) => void } = {},
+  options: { onProgress?: (done: number, total: number) => void } & ExportOptions = {},
 ): Promise<AdaptiveExport> {
   validateStems(project); // fail before rendering and before any download
+  exportFrameCount(project);
+  const { external, warnings } = await resolveExternalRender(project, options);
   if (typeof OfflineAudioContext === "undefined") {
     throw new Error("Offline audio rendering is not available in this environment.");
   }
@@ -736,7 +825,7 @@ export async function exportStems(
       track,
       gain: plan.grouped ? stemDefaultVolume(track) : 1,
     }));
-    const buffer = await renderStemTracks(project, entries);
+    const buffer = await renderStemTracks(project, entries, external);
     frames = buffer.length;
     stems.push({ file: stemFileName(project, plan.id), wav: encodeStemWav(buffer, project) });
     options.onProgress?.(index + 1, total);
@@ -747,6 +836,7 @@ export async function exportStems(
     manifestFile: adaptiveManifestFile(project),
     manifestJson: JSON.stringify(manifest, null, 2),
     stems,
+    warnings,
   };
 }
 

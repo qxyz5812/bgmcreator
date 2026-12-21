@@ -20,9 +20,12 @@ import {
   isSafeExportName,
   listSoundSources,
   openProjectFile,
+  parseRenderContainer,
   pickExportDirectory,
   previewSoundSource,
+  renderProjectTracks,
   saveProjectFile,
+  updateSoundSourceLicense,
   updateSoundSourceTags,
   validateJson,
   withJsonExtension,
@@ -121,6 +124,9 @@ describe("listSoundSources", () => {
           version: "0.1.0",
           builtin: true,
           type: "synth",
+          license_name: "Project license (TBD)",
+          license_url: "",
+          license_attribution: "",
           commercial_use: "allowed",
           tags: ["8-bit", "chiptune", "synth", "retro", "electronic"],
           default_preset: "square_lead",
@@ -186,6 +192,9 @@ describe("listSoundSources", () => {
           version: "",
           builtin: false,
           type: "sfz",
+          license_name: "",
+          license_url: "",
+          license_attribution: "",
           commercial_use: "unknown",
           tags: [],
           default_preset: "",
@@ -200,6 +209,9 @@ describe("listSoundSources", () => {
           version: "",
           builtin: false,
           type: "sf2",
+          license_name: "",
+          license_url: "",
+          license_attribution: "",
           commercial_use: "unknown",
           tags: [],
           default_preset: "",
@@ -220,6 +232,9 @@ describe("listSoundSources", () => {
           version: "1.0.0",
           builtin: false,
           type: "sf2",
+          license_name: "CC0 1.0",
+          license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          license_attribution: "Example author",
           commercial_use: "unknown",
           tags: ["orchestral", "warm"],
           default_preset: "flute",
@@ -240,6 +255,9 @@ describe("listSoundSources", () => {
           version: "1.0.0",
           builtin: false,
           type: "sf2",
+          license_name: "CC0 1.0",
+          license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          license_attribution: "Example author",
           commercial_use: "unknown",
           tags: ["orchestral", "warm"],
           default_preset: "flute",
@@ -487,6 +505,339 @@ describe("updateSoundSourceTags", () => {
       tags: ["warm"],
       issues: [],
     });
+  });
+});
+
+describe("updateSoundSourceLicense", () => {
+  it("invokes the license command with the contract payload and returns the payload", async () => {
+    const payload = {
+      ok: true,
+      license_name: "CC0 1.0",
+      license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
+      license_attribution: "Example author",
+      commercial_use: "allowed",
+      issues: [],
+    };
+    core.invoke.mockResolvedValue(payload);
+
+    await expect(
+      updateSoundSourceLicense("piano", {
+        name: "CC0 1.0",
+        url: "https://creativecommons.org/publicdomain/zero/1.0/",
+        attribution: "Example author",
+        commercial_use: "allowed",
+      }),
+    ).resolves.toEqual(payload);
+    expect(core.invoke).toHaveBeenCalledWith("update_sound_source_license", {
+      sourceId: "piano",
+      licenseName: "CC0 1.0",
+      licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
+      licenseAttribution: "Example author",
+      commercialUse: "allowed",
+    });
+  });
+
+  it("passes failure issues through", async () => {
+    const issues = [
+      {
+        code: "E_FORMAT_UNSUPPORTED",
+        path: "",
+        message: "license name must be 1-200 characters",
+        hint: "Enter a license name.",
+      },
+    ];
+    core.invoke.mockResolvedValue({
+      ok: false,
+      license_name: "",
+      license_url: "",
+      license_attribution: "",
+      commercial_use: "",
+      issues,
+    });
+    await expect(
+      updateSoundSourceLicense("piano", {
+        name: "",
+        url: "",
+        attribution: "",
+        commercial_use: "allowed",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      license_name: "",
+      license_url: "",
+      license_attribution: "",
+      commercial_use: "",
+      issues,
+    });
+  });
+
+  it("degrades missing or malformed fields to a failed empty result", async () => {
+    core.invoke.mockResolvedValue(null);
+    await expect(
+      updateSoundSourceLicense("piano", {
+        name: "x",
+        url: "",
+        attribution: "",
+        commercial_use: "allowed",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      license_name: "",
+      license_url: "",
+      license_attribution: "",
+      commercial_use: "",
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({
+      ok: "yes",
+      license_name: 3,
+      license_url: null,
+      license_attribution: [],
+      commercial_use: false,
+      issues: "nope",
+    });
+    await expect(
+      updateSoundSourceLicense("piano", {
+        name: "x",
+        url: "",
+        attribution: "",
+        commercial_use: "allowed",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      license_name: "",
+      license_url: "",
+      license_attribution: "",
+      commercial_use: "",
+      issues: [],
+    });
+  });
+});
+
+function encodeHeader(header: unknown): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(header));
+}
+
+function buildContainer(
+  header: unknown,
+  payload: Uint8Array,
+  options: { magic?: string; headerLength?: number; extraHeaderBytes?: Uint8Array } = {},
+): Uint8Array {
+  const headerBytes = options.extraHeaderBytes ?? encodeHeader(header);
+  const out = new Uint8Array(8 + headerBytes.length + payload.length);
+  out.set(new TextEncoder().encode(options.magic ?? "BTPR"), 0);
+  new DataView(out.buffer).setUint32(4, options.headerLength ?? headerBytes.length, true);
+  out.set(headerBytes, 8);
+  out.set(payload, 8 + headerBytes.length);
+  return out;
+}
+
+function pcmPayload(values: number[]): Uint8Array {
+  const out = new Uint8Array(values.length * 2);
+  const view = new DataView(out.buffer);
+  values.forEach((value, index) => view.setInt16(index * 2, value, true));
+  return out;
+}
+
+function validHeader(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    version: 1,
+    ok: true,
+    sample_rate: 44100,
+    channels: 1,
+    encoding: "i16le",
+    frames: 3,
+    tracks: [
+      { track_id: "t_ok", ok: true, byte_length: 6, issues: [] },
+      {
+        track_id: "t_fail",
+        ok: false,
+        byte_length: 0,
+        issues: [{ code: "E_SOURCE_NOT_FOUND", path: "", message: "missing source" }],
+      },
+    ],
+    issues: [],
+    ...overrides,
+  };
+}
+
+describe("parseRenderContainer", () => {
+  it("decodes BTPR v1 header, per-track status and little-endian i16 PCM", () => {
+    const payload = pcmPayload([-32768, 0, 32767]);
+    const bytes = buildContainer(validHeader(), payload);
+
+    const result = parseRenderContainer(bytes);
+    expect(result).toEqual({
+      ok: true,
+      sample_rate: 44100,
+      channels: 1,
+      encoding: "i16le",
+      frames: 3,
+      tracks: [
+        { track_id: "t_ok", ok: true, pcm: new Int16Array([-32768, 0, 32767]), issues: [] },
+        {
+          track_id: "t_fail",
+          ok: false,
+          pcm: null,
+          issues: [{ code: "E_SOURCE_NOT_FOUND", path: "", message: "missing source" }],
+        },
+      ],
+      issues: [],
+    });
+  });
+
+  it("accepts ArrayBuffer, Uint8Array and number[] byte views", () => {
+    const bytes = buildContainer(validHeader(), pcmPayload([1, -2, 3]));
+    expect(parseRenderContainer(bytes.buffer.slice(0) as ArrayBuffer).tracks[0].pcm).toEqual(
+      new Int16Array([1, -2, 3]),
+    );
+    expect(parseRenderContainer(new Uint8Array(bytes)).tracks[0].pcm).toEqual(
+      new Int16Array([1, -2, 3]),
+    );
+    expect(parseRenderContainer(Array.from(bytes)).tracks[0].pcm).toEqual(
+      new Int16Array([1, -2, 3]),
+    );
+  });
+
+  it("parses a top-level failure container with no payload", () => {
+    const issue = {
+      code: "E_RENDER_FAILED",
+      path: "",
+      message: "project is 720.0s long; project rendering is capped at 10 minutes",
+      hint: "Shorten the project before rendering.",
+    };
+    const bytes = buildContainer(
+      {
+        version: 1,
+        ok: false,
+        sample_rate: 44100,
+        channels: 1,
+        encoding: "i16le",
+        frames: 0,
+        tracks: [],
+        issues: [issue],
+      },
+      new Uint8Array(),
+    );
+    const result = parseRenderContainer(bytes);
+    expect(result).toEqual({
+      ok: false,
+      sample_rate: 44100,
+      channels: 1,
+      encoding: "i16le",
+      frames: 0,
+      tracks: [],
+      issues: [issue],
+    });
+  });
+
+  it.each([
+    ["invalid magic", () => buildContainer(validHeader(), pcmPayload([1, 2, 3]), { magic: "XXXX" })],
+    ["truncated header length", () => buildContainer(validHeader(), pcmPayload([1, 2, 3]), { headerLength: 99999 })],
+    ["truncated payload", () => buildContainer(validHeader(), pcmPayload([1, 2]))],
+    ["unsupported version", () => buildContainer(validHeader({ version: 2 }), pcmPayload([1, 2, 3]))],
+    ["wrong encoding", () => buildContainer(validHeader({ encoding: "f32le" }), pcmPayload([1, 2, 3]))],
+    ["wrong sample rate", () => buildContainer(validHeader({ sample_rate: 48000 }), pcmPayload([1, 2, 3]))],
+    [
+      "byte_length sum mismatch",
+      () =>
+        buildContainer(
+          validHeader({
+            tracks: [{ track_id: "t_ok", ok: true, byte_length: 4, issues: [] }],
+          }),
+          pcmPayload([1, 2, 3]),
+        ),
+    ],
+    [
+      "ok track byte_length not matching frames",
+      () =>
+        buildContainer(
+          validHeader({
+            tracks: [{ track_id: "t_ok", ok: true, byte_length: 4, issues: [] }],
+          }),
+          pcmPayload([1, 2]),
+        ),
+    ],
+    [
+      "failed track with bytes",
+      () =>
+        buildContainer(
+          validHeader({
+            tracks: [
+              { track_id: "t_ok", ok: true, byte_length: 6, issues: [] },
+              {
+                track_id: "t_fail",
+                ok: false,
+                byte_length: 2,
+                issues: [{ code: "E_LOAD_FAILED", path: "", message: "bad" }],
+              },
+            ],
+          }),
+          new Uint8Array(8),
+        ),
+    ],
+    [
+      "ok=false with non-empty tracks",
+      () =>
+        buildContainer(
+          validHeader({
+            ok: false,
+            frames: 0,
+            issues: [{ code: "E_RENDER_FAILED", path: "", message: "failed" }],
+          }),
+          new Uint8Array(),
+        ),
+    ],
+  ])("degrades to E_RENDER_FAILED for %s", (_label, build) => {
+    const result = parseRenderContainer(build());
+    expect(result.ok).toBe(false);
+    expect(result.sample_rate).toBe(44100);
+    expect(result.channels).toBe(1);
+    expect(result.encoding).toBe("i16le");
+    expect(result.frames).toBe(0);
+    expect(result.tracks).toEqual([]);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]).toMatchObject({ code: "E_RENDER_FAILED", path: "" });
+    expect(result.issues[0].message.length).toBeGreaterThan(0);
+  });
+
+  it("degrades truncated, non-UTF-8 and non-JSON headers without throwing", () => {
+    expect(parseRenderContainer(new Uint8Array([0x42, 0x54])).ok).toBe(false);
+    expect(parseRenderContainer(new Uint8Array(8)).ok).toBe(false);
+    const invalidUtf8 = buildContainer(null, new Uint8Array(), {
+      extraHeaderBytes: new Uint8Array([0xff, 0xfe]),
+    });
+    expect(parseRenderContainer(invalidUtf8).ok).toBe(false);
+    const invalidJson = buildContainer(null, new Uint8Array(), {
+      extraHeaderBytes: new TextEncoder().encode("{not json"),
+    });
+    expect(parseRenderContainer(invalidJson).ok).toBe(false);
+  });
+});
+
+describe("renderProjectTracks", () => {
+  it("invokes the render command with the JSON and decodes the returned ArrayBuffer", async () => {
+    const container = buildContainer(validHeader(), pcmPayload([-1, 2, -3]));
+    core.invoke.mockResolvedValue(container.buffer);
+
+    const result = await renderProjectTracks('{"ppq":480}');
+    expect(core.invoke).toHaveBeenCalledWith("render_project_tracks", { json: '{"ppq":480}' });
+    expect(result.ok).toBe(true);
+    expect(result.tracks[0].pcm).toEqual(new Int16Array([-1, 2, -3]));
+  });
+
+  it("degrades a malformed response to a failed render result", async () => {
+    core.invoke.mockResolvedValue(null);
+    const result = await renderProjectTracks("{}");
+    expect(result.ok).toBe(false);
+    expect(result.tracks).toEqual([]);
+    expect(result.issues[0].code).toBe("E_RENDER_FAILED");
+  });
+
+  it("passes an invoke rejection up to the caller", async () => {
+    core.invoke.mockRejectedValue(new Error("ipc failed"));
+    await expect(renderProjectTracks("{}")).rejects.toThrow("ipc failed");
   });
 });
 

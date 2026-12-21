@@ -25,6 +25,9 @@ export type SoundSourceSummary = {
   version: string;
   builtin: boolean;
   type: string;
+  license_name: string;
+  license_url: string;
+  license_attribution: string;
   commercial_use: string;
   tags: string[];
   default_preset: string;
@@ -73,6 +76,39 @@ export type SoundSourceTagsUpdate = {
   issues: ValidationIssue[];
 };
 
+export type SoundSourceLicenseUpdate = {
+  ok: boolean;
+  license_name: string;
+  license_url: string;
+  license_attribution: string;
+  commercial_use: string;
+  issues: ValidationIssue[];
+};
+
+export type SoundSourceLicenseInput = {
+  name: string;
+  url: string;
+  attribution: string;
+  commercial_use: string;
+};
+
+export type ProjectRenderTrack = {
+  track_id: string;
+  ok: boolean;
+  pcm: Int16Array | null;
+  issues: ValidationIssue[];
+};
+
+export type ProjectRenderResult = {
+  ok: boolean;
+  sample_rate: number;
+  channels: number;
+  encoding: "i16le";
+  frames: number;
+  tracks: ProjectRenderTrack[];
+  issues: ValidationIssue[];
+};
+
 export type SoundSourcePreview = {
   ok: boolean;
   mime: string;
@@ -105,6 +141,10 @@ function normalizeSourceSummary(value: unknown): SoundSourceSummary | null {
     version: typeof value["version"] === "string" ? value["version"] : "",
     builtin: typeof value["builtin"] === "boolean" ? value["builtin"] : false,
     type: typeof value["type"] === "string" ? value["type"] : "",
+    license_name: typeof value["license_name"] === "string" ? value["license_name"] : "",
+    license_url: typeof value["license_url"] === "string" ? value["license_url"] : "",
+    license_attribution:
+      typeof value["license_attribution"] === "string" ? value["license_attribution"] : "",
     commercial_use:
       typeof value["commercial_use"] === "string" ? value["commercial_use"] : "",
     tags: normalizeTags(value["tags"]),
@@ -215,6 +255,218 @@ export async function updateSoundSourceTags(
     tags: normalizeTags(result?.tags),
     issues: Array.isArray(result?.issues) ? result.issues : [],
   };
+}
+
+/** Update license metadata and commercial use of one managed source. */
+export async function updateSoundSourceLicense(
+  sourceId: string,
+  license: SoundSourceLicenseInput,
+): Promise<SoundSourceLicenseUpdate> {
+  const result = await invoke<Partial<SoundSourceLicenseUpdate> | null>(
+    "update_sound_source_license",
+    {
+      sourceId,
+      licenseName: license.name,
+      licenseUrl: license.url,
+      licenseAttribution: license.attribution,
+      commercialUse: license.commercial_use,
+    },
+  );
+  return {
+    ok: result?.ok === true,
+    license_name: typeof result?.license_name === "string" ? result.license_name : "",
+    license_url: typeof result?.license_url === "string" ? result.license_url : "",
+    license_attribution:
+      typeof result?.license_attribution === "string" ? result.license_attribution : "",
+    commercial_use: typeof result?.commercial_use === "string" ? result.commercial_use : "",
+    issues: Array.isArray(result?.issues) ? result.issues : [],
+  };
+}
+
+const RENDER_MAGIC = [0x42, 0x54, 0x50, 0x52] as const; // "BTPR"
+
+function renderFailure(message: string): ProjectRenderResult {
+  return {
+    ok: false,
+    sample_rate: 44100,
+    channels: 1,
+    encoding: "i16le",
+    frames: 0,
+    tracks: [],
+    issues: [
+      {
+        code: "E_RENDER_FAILED",
+        path: "",
+        message,
+        hint: "Re-run the render; if it keeps failing, check the sound source library.",
+      },
+    ],
+  };
+}
+
+function toBytes(value: unknown): Uint8Array | null {
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (Array.isArray(value)) {
+    if (!value.every((byte) => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+      return null;
+    }
+    return Uint8Array.from(value as number[]);
+  }
+  return null;
+}
+
+function normalizeRenderIssues(value: unknown): ValidationIssue[] | null {
+  if (!Array.isArray(value)) return null;
+  const issues: ValidationIssue[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw)) return null;
+    if (typeof raw["code"] !== "string" || typeof raw["path"] !== "string" || typeof raw["message"] !== "string") {
+      return null;
+    }
+    const issue: ValidationIssue = {
+      code: raw["code"],
+      path: raw["path"],
+      message: raw["message"],
+    };
+    if (raw["hint"] !== undefined) {
+      if (typeof raw["hint"] !== "string") return null;
+      issue.hint = raw["hint"];
+    }
+    issues.push(issue);
+  }
+  return issues;
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+/** Parse the BTPR v1 binary container; malformed bytes degrade to a failed result. */
+export function parseRenderContainer(
+  bytes: ArrayBuffer | Uint8Array | number[],
+): ProjectRenderResult {
+  let data: Uint8Array | null;
+  try {
+    data = toBytes(bytes as unknown);
+  } catch {
+    data = null;
+  }
+  if (!data) return renderFailure("render response is not a byte container");
+  if (data.length < 8) return renderFailure("render container is truncated");
+  for (let index = 0; index < RENDER_MAGIC.length; index += 1) {
+    if (data[index] !== RENDER_MAGIC[index]) return renderFailure("render container magic is invalid");
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const headerLength = view.getUint32(4, true);
+  if (headerLength > data.length - 8) return renderFailure("render container header length is out of bounds");
+  let headerText: string;
+  try {
+    headerText = new TextDecoder("utf-8", { fatal: true }).decode(
+      data.subarray(8, 8 + headerLength),
+    );
+  } catch {
+    return renderFailure("render container header is not valid UTF-8");
+  }
+  let header: unknown;
+  try {
+    header = JSON.parse(headerText) as unknown;
+  } catch {
+    return renderFailure("render container header is not valid JSON");
+  }
+  if (!isRecord(header)) return renderFailure("render container header must be an object");
+  if (header["version"] !== 1) return renderFailure("render container version is not supported");
+  if (typeof header["ok"] !== "boolean") return renderFailure("render container ok field is invalid");
+  if (header["sample_rate"] !== 44100) return renderFailure("render container sample_rate is invalid");
+  if (header["channels"] !== 1) return renderFailure("render container channels is invalid");
+  if (header["encoding"] !== "i16le") return renderFailure("render container encoding is invalid");
+  if (!isNonNegativeInteger(header["frames"])) return renderFailure("render container frames is invalid");
+  const ok = header["ok"];
+  const frames = header["frames"];
+  if (ok && frames < 1) return renderFailure("render container success has no frames");
+  const issues = normalizeRenderIssues(header["issues"]);
+  if (!issues) return renderFailure("render container issues are invalid");
+  if (!Array.isArray(header["tracks"])) return renderFailure("render container tracks are invalid");
+  if (ok) {
+    if (issues.length > 0) return renderFailure("render container has issues despite ok=true");
+  } else {
+    if (issues.length === 0) return renderFailure("render container is missing failure issues");
+    if (header["tracks"].length > 0 || frames !== 0) {
+      return renderFailure("render container failed result has frames or tracks");
+    }
+  }
+
+  const rawTracks = header["tracks"];
+  type ParsedTrack = {
+    track_id: string;
+    ok: boolean;
+    byte_length: number;
+    offset: number;
+    issues: ValidationIssue[];
+  };
+  const parsedTracks: ParsedTrack[] = [];
+  let offset = 8 + headerLength;
+  const payloadEnd = data.length;
+  for (const raw of rawTracks) {
+    if (!isRecord(raw)) return renderFailure("render container track entry is invalid");
+    if (typeof raw["track_id"] !== "string") return renderFailure("render track track_id is invalid");
+    if (typeof raw["ok"] !== "boolean") return renderFailure("render track ok field is invalid");
+    if (!isNonNegativeInteger(raw["byte_length"])) return renderFailure("render track byte_length is invalid");
+    const trackIssues = normalizeRenderIssues(raw["issues"]);
+    if (!trackIssues) return renderFailure("render track issues are invalid");
+    const byteLength = raw["byte_length"];
+    const trackOk = raw["ok"];
+    if (ok) {
+      if (trackOk) {
+        if (byteLength !== frames * 2) return renderFailure("render track byte_length does not match frames");
+        if (trackIssues.length > 0) return renderFailure("render track has issues despite ok=true");
+      } else {
+        if (byteLength !== 0) return renderFailure("failed render track has byte_length");
+        if (trackIssues.length === 0) return renderFailure("failed render track is missing issues");
+      }
+    }
+    if (offset + byteLength > payloadEnd) return renderFailure("render container payload is truncated");
+    parsedTracks.push({
+      track_id: raw["track_id"],
+      ok: trackOk,
+      byte_length: byteLength,
+      offset,
+      issues: trackIssues,
+    });
+    offset += byteLength;
+  }
+  if (offset !== payloadEnd) return renderFailure("render container payload length does not match tracks");
+
+  const tracks: ProjectRenderTrack[] = parsedTracks.map((track) => {
+    if (!track.ok) {
+      return { track_id: track.track_id, ok: false, pcm: null, issues: track.issues };
+    }
+    const sampleCount = track.byte_length / 2;
+    const pcm = new Int16Array(sampleCount);
+    const pcmView = new DataView(data!.buffer, data!.byteOffset + track.offset, track.byte_length);
+    for (let index = 0; index < sampleCount; index += 1) {
+      pcm[index] = pcmView.getInt16(index * 2, true);
+    }
+    return { track_id: track.track_id, ok: true, pcm, issues: [] };
+  });
+
+  return {
+    ok,
+    sample_rate: 44100,
+    channels: 1,
+    encoding: "i16le",
+    frames,
+    tracks,
+    issues,
+  };
+}
+
+/** Render every non-synth track in Rust and decode the BTPR container. */
+export async function renderProjectTracks(json: string): Promise<ProjectRenderResult> {
+  const response = await invoke<unknown>("render_project_tracks", { json });
+  return parseRenderContainer(response as ArrayBuffer | Uint8Array | number[]);
 }
 
 /** Render the fixed-melody WAV preview; missing fields degrade to a failed result. */
