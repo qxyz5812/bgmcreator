@@ -14,9 +14,9 @@ jobs:
   portable:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -35,7 +35,7 @@ jobs:
       # Zip so executable bits and symlinks survive artifact upload.
       - run: cd target/universal-apple-darwin/release/bundle/macos && ditto -c -k --keepParent *.app "$GITHUB_WORKSPACE/bgm-tools-macos-app.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bgm-tools-macos-app
           if-no-files-found: error

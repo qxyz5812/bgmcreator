@@ -6,7 +6,7 @@
 
 ## 开发环境
 
-- Node.js 20+（本仓库使用 npm）
+- Node.js 22.12+（本仓库使用 npm）
 - Rust stable（edition 2021）
 - Tauri 2 的系统依赖：
   - **Windows**：WebView2 Runtime、Visual Studio Build Tools（C++ 桌面开发）、Rust
@@ -79,7 +79,7 @@ artifact 默认保留 **3 天**（完整安装包）/ **1 天**（portable 快�
 
 ### Windows 本地构建
 
-- 安装 Node.js 20+、Rust stable、Visual Studio Build Tools（含“使用 C++ 的桌面开发”）、WebView2 Runtime。
+- 安装 Node.js 22.12+、Rust stable、Visual Studio Build Tools（含“使用 C++ 的桌面开发”）、WebView2 Runtime。
 - 在仓库根目录执行 `npm ci`、`npm run tauri build`。
 - 产物：`target/release/bundle/msi/*.msi`、`target/release/bundle/nsis/*.exe`（以实际输出为准）；`target/release/bgm-tools.exe` 是 portable 可执行文件，但运行仍依赖系统 WebView2。
 
