@@ -62,5 +62,8 @@ rules/
 opencode.jsonc
 .opencode/
 
+# 本地测试音源（仅本地测试用，不提交）
+test-sound-sources/
+
 # 根目录旧计划书（本地副本在 docs/product-plan.md）
 AI游戏BGM制作软件_项目计划与技术框架.md
