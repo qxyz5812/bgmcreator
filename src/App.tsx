@@ -18,6 +18,7 @@ import {
 } from "./ai/provider";
 import { AiSettingsPanel } from "./AiSettingsPanel";
 import { exportMidi, exportProject, exportStems } from "./audio/export";
+import { exportFileMime, exportFmodPack } from "./audio/fmodPack";
 import { ExportBlockedError } from "./audio/projectRender";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
@@ -95,7 +96,9 @@ export function App() {
   const [exportIssues, setExportIssues] = useState<ValidationIssue[]>([]);
   const [exportWarnings, setExportWarnings] = useState<ValidationIssue[]>([]);
   const [manifestFile, setManifestFile] = useState<{ name: string; json: string } | null>(null);
+  const [creditsFile, setCreditsFile] = useState<{ name: string; json: string } | null>(null);
   const [stemFiles, setStemFiles] = useState<Array<{ name: string; blob: Blob }> | null>(null);
+  const [fmodFiles, setFmodFiles] = useState<Array<{ name: string; blob: Blob }> | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<EditorHandle>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -145,7 +148,9 @@ export function App() {
     setDirty(dirty);
     setSelectedNotesContext(null);
     setManifestFile(null);
+    setCreditsFile(null);
     setStemFiles(null);
+    setFmodFiles(null);
     setAiNotice(null);
     setExportIssues([]);
     setExportWarnings([]);
@@ -330,24 +335,36 @@ export function App() {
         await writeExportFiles(dir, [
           { name: result.wavFile, data: result.wav },
           exportFile(result.manifestFile, result.manifestJson),
+          exportFile(result.creditsFile, result.creditsJson),
         ]);
         setStatus({
           key: "statusExportedToDir",
-          params: { files: `${result.wavFile} + ${result.manifestFile}`, dir },
+          params: {
+            files: `${result.wavFile} + ${result.manifestFile} + ${result.creditsFile}`,
+            dir,
+          },
         });
       } else {
         downloadBlob(new Blob([result.wav], { type: "audio/wav" }), result.wavFile);
         // Browsers may allow only one automatic download; give the WAV a head start
-        // and keep the manifest reachable as a manual button below.
+        // and keep the manifest and credits reachable as manual buttons below.
         await new Promise((resolve) => setTimeout(resolve, 100));
         downloadBlob(
           new Blob([result.manifestJson], { type: "application/json" }),
           result.manifestFile,
         );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        downloadBlob(
+          new Blob([result.creditsJson], { type: "application/json" }),
+          result.creditsFile,
+        );
         setManifestFile({ name: result.manifestFile, json: result.manifestJson });
+        setCreditsFile({ name: result.creditsFile, json: result.creditsJson });
         setStatus({
           key: "statusExported",
-          params: { files: `${result.wavFile} + ${result.manifestFile}` },
+          params: {
+            files: `${result.wavFile} + ${result.manifestFile} + ${result.creditsFile}`,
+          },
         });
       }
       if (result.warnings.length > 0) setExportWarnings(result.warnings);
@@ -391,10 +408,16 @@ export function App() {
         await writeExportFiles(dir, [
           ...result.stems.map((stem) => ({ name: stem.file, data: stem.wav })),
           exportFile(result.manifestFile, result.manifestJson),
+          exportFile(result.creditsFile, result.creditsJson),
         ]);
         setStatus({
           key: "statusStemsExportedToDir",
-          params: { manifest: result.manifestFile, count: result.stems.length, dir },
+          params: {
+            manifest: result.manifestFile,
+            count: result.stems.length,
+            credits: result.creditsFile,
+            dir,
+          },
         });
       } else {
         const files = [
@@ -406,6 +429,10 @@ export function App() {
             name: stem.file,
             blob: new Blob([stem.wav], { type: "audio/wav" }),
           })),
+          {
+            name: result.creditsFile,
+            blob: new Blob([result.creditsJson], { type: "application/json" }),
+          },
         ];
         // Browsers may allow only one automatic download; keep every file as a
         // manual button below so nothing is lost when the rest are blocked.
@@ -416,7 +443,11 @@ export function App() {
         setStemFiles(files);
         setStatus({
           key: "statusStemsExported",
-          params: { manifest: result.manifestFile, count: result.stems.length },
+          params: {
+            manifest: result.manifestFile,
+            count: result.stems.length,
+            credits: result.creditsFile,
+          },
         });
       }
       if (result.warnings.length > 0) setExportWarnings(result.warnings);
@@ -468,6 +499,63 @@ export function App() {
         setStatus({ key: "statusExported", params: { files: result.file } });
       }
     } catch (error) {
+      setStatus({
+        key: "statusExportFailed",
+        params: { error: error instanceof Error ? error.message : String(error) },
+      });
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function exportFmodPackage() {
+    const project = parsed.project;
+    if (!project || exporting || dialogBusy.current) return;
+    setExporting(true);
+    setFmodFiles(null);
+    setExportIssues([]);
+    setExportWarnings([]);
+    try {
+      let dir: string | null = null;
+      if (desktop) {
+        setStatus({ key: "statusChooseExportDir" });
+        dir = await pickExportDirectory();
+        if (dir === null) {
+          setStatus({ key: "statusExportCanceled" });
+          return;
+        }
+      }
+      editorRef.current?.stop();
+      setStatus({ key: "statusRenderingFmod" });
+      // Let the disabled buttons and status paint before the offline render blocks.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const result = await exportFmodPack(project, {
+        onProgress: (done, total) =>
+          setStatus({ key: "statusRenderingStemsProgress", params: { done, total } }),
+      });
+      if (dir !== null) {
+        await writeExportFiles(dir, result.files);
+        setStatus({
+          key: "statusFmodExportedToDir",
+          params: { count: result.files.length, dir },
+        });
+      } else {
+        const files = result.files.map((file) => ({
+          name: file.name,
+          blob: new Blob([file.data], { type: exportFileMime(file.name) }),
+        }));
+        // Browsers may allow only one automatic download; keep every file as a
+        // manual button below so nothing is lost when the rest are blocked.
+        for (const file of files) {
+          downloadBlob(file.blob, file.name);
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        setFmodFiles(files);
+        setStatus({ key: "statusFmodExported", params: { count: result.files.length } });
+      }
+      if (result.warnings.length > 0) setExportWarnings(result.warnings);
+    } catch (error) {
+      if (error instanceof ExportBlockedError) setExportIssues(error.issues);
       setStatus({
         key: "statusExportFailed",
         params: { error: error instanceof Error ? error.message : String(error) },
@@ -544,6 +632,13 @@ export function App() {
           >
             {exporting ? t("exporting") : t("exportMidi")}
           </button>
+          <button
+            onClick={() => void exportFmodPackage()}
+            disabled={exporting || busy || !parsed.project}
+            title={t("exportFmodTitle")}
+          >
+            {exporting ? t("exporting") : t("exportFmod")}
+          </button>
           <input
             ref={fileInput}
             type="file"
@@ -580,10 +675,35 @@ export function App() {
             </button>
           </p>
         )}
+        {creditsFile && (
+          <p className="status">
+            {t("creditsLabel")}
+            <button
+              onClick={() =>
+                downloadBlob(
+                  new Blob([creditsFile.json], { type: "application/json" }),
+                  creditsFile.name,
+                )
+              }
+            >
+              {t("downloadFile", { name: creditsFile.name })}
+            </button>
+          </p>
+        )}
         {stemFiles && (
           <p className="status">
             {t("stemsLabel")}
             {stemFiles.map((file) => (
+              <button key={file.name} onClick={() => downloadBlob(file.blob, file.name)}>
+                {t("downloadFile", { name: file.name })}
+              </button>
+            ))}
+          </p>
+        )}
+        {fmodFiles && (
+          <p className="status">
+            {t("fmodLabel")}
+            {fmodFiles.map((file) => (
               <button key={file.name} onClick={() => downloadBlob(file.blob, file.name)}>
                 {t("downloadFile", { name: file.name })}
               </button>

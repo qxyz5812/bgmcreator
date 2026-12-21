@@ -399,6 +399,27 @@ describe("translate", () => {
     expect(translate("en", "downloadFile", {})).toBe("Download {name}");
   });
 
+  it("keeps the existing export labels and adds credits/FMOD keys in all languages", () => {
+    expect(translate("en", "creditsLabel")).toBe("Credits: ");
+    expect(translate("zh-Hans", "creditsLabel")).toBe("署名与许可：");
+    expect(translate("zh-Hant", "creditsLabel")).toBe("署名與授權：");
+    expect(translate("en", "exportFmod")).toBe("Export FMOD pack");
+    expect(translate("zh-Hans", "exportFmod")).toBe("导出 FMOD 素材包");
+    expect(translate("zh-Hant", "exportFmod")).toBe("匯出 FMOD 素材包");
+    expect(translate("en", "fmodLabel")).toBe("FMOD pack: ");
+    expect(translate("zh-Hans", "fmodLabel")).toBe("FMOD 素材包：");
+    expect(translate("zh-Hant", "fmodLabel")).toBe("FMOD 素材包：");
+    for (const language of ["en", "zh-Hans", "zh-Hant"] as Language[]) {
+      expect(translate(language, "exportFmodTitle")).toContain("FMOD");
+      expect(translate(language, "exportFmodTitle")).toContain(".fspro");
+      expect(translate(language, "statusRenderingFmod")).not.toBe("statusRenderingFmod");
+      expect(translate(language, "statusFmodExported", { count: 7 })).toContain("7");
+      expect(
+        translate(language, "statusFmodExportedToDir", { count: 7, dir: "/tmp/out" }),
+      ).toContain("/tmp/out");
+    }
+  });
+
   it("falls back for unknown keys at runtime", () => {
     expect(translate("zh-Hans", "missing.key" as TranslationKey)).toBe("missing.key");
   });

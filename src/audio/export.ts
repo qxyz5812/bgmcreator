@@ -6,6 +6,7 @@ import {
   type ValidationIssue,
 } from "../tauri";
 import { encodeMidi } from "./midi";
+import { buildCreditsManifest, creditsFileName, type CreditsManifest } from "./credits";
 import { MASTER_GAIN, scheduleNote } from "./player";
 import {
   ExportBlockedError,
@@ -64,6 +65,9 @@ export type ProjectExport = {
   manifest: ExportManifest;
   manifestFile: string;
   manifestJson: string;
+  credits: CreditsManifest;
+  creditsFile: string;
+  creditsJson: string;
   warnings: ValidationIssue[];
 };
 
@@ -141,6 +145,9 @@ export type AdaptiveExport = {
   manifestJson: string;
   /** Grouped stems first (adaptive.stems order), then ungrouped tracks (project order). */
   stems: Array<{ file: string; wav: Uint8Array<ArrayBuffer> }>;
+  credits: CreditsManifest;
+  creditsFile: string;
+  creditsJson: string;
   warnings: ValidationIssue[];
 };
 
@@ -162,9 +169,17 @@ function renderFailureMessage(result: ProjectRenderResult): string {
 async function resolveExternalRender(
   project: ProjectView,
   options: ExportOptions,
-): Promise<{ external?: Map<string, Int16Array | null>; warnings: ValidationIssue[] }> {
+): Promise<{
+  external?: Map<string, Int16Array | null>;
+  warnings: ValidationIssue[];
+  sources?: SoundSourceSummary[];
+}> {
   const desktop = options.desktop ?? isDesktopRuntime();
-  if (!desktop || !hasExternalTracks(project)) return { warnings: [] };
+  if (!desktop || !hasExternalTracks(project)) {
+    // Browser and built-in-only exports never call listSoundSources; an injected
+    // list still feeds credits.
+    return { warnings: [], sources: options.sources };
+  }
   const sources = options.sources ?? (await listSoundSources()).sources;
   const blocked = licenseGateIssues(project, sources);
   if (blocked.length > 0) throw new ExportBlockedError(blocked);
@@ -176,6 +191,7 @@ async function resolveExternalRender(
   return {
     external: externalPcmMap(project, result),
     warnings: exportTrackWarnings(project, result),
+    sources,
   };
 }
 
@@ -356,16 +372,21 @@ export async function exportProject(
 ): Promise<ProjectExport> {
   validateLoop(project); // fail before rendering and before any download
   exportFrameCount(project); // 10-minute cap fails before source lookup/rendering
-  const { external, warnings } = await resolveExternalRender(project, options);
+  const { external, warnings, sources } = await resolveExternalRender(project, options);
   const buffer = await renderProject(project, settings, external);
   const names = exportFileNames(project);
-  const manifest = buildManifest(project, { frames: buffer.length });
+  const createdAt = new Date().toISOString();
+  const manifest = buildManifest(project, { frames: buffer.length, createdAt });
+  const credits = buildCreditsManifest(project, { sources, createdAt });
   return {
     wav: encodeProjectWav(buffer, project),
     wavFile: names.wav,
     manifest,
     manifestFile: names.manifest,
     manifestJson: JSON.stringify(manifest, null, 2),
+    credits,
+    creditsFile: creditsFileName(project),
+    creditsJson: JSON.stringify(credits, null, 2),
     warnings,
   };
 }
@@ -812,7 +833,7 @@ export async function exportStems(
 ): Promise<AdaptiveExport> {
   validateStems(project); // fail before rendering and before any download
   exportFrameCount(project);
-  const { external, warnings } = await resolveExternalRender(project, options);
+  const { external, warnings, sources } = await resolveExternalRender(project, options);
   if (typeof OfflineAudioContext === "undefined") {
     throw new Error("Offline audio rendering is not available in this environment.");
   }
@@ -830,12 +851,17 @@ export async function exportStems(
     stems.push({ file: stemFileName(project, plan.id), wav: encodeStemWav(buffer, project) });
     options.onProgress?.(index + 1, total);
   }
-  const manifest = buildAdaptiveManifest(project, { frames });
+  const createdAt = new Date().toISOString();
+  const manifest = buildAdaptiveManifest(project, { frames, createdAt });
+  const credits = buildCreditsManifest(project, { sources, createdAt });
   return {
     manifest,
     manifestFile: adaptiveManifestFile(project),
     manifestJson: JSON.stringify(manifest, null, 2),
     stems,
+    credits,
+    creditsFile: creditsFileName(project),
+    creditsJson: JSON.stringify(credits, null, 2),
     warnings,
   };
 }

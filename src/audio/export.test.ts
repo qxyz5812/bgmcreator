@@ -1718,3 +1718,222 @@ describe("external sound source rendering", () => {
     expect(FakeOfflineAudioContext.instances).toHaveLength(0);
   });
 });
+
+describe("credits manifest export integration", () => {
+  beforeEach(stubOfflineAudio);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("returns credits alongside the WAV export with a shared timestamp", async () => {
+    const result = await exportProject(demoProject, {});
+
+    expect(result.creditsFile).toBe("prj_demo_001.credits.json");
+    expect(result.credits).toEqual({
+      format: "bgm-tools-credits",
+      format_version: "1.0",
+      project_id: "prj_demo_001",
+      project_schema_version: "1.0",
+      title: "Village Theme (demo)",
+      created_at: result.manifest.created_at,
+      sources: [
+        {
+          source_id: "synth_8bit",
+          name: "Built-in 8-bit Synth",
+          version: "0.1.0",
+          license_name: "Project license (TBD)",
+          license_url: "",
+          license_attribution: "",
+          commercial_use: "allowed",
+          track_ids: ["t_lead", "t_pad", "t_bass"],
+        },
+      ],
+    });
+    expect(result.credits.created_at).toBe(result.manifest.created_at);
+    expect(JSON.parse(result.creditsJson)).toEqual(result.credits);
+  });
+
+  it("returns credits alongside the adaptive export with a shared timestamp", async () => {
+    const result = await exportStems(demoProject, {});
+
+    expect(result.creditsFile).toBe("prj_demo_001.credits.json");
+    expect(result.credits.created_at).toBe(result.manifest.created_at);
+    expect(JSON.parse(result.creditsJson)).toEqual(result.credits);
+    expect(result.credits.sources[0].track_ids).toEqual(["t_lead", "t_pad", "t_bass"]);
+    expect(result.stems.map((stem) => stem.file)).toEqual([
+      "prj_demo_001.stem.t_lead.wav",
+      "prj_demo_001.stem.t_pad.wav",
+      "prj_demo_001.stem.t_bass.wav",
+    ]);
+  });
+
+  it("uses the project fallback for an empty project id in both exports", async () => {
+    const project: ProjectView = { ...demoProject, id: "" };
+    const wav = await exportProject(project, {});
+    expect(wav.manifest.project_id).toBe("project");
+    expect(wav.credits.project_id).toBe("project");
+    expect(wav.creditsFile).toBe("project.credits.json");
+
+    const stems = await exportStems(project, {});
+    expect(stems.manifest.project_id).toBe("project");
+    expect(stems.credits.project_id).toBe("project");
+    expect(stems.creditsFile).toBe("project.credits.json");
+  });
+
+  it("keeps the built-in synth credit fallback in browser mode", async () => {
+    const result = await exportProject(demoProject, {}, { desktop: false });
+    expect(result.credits.sources).toHaveLength(1);
+    expect(result.credits.sources[0].commercial_use).toBe("allowed");
+    expect(result.credits.sources[0].name).toBe("Built-in 8-bit Synth");
+  });
+
+  it("keeps the built-in synth credit fallback on desktop with built-in tracks only", async () => {
+    // No injected sources: a desktop export with only synth tracks must not need listSoundSources().
+    const result = await exportProject(demoProject, {}, { desktop: true });
+    expect(result.credits.sources[0].name).toBe("Built-in 8-bit Synth");
+    expect(result.credits.sources[0].commercial_use).toBe("allowed");
+  });
+
+  it("uses injected summaries for credits in desktop external exports", async () => {
+    const result = await exportProject(externalProject(), {}, {
+      desktop: true,
+      sources: [
+        sourceSummary("sf2_pad", "allowed", {
+          name: "Example Pad",
+          version: "1.2.0",
+          license_url: "https://example.test/license",
+          license_attribution: "Example Pack",
+        }),
+      ],
+      renderResult: renderResultWith([
+        { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+      ]),
+    });
+    expect(result.credits.sources).toEqual([
+      {
+        source_id: "sf2_pad",
+        name: "Example Pad",
+        version: "1.2.0",
+        license_name: "CC0 1.0",
+        license_url: "https://example.test/license",
+        license_attribution: "Example Pack",
+        commercial_use: "allowed",
+        track_ids: ["t_pad"],
+      },
+      {
+        source_id: "synth_8bit",
+        name: "Built-in 8-bit Synth",
+        version: "0.1.0",
+        license_name: "Project license (TBD)",
+        license_url: "",
+        license_attribution: "",
+        commercial_use: "allowed",
+        track_ids: ["t_lead", "t_bass"],
+      },
+    ]);
+  });
+
+  it("uses injected summaries for credits even when only built-in tracks are present", async () => {
+    const result = await exportStems(demoProject, {
+      desktop: true,
+      sources: [sourceSummary("synth_8bit", "allowed", { name: "Custom Synth", version: "2.0" })],
+    });
+    expect(result.credits.sources[0].name).toBe("Custom Synth");
+    expect(result.credits.sources[0].version).toBe("2.0");
+  });
+
+  it("uses the fallback credits for browser external exports", async () => {
+    const result = await exportProject(externalProject(), {}, { desktop: false });
+    expect(result.credits.sources.map((source) => source.source_id)).toEqual([
+      "sf2_pad",
+      "synth_8bit",
+    ]);
+    const missing = result.credits.sources[0];
+    expect(missing).toMatchObject({
+      source_id: "sf2_pad",
+      name: "sf2_pad",
+      version: "",
+      license_name: "",
+      license_url: "",
+      license_attribution: "",
+      commercial_use: "unknown",
+      track_ids: ["t_pad"],
+    });
+  });
+
+  it("lists an unresolved external source with fallback credits and keeps warnings", async () => {
+    const result = await exportProject(externalProject(), {}, {
+      desktop: true,
+      sources: [],
+      renderResult: renderResultWith([
+        {
+          track_id: "t_pad",
+          ok: false,
+          pcm: null,
+          issues: [
+            { code: "E_SOURCE_NOT_FOUND", path: "", message: "sound source 'sf2_pad' is not installed" },
+          ],
+        },
+      ]),
+    });
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0].code).toBe("W_INSTRUMENT_UNRESOLVED");
+    expect(result.credits.sources[0]).toMatchObject({
+      source_id: "sf2_pad",
+      name: "sf2_pad",
+      commercial_use: "unknown",
+      track_ids: ["t_pad"],
+    });
+  });
+
+  it("keeps the resolved summary credits when a track fails to render", async () => {
+    const result = await exportStems(externalProject(), {
+      desktop: true,
+      sources: [
+        sourceSummary("sf2_pad", "allowed", {
+          name: "Example Pad",
+          license_name: "CC0 1.0",
+          commercial_use: "allowed",
+        }),
+      ],
+      renderResult: renderResultWith([
+        {
+          track_id: "t_pad",
+          ok: false,
+          pcm: null,
+          issues: [{ code: "E_LOAD_FAILED", path: "", message: "source missing" }],
+        },
+      ]),
+    });
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0].code).toBe("W_INSTRUMENT_UNRESOLVED");
+    expect(result.credits.created_at).toBe(result.manifest.created_at);
+    const source = result.credits.sources.find((entry) => entry.source_id === "sf2_pad");
+    expect(source).toMatchObject({
+      name: "Example Pad",
+      license_name: "CC0 1.0",
+      commercial_use: "allowed",
+      track_ids: ["t_pad"],
+    });
+  });
+
+  it("throws without returning credits when the license gate blocks", async () => {
+    await expect(
+      exportStems(externalProject(), {
+        desktop: true,
+        sources: [sourceSummary("sf2_pad", "unknown")],
+        renderResult: renderResultWith([
+          { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+        ]),
+      }),
+    ).rejects.toBeInstanceOf(ExportBlockedError);
+    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  });
+
+  it("throws without returning credits on validation failure", async () => {
+    await expect(
+      exportProject({ ...demoProject, loop: { start_tick: 3840, end_tick: 1920 } }, {}),
+    ).rejects.toThrow(/Invalid loop/);
+    await expect(exportStems({ ...demoProject, tracks: [] }, {})).rejects.toThrow(
+      /Project has no tracks/,
+    );
+  });
+});
