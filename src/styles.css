@@ -244,6 +244,10 @@ th {
   font-size: 12px;
 }
 
+.source-preset-tags {
+  margin-top: 4px;
+}
+
 .issues .hint {
   color: #8b98a9;
   font-size: 13px;
@@ -510,6 +514,10 @@ select {
   margin: 0 0 8px;
   color: #8b98a9;
   font-size: 12px;
+}
+
+.ai-large-prompt-warning {
+  color: #e2b95a;
 }
 
 .ai-sources {

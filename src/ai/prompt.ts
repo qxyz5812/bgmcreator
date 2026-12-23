@@ -9,6 +9,13 @@ export type { AiCreatePreferences } from "./preferences";
 
 export type AiCreatePromptOptions = SourceCatalogOptions;
 
+/** Prompt length above this (UTF-16 code units) triggers the large-prompt warning. */
+export const LARGE_PROMPT_CHAR_THRESHOLD = 12000;
+
+export function isLargePrompt(prompt: string): boolean {
+  return prompt.length > LARGE_PROMPT_CHAR_THRESHOLD;
+}
+
 export type AiBrief = {
   scene: string;
   style: string;
@@ -63,6 +70,7 @@ export function buildPrompt(
   const catalog = buildSourceCatalog(brief, selectedSources, {
     preferences,
     availableSources: options.availableSources,
+    allSources: options.allSources,
   });
   const preferenceLines = (["instruments", "styles", "moods", "timbres"] as const)
     .map((group) => {
@@ -88,6 +96,24 @@ export function buildPrompt(
       : catalog.selectionMode === "automatic"
         ? "- The listed non-built-in sources are deterministic matches of the instrument preferences against source/preset ids, names and tags, selected as up to 3 candidates. If a listed non-built-in preset fits, prefer it over synth_8bit; you do not have to use all candidates or force an unsuitable preset. No other local source is included."
         : `- No non-built-in candidate is available for this request because ${fallbackExplanation}; use only the listed built-in synth_8bit presets.`;
+  const catalogSection =
+    catalog.selectionMode === "all"
+      ? [
+          "## Sound source catalog (all installed local sources and presets)",
+          "This catalog is the complete list of every installed non-built-in sound source and all of its presets for the current request. No source count limit, preset count limit, or keyword filtering is applied.",
+          "- You may freely choose any listed (source_id, preset) pair for instrument_ref; never invent or reference a source_id or preset that is not listed.",
+          "- The listed non-built-in sources are not filtered or ranked by manual selection or music preferences; music preferences are soft creative guidance only.",
+          "- synth_8bit is always listed last and remains the fallback when no listed non-built-in preset fits.",
+          ...catalog.lines,
+        ].join("\n")
+      : [
+          "## Sound source catalog (filtered shortlist)",
+          "This catalog is a filtered shortlist for the current request, not the full list of installed sound sources or presets.",
+          "- Use only the listed (source_id, preset) pairs for instrument_ref; never invent a source_id or preset that is not listed.",
+          preferredNote,
+          "- synth_8bit is always available as a fallback: when no other entry fits, use a preset from the synth_8bit catalog line.",
+          ...catalog.lines,
+        ].join("\n");
 
   return `You are a game BGM composer/arranger and also a strict JSON generator.
 
@@ -148,12 +174,7 @@ Task: Using the creative brief below, generate a Music Project JSON that can be 
 Treat these as soft creative guidance only; do not add preference fields to the project JSON.
 ${preferenceLines}
 
-## Sound source catalog (filtered shortlist)
-This catalog is a filtered shortlist for the current request, not the full list of installed sound sources or presets.
-- Use only the listed (source_id, preset) pairs for instrument_ref; never invent a source_id or preset that is not listed.
-${preferredNote}
-- synth_8bit is always available as a fallback: when no other entry fits, use a preset from the synth_8bit catalog line.
-${catalog.lines.join("\n")}
+${catalogSection}
 
 ## Example (2 bars, 2 tracks, 4/4, C major; structure illustration only, generate for the brief)
 {

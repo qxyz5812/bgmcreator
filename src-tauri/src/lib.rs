@@ -4,9 +4,9 @@ use music_core::{
     app_sound_sources, apply_patch, normalize_sound_source_tags, save_project_json,
     validate_project_with_available_sources, validate_sound_source_license_request,
     ProjectRenderOutcome, SoundSourceDeleteOutcome, SoundSourceImportConflict,
-    SoundSourceImportOutcome, SoundSourceIndex, SoundSourceLicenseUpdate, SoundSourcePreview,
-    SoundSourceSummary, SoundSourceTagsUpdate, ValidationIssue, ValidationReport,
-    BUILTIN_SOURCE_ID,
+    SoundSourceImportOutcome, SoundSourceIndex, SoundSourceLicenseUpdate,
+    SoundSourcePresetTagsUpdate, SoundSourcePreview, SoundSourceSummary, SoundSourceTagsUpdate,
+    ValidationIssue, ValidationReport, BUILTIN_SOURCE_ID,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -373,6 +373,64 @@ fn update_sound_source_tags(
     music_core::update_sound_source_tags(&source_id, &tags, &directory)
 }
 
+fn preset_tags_update_failure(
+    preset_id: &str,
+    issues: Vec<ValidationIssue>,
+) -> SoundSourcePresetTagsUpdate {
+    SoundSourcePresetTagsUpdate {
+        ok: false,
+        preset_id: preset_id.to_owned(),
+        tags: Vec::new(),
+        issues,
+    }
+}
+
+/// In-memory ordering check for `update_sound_source_preset_tags` (contract §10.7 v1.6):
+/// the built-in source is rejected first, then raw tags are normalized before any
+/// directory access.
+fn validate_preset_tags_request(source_id: &str, tags: &[String]) -> Result<(), ValidationIssue> {
+    if source_id == BUILTIN_SOURCE_ID {
+        return Err(ValidationIssue {
+            code: "E_FORMAT_UNSUPPORTED".to_owned(),
+            path: String::new(),
+            message: format!(
+                "built-in sound source '{BUILTIN_SOURCE_ID}' preset tags cannot be modified"
+            ),
+            hint: Some(
+                "The built-in sound source is read-only; its preset tags cannot be edited."
+                    .to_owned(),
+            ),
+        });
+    }
+    normalize_sound_source_tags(tags).map(|_| ())
+}
+
+/// Update the `tags` of one preset of one managed library source (contract §10.7 v1.6).
+#[tauri::command]
+fn update_sound_source_preset_tags(
+    source_id: String,
+    preset_id: String,
+    tags: Vec<String>,
+    app: tauri::AppHandle,
+) -> SoundSourcePresetTagsUpdate {
+    if let Err(issue) = validate_preset_tags_request(&source_id, &tags) {
+        return preset_tags_update_failure(&preset_id, vec![issue]);
+    }
+    let directory = match sound_source_dir(&app) {
+        Ok(dir) => dir,
+        Err(error) => {
+            return preset_tags_update_failure(
+                &preset_id,
+                vec![load_failure_issue(
+                    error,
+                    "Could not resolve the sound source library directory; no preset tags were changed.",
+                )],
+            )
+        }
+    };
+    music_core::update_sound_source_preset_tags(&source_id, &preset_id, &tags, &directory)
+}
+
 fn license_update_failure(issues: Vec<ValidationIssue>) -> SoundSourceLicenseUpdate {
     SoundSourceLicenseUpdate {
         ok: false,
@@ -532,6 +590,7 @@ pub fn run() {
             import_sound_source,
             delete_sound_source,
             update_sound_source_tags,
+            update_sound_source_preset_tags,
             update_sound_source_license,
             preview_sound_source,
             render_project_tracks
@@ -546,9 +605,9 @@ mod tests {
     use super::executable_sound_source_dir;
     use super::{
         delete_failure, import_failure, license_update_failure, load_failure_issue,
-        preview_task_failure, render_task_failure, tags_update_failure, to_delete_outcome,
-        to_import_outcome, validate_license_request, validate_tags_request, SoundSourceDelete,
-        SoundSourceImport,
+        preset_tags_update_failure, preview_task_failure, render_task_failure, tags_update_failure,
+        to_delete_outcome, to_import_outcome, validate_license_request,
+        validate_preset_tags_request, validate_tags_request, SoundSourceDelete, SoundSourceImport,
     };
     use music_core::{
         SoundSourceDeleteOutcome, SoundSourceImportConflict, SoundSourceImportOutcome,
@@ -869,6 +928,57 @@ mod tests {
             std::path::Path::new("/definitely/not/a/sound-sources"),
         );
         assert!(!outcome.ok);
+        assert!(outcome.tags.is_empty());
+        assert!(outcome
+            .issues
+            .iter()
+            .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED"));
+    }
+
+    #[test]
+    fn preset_tags_request_rejects_builtin_and_validates_tags_in_memory() {
+        let issue =
+            validate_preset_tags_request(BUILTIN_SOURCE_ID, &["  ".to_owned()]).unwrap_err();
+        assert_eq!(issue.code, "E_FORMAT_UNSUPPORTED");
+        assert_eq!(issue.path, "");
+        assert!(issue.message.contains("built-in"));
+        assert!(issue.hint.is_some());
+
+        let too_many: Vec<String> = (0..11).map(|index| format!("tag{index}")).collect();
+        for tags in [too_many, vec!["  ".to_owned()], vec!["x".repeat(41)]] {
+            let issue = validate_preset_tags_request("piano", &tags).unwrap_err();
+            assert_eq!(issue.code, "E_FORMAT_UNSUPPORTED");
+            assert_eq!(issue.path, "");
+        }
+        assert!(
+            validate_preset_tags_request("piano", &[" Lead ".to_owned(), "lead".to_owned()])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn preset_tags_update_failure_echoes_preset_id_and_empty_tags() {
+        let response = preset_tags_update_failure(
+            "square_lead",
+            vec![load_failure_issue("cannot resolve".to_owned(), "Retry.")],
+        );
+        assert!(!response.ok);
+        assert_eq!(response.preset_id, "square_lead");
+        assert!(response.tags.is_empty());
+        assert_eq!(response.issues.len(), 1);
+        assert_eq!(response.issues[0].code, "E_LOAD_FAILED");
+    }
+
+    #[test]
+    fn builtin_preset_tags_update_is_rejected_without_a_library_directory() {
+        let outcome = music_core::update_sound_source_preset_tags(
+            BUILTIN_SOURCE_ID,
+            "square_lead",
+            &["warm".to_owned()],
+            std::path::Path::new("/definitely/not/a/sound-sources"),
+        );
+        assert!(!outcome.ok);
+        assert_eq!(outcome.preset_id, "square_lead");
         assert!(outcome.tags.is_empty());
         assert!(outcome
             .issues

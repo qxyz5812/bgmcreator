@@ -26,6 +26,7 @@ import {
   renderProjectTracks,
   saveProjectFile,
   updateSoundSourceLicense,
+  updateSoundSourcePresetTags,
   updateSoundSourceTags,
   validateJson,
   withJsonExtension,
@@ -508,6 +509,90 @@ describe("updateSoundSourceTags", () => {
     core.invoke.mockResolvedValue({ ok: true, tags: ["warm", 3, null], issues: [] });
     await expect(updateSoundSourceTags("piano", [])).resolves.toEqual({
       ok: true,
+      tags: ["warm"],
+      issues: [],
+    });
+  });
+});
+
+describe("updateSoundSourcePresetTags", () => {
+  it("invokes the preset update command and returns the payload", async () => {
+    const payload = {
+      ok: true,
+      preset_id: "flute",
+      tags: ["lead", "warm"],
+      issues: [],
+    };
+    core.invoke.mockResolvedValue(payload);
+
+    await expect(
+      updateSoundSourcePresetTags("gm_basic", "flute", [" Lead ", "lead", "warm"]),
+    ).resolves.toEqual(payload);
+    expect(core.invoke).toHaveBeenCalledWith("update_sound_source_preset_tags", {
+      sourceId: "gm_basic",
+      presetId: "flute",
+      tags: [" Lead ", "lead", "warm"],
+    });
+  });
+
+  it("echoes the input preset id when ok is true but preset_id is missing or malformed", async () => {
+    core.invoke.mockResolvedValue({ ok: true, tags: ["lead", "warm"], issues: [] });
+    await expect(updateSoundSourcePresetTags("gm_basic", "flute", [])).resolves.toEqual({
+      ok: true,
+      preset_id: "flute",
+      tags: ["lead", "warm"],
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({ ok: true, preset_id: 42, tags: ["warm"], issues: [] });
+    await expect(updateSoundSourcePresetTags("gm_basic", "flute", [])).resolves.toEqual({
+      ok: true,
+      preset_id: "flute",
+      tags: ["warm"],
+      issues: [],
+    });
+  });
+
+  it("passes failure issues through and echoes the input preset id", async () => {
+    const issues = [
+      {
+        code: "E_PRESET_NOT_FOUND",
+        path: "gm_basic.source.json",
+        message: "preset 'missing' not found in sound source 'gm_basic'",
+        hint: "Pick a preset that exists in the manifest.",
+      },
+    ];
+    core.invoke.mockResolvedValue({ ok: false, preset_id: "", tags: [], issues });
+
+    await expect(updateSoundSourcePresetTags("gm_basic", "missing", ["warm"])).resolves.toEqual({
+      ok: false,
+      preset_id: "missing",
+      tags: [],
+      issues,
+    });
+  });
+
+  it("degrades missing or malformed fields to a failed result", async () => {
+    core.invoke.mockResolvedValue(null);
+    await expect(updateSoundSourcePresetTags("gm_basic", "flute", [])).resolves.toEqual({
+      ok: false,
+      preset_id: "flute",
+      tags: [],
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({ ok: "yes", preset_id: 7, tags: "warm", issues: "nope" });
+    await expect(updateSoundSourcePresetTags("gm_basic", "flute", [])).resolves.toEqual({
+      ok: false,
+      preset_id: "flute",
+      tags: [],
+      issues: [],
+    });
+
+    core.invoke.mockResolvedValue({ ok: true, preset_id: "flute", tags: ["warm", 3, null], issues: [] });
+    await expect(updateSoundSourcePresetTags("gm_basic", "flute", [])).resolves.toEqual({
+      ok: true,
+      preset_id: "flute",
       tags: ["warm"],
       issues: [],
     });

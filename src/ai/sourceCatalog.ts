@@ -254,12 +254,17 @@ function selectSourcePresets(source: NormalizedSource, briefText: string): Selec
   };
 }
 
+function formatPresetEntry(preset: SoundSourcePresetSummary): string {
+  const base = `${preset.id}=${preset.name}`;
+  return preset.tags.length > 0 ? `${base} [tags: ${preset.tags.join(",")}]` : base;
+}
+
 function formatSourceLine(entry: SelectedPresets): string {
   const tags = entry.source.tags.length > 0 ? entry.source.tags.join(",") : "-";
   const defaultText = entry.defaultPreset !== "" ? entry.defaultPreset : "-";
   const presets =
     entry.presets.length > 0
-      ? entry.presets.map((preset) => `${preset.id}=${preset.name}`).join("; ")
+      ? entry.presets.map(formatPresetEntry).join("; ")
       : "-";
   return `- id=${entry.source.id} | name=${entry.source.name} | type=${entry.source.type} | tags=${tags} | default=${defaultText} | presets=${presets}`;
 }
@@ -271,13 +276,15 @@ export type SourceCatalog = {
   lines: string[];
   /** True when at least one non-built-in source was included. */
   hasSelectedSources: boolean;
-  selectionMode: "manual" | "automatic" | "builtin-only";
+  selectionMode: "manual" | "automatic" | "all" | "builtin-only";
   fallbackReason?: "no-instrument-preference" | "no-local-sources" | "no-usable-presets" | "no-keyword-match";
 };
 
 export type SourceCatalogOptions = {
   preferences?: AiCreatePreferences;
   availableSources?: readonly SoundSourceSummary[];
+  /** List every usable non-built-in source and all presets; ignores selections/filtering. */
+  allSources?: boolean;
 };
 
 const BRIEF_MATCH_FIELDS = ["scene", "style", "mood", "instruments", "description"] as const;
@@ -326,6 +333,7 @@ function catalogMatchText(brief: Partial<AiBrief>, preferences: AiCreatePreferen
 /**
  * Deterministic filtered catalog for the AI Create prompt (ai-assistance.md §2.5).
  * Manual choices suppress automatic matching; synth_8bit is always listed last.
+ * `allSources: true` lists every usable non-built-in source and all of its presets.
  */
 export function buildSourceCatalog(
   brief: Partial<AiBrief>,
@@ -334,45 +342,73 @@ export function buildSourceCatalog(
 ): SourceCatalog {
   const preferences = normalizeAiCreatePreferences(options.preferences ?? EMPTY_AI_CREATE_PREFERENCES);
   const catalogText = catalogMatchText(brief, preferences);
-  const chosenSources = selectableSoundSources(selectedSources);
-  let selectedForCatalog = chosenSources;
-  let selectionMode: SourceCatalog["selectionMode"] = chosenSources.length > 0 ? "manual" : "builtin-only";
+  let selectedForCatalog: SoundSourceSummary[] = [];
+  let selectionMode: SourceCatalog["selectionMode"] = "builtin-only";
   let fallbackReason: SourceCatalog["fallbackReason"];
+  let fullMode = false;
 
-  if (chosenSources.length === 0) {
-    const instrumentText = instrumentMatchText(brief, preferences);
-    if (instrumentText === "") {
-      fallbackReason = "no-instrument-preference";
+  if (options.allSources === true) {
+    const rawAvailable = options.availableSources ?? [];
+    const available = selectableSoundSources(rawAvailable);
+    const usable = selectableSoundSources(
+      rawAvailable.filter((raw) => normalizeSource(raw).presets.length > 0),
+    );
+    if (usable.length > 0) {
+      selectedForCatalog = usable;
+      selectionMode = "all";
+      fullMode = true;
     } else {
-      const available = selectableSoundSources(options.availableSources ?? []);
-      if (available.length === 0) {
-        fallbackReason = "no-local-sources";
+      fallbackReason = available.length === 0 ? "no-local-sources" : "no-usable-presets";
+    }
+  } else {
+    const chosenSources = selectableSoundSources(selectedSources);
+    selectedForCatalog = chosenSources;
+    selectionMode = chosenSources.length > 0 ? "manual" : "builtin-only";
+
+    if (chosenSources.length === 0) {
+      const instrumentText = instrumentMatchText(brief, preferences);
+      if (instrumentText === "") {
+        fallbackReason = "no-instrument-preference";
       } else {
-        const candidates = available
-          .map((raw) => ({ raw, normalized: normalizeSource(raw) }))
-          .filter((candidate) => candidate.normalized.presets.length > 0)
-          .map((candidate) => ({ ...candidate, score: sourceScore(candidate.normalized, instrumentText) }))
-          .filter((candidate) => candidate.score > 0)
-          .sort(
-            (a, b) =>
-              b.score - a.score || compareText(a.normalized.id, b.normalized.id),
-          )
-          .slice(0, MAX_AUTO_SOURCES);
-        if (candidates.length > 0) {
-          selectedForCatalog = candidates.map((candidate) => candidate.raw);
-          selectionMode = "automatic";
+        const available = selectableSoundSources(options.availableSources ?? []);
+        if (available.length === 0) {
+          fallbackReason = "no-local-sources";
         } else {
-          fallbackReason = available.some((source) => normalizeSource(source).presets.length > 0)
-            ? "no-keyword-match"
-            : "no-usable-presets";
+          const candidates = available
+            .map((raw) => ({ raw, normalized: normalizeSource(raw) }))
+            .filter((candidate) => candidate.normalized.presets.length > 0)
+            .map((candidate) => ({ ...candidate, score: sourceScore(candidate.normalized, instrumentText) }))
+            .filter((candidate) => candidate.score > 0)
+            .sort(
+              (a, b) =>
+                b.score - a.score || compareText(a.normalized.id, b.normalized.id),
+            )
+            .slice(0, MAX_AUTO_SOURCES);
+          if (candidates.length > 0) {
+            selectedForCatalog = candidates.map((candidate) => candidate.raw);
+            selectionMode = "automatic";
+          } else {
+            fallbackReason = available.some((source) => normalizeSource(source).presets.length > 0)
+              ? "no-keyword-match"
+              : "no-usable-presets";
+          }
         }
       }
     }
   }
 
-  const entries: SelectedPresets[] = selectedForCatalog.map((raw) =>
-    selectSourcePresets(normalizeSource(raw), catalogText),
-  );
+  const entries: SelectedPresets[] = selectedForCatalog.map((raw) => {
+    const normalized = normalizeSource(raw);
+    if (!fullMode) return selectSourcePresets(normalized, catalogText);
+    const hasValidDefault =
+      normalized.defaultPreset !== "" &&
+      normalized.presets.some((preset) => preset.id === normalized.defaultPreset);
+    return {
+      source: normalized,
+      presets: normalized.presets,
+      defaultPreset: hasValidDefault ? normalized.defaultPreset : "",
+    };
+  });
 
   const builtin = normalizeSource(BUILTIN_SOURCE);
   const builtinIndex =

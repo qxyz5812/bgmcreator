@@ -71,7 +71,7 @@ function preferences(value: Partial<AiCreatePreferences>): AiCreatePreferences {
 }
 
 const BUILTIN_LINE =
-  "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead; triangle_bass=Triangle Bass; noise_perc=Noise Percussion";
+  "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead [tags: lead]; triangle_bass=Triangle Bass [tags: bass]; noise_perc=Noise Percussion [tags: percussion]";
 
 describe("sourceCatalog", () => {
   it("builds the built-in source constant from the sound-source contract", () => {
@@ -114,7 +114,7 @@ describe("sourceCatalog", () => {
     const catalog = buildSourceCatalog(brief, [wav, sf2]);
     expect(catalog.hasSelectedSources).toBe(true);
     expect(catalog.lines).toEqual([
-      "- id=sf2_gm_basic | name=Example GM SoundFont | type=sf2 | tags=orchestral,warm | default=flute | presets=flute=Flute; piano=Piano",
+      "- id=sf2_gm_basic | name=Example GM SoundFont | type=sf2 | tags=orchestral,warm | default=flute | presets=flute=Flute [tags: melody]; piano=Piano [tags: keys]",
       "- id=wav_pack | name=Pack | type=wav-folder | tags=- | default=default | presets=default=Pack",
       BUILTIN_LINE,
     ]);
@@ -157,8 +157,8 @@ describe("sourceCatalog", () => {
     const listed = line.split("presets=")[1].split("; ");
     expect(listed).toHaveLength(MAX_PRESETS_PER_SOURCE);
     expect(listed[0]).toBe("z_default=Default");
-    expect(listed[1]).toBe("hit_00=hit_00");
-    expect(listed[15]).toBe("hit_14=hit_14");
+    expect(listed[1]).toBe("hit_00=hit_00 [tags: piano]");
+    expect(listed[15]).toBe("hit_14=hit_14 [tags: piano]");
   });
 
   it("orders matched presets by score descending then id ascending", () => {
@@ -269,7 +269,7 @@ describe("sourceCatalog", () => {
       "zz_default=zz_default",
       "named=Warm Flute Pad",
       "string_ensemble=Ensemble",
-      "tagged=Tagged",
+      "tagged=Tagged [tags: brass]",
     ]);
   });
 
@@ -348,7 +348,7 @@ describe("sourceCatalog", () => {
       [src],
     ).lines[0];
     expect(line).toContain(
-      "presets=zz_default=zz_default; a_flute=A Flute; z_piano=Z Piano",
+      "presets=zz_default=zz_default; a_flute=A Flute [tags: flute]; z_piano=Z Piano [tags: piano]",
     );
   });
 
@@ -364,8 +364,8 @@ describe("sourceCatalog", () => {
     const listed = line.split("presets=")[1].split("; ");
     expect(line).toContain("default=-");
     expect(listed).toHaveLength(MAX_PRESETS_PER_SOURCE);
-    expect(listed[0]).toBe("hit_00=hit_00");
-    expect(listed[15]).toBe("hit_15=hit_15");
+    expect(listed[0]).toBe("hit_00=hit_00 [tags: piano]");
+    expect(listed[15]).toBe("hit_15=hit_15 [tags: piano]");
   });
 
   it("shows default=- when default_preset is missing from presets", () => {
@@ -489,7 +489,7 @@ describe("sourceCatalog", () => {
     expect(catalog.lines).toHaveLength(2);
     expect(catalog.lines[1]).toBe(BUILTIN_LINE);
     expect(catalog.lines[1]).toContain(
-      "presets=square_lead=Square Lead; triangle_bass=Triangle Bass; noise_perc=Noise Percussion",
+      "presets=square_lead=Square Lead [tags: lead]; triangle_bass=Triangle Bass [tags: bass]; noise_perc=Noise Percussion [tags: percussion]",
     );
     expect(catalog.lines[1]).not.toContain("hacked");
   });
@@ -896,7 +896,141 @@ describe("sourceCatalog", () => {
     expect(before.lines.map((line) => line.match(/id=([^ ]+)/)?.[1])).toEqual(
       after.lines.map((line) => line.match(/id=([^ ]+)/)?.[1]),
     );
-    expect(before.lines[0].split("presets=")[1]).toBe("a_piano=Piano; b_flute=Flute");
-    expect(after.lines[0].split("presets=")[1]).toBe("a_piano=Piano; b_flute=Flute");
+    expect(before.lines[0].split("presets=")[1]).toBe(
+      "a_piano=Piano [tags: flute]; b_flute=Flute [tags: strings,piano]",
+    );
+    expect(after.lines[0].split("presets=")[1]).toBe(
+      "a_piano=Piano [tags: flute]; b_flute=Flute [tags: piano,strings]",
+    );
+  });
+
+  it("lists every usable non-built-in source and all presets in allSources mode", () => {
+    const reversePresets = Array.from({ length: 24 }, (_, index) => {
+      const id = `p${String(23 - index).padStart(2, "0")}`;
+      return preset(id, `Preset ${id}`, index % 2 === 0 ? ["lead", "warm"] : []);
+    });
+    const alpha = source(
+      "alpha",
+      [preset("z_last", "Z Last", ["ambient"]), preset("a_first", "A First")],
+      { name: "Alpha Library", tags: ["strings", "warm"], default_preset: "missing" },
+    );
+    const many = source("many", reversePresets, { default_preset: "p10" });
+    const beta = source("beta", [preset("b", "B", ["bass"])], { default_preset: "b" });
+    const gamma = source("gamma", [preset("g", "G", ["melody"])], { default_preset: "g" });
+    const delta = source("delta", [preset("d", "D")], { default_preset: "d" });
+    const manualOnly = source("manual_only", [preset("m", "Manual")], { default_preset: "m" });
+    const catalog = buildSourceCatalog(
+      { ...brief, instruments: "nothing-matches" },
+      [manualOnly, beta],
+      {
+        allSources: true,
+        availableSources: [gamma, many, delta, alpha, beta],
+        preferences: preferences({
+          instruments: ["piano"],
+          styles: ["orchestral"],
+          moods: ["calm"],
+          timbres: ["dark"],
+        }),
+      },
+    );
+
+    expect(catalog.selectionMode).toBe("all");
+    expect(catalog.hasSelectedSources).toBe(true);
+    expect(catalog.fallbackReason).toBeUndefined();
+    expect(catalog.lines.map((line) => line.match(/^- id=([^ ]+)/)?.[1])).toEqual([
+      "alpha",
+      "beta",
+      "delta",
+      "gamma",
+      "many",
+      "synth_8bit",
+    ]);
+    expect(catalog.lines.filter((line) => line.includes("id=synth_8bit"))).toHaveLength(1);
+    expect(catalog.lines[catalog.lines.length - 1]).toBe(BUILTIN_LINE);
+    expect(catalog.lines[0]).toBe(
+      "- id=alpha | name=Alpha Library | type=sf2 | tags=strings,warm | default=- | presets=z_last=Z Last [tags: ambient]; a_first=A First",
+    );
+    expect(catalog.lines[4]).toContain("default=p10 | presets=p23=Preset p23 [tags: lead,warm]; ");
+    const manyPresets = catalog.lines[4].split("presets=")[1].split("; ");
+    expect(manyPresets).toHaveLength(24);
+    expect(manyPresets[0]).toBe("p23=Preset p23 [tags: lead,warm]");
+    expect(manyPresets[23]).toBe("p00=Preset p00");
+    expect(catalog.lines.join("\n")).not.toContain("manual_only");
+  });
+
+  it("deduplicates and sorts full catalog sources and ignores built-in or empty sources", () => {
+    const first = source("dup", [preset("first", "First")], { name: "First" });
+    const second = source("dup", [preset("second", "Second")], { name: "Second" });
+    const a = source("a_src", [preset("a", "A")]);
+    const upper = source("B_src", [preset("b", "B")]);
+    const fakeBuiltin = source("synth_8bit", [preset("fake", "Fake")], { builtin: false });
+    const realBuiltin = source("other_builtin", [preset("x", "X")], { builtin: true });
+    const empty = source("empty", []);
+    const catalog = buildSourceCatalog(brief, [], {
+      allSources: true,
+      availableSources: [upper, first, fakeBuiltin, realBuiltin, empty, a, second],
+    });
+
+    expect(catalog.lines.map((line) => line.match(/^- id=([^ ]+)/)?.[1])).toEqual([
+      "B_src",
+      "a_src",
+      "dup",
+      "synth_8bit",
+    ]);
+    expect(catalog.lines[2]).toContain("name=First");
+    expect(catalog.lines.join("\n")).not.toContain("Second");
+    expect(catalog.lines.join("\n")).not.toContain("other_builtin");
+    expect(catalog.lines.join("\n")).not.toContain("Fake");
+    expect(catalog.lines.join("\n")).not.toContain("id=empty");
+  });
+
+  it("falls back to builtin-only without an empty full catalog when no usable source exists", () => {
+    const manual = source("manual", [preset("m", "Manual")]);
+    const noPresets = source("empty", []);
+    const builtin = source("synth_8bit", [preset("fake", "Fake")], { builtin: true });
+
+    const empty = buildSourceCatalog(brief, [manual], {
+      allSources: true,
+      availableSources: [],
+    });
+    expect(empty.selectionMode).toBe("builtin-only");
+    expect(empty.hasSelectedSources).toBe(false);
+    expect(empty.fallbackReason).toBe("no-local-sources");
+    expect(empty.lines).toEqual([BUILTIN_LINE]);
+
+    const onlyBuiltin = buildSourceCatalog(brief, [manual], {
+      allSources: true,
+      availableSources: [builtin],
+    });
+    expect(onlyBuiltin.selectionMode).toBe("builtin-only");
+    expect(onlyBuiltin.hasSelectedSources).toBe(false);
+    expect(onlyBuiltin.fallbackReason).toBe("no-local-sources");
+    expect(onlyBuiltin.lines).toEqual([BUILTIN_LINE]);
+
+    const noUsablePresets = buildSourceCatalog(brief, [manual], {
+      allSources: true,
+      availableSources: [builtin, noPresets],
+    });
+    expect(noUsablePresets.selectionMode).toBe("builtin-only");
+    expect(noUsablePresets.hasSelectedSources).toBe(false);
+    expect(noUsablePresets.fallbackReason).toBe("no-usable-presets");
+    expect(noUsablePresets.lines).toEqual([BUILTIN_LINE]);
+    expect(noUsablePresets.lines.join("\n")).not.toContain("manual");
+  });
+
+  it("formats preset tags in both shortlist and all sources modes", () => {
+    const src = source("tagged", [preset("a", "A", ["Warm", "lead"]), preset("b", "B")], {
+      default_preset: "a",
+      tags: ["orchestral"],
+    });
+    for (const allSources of [false, true]) {
+      const catalog = buildSourceCatalog(brief, allSources ? [] : [src], {
+        allSources,
+        availableSources: [src],
+      });
+      expect(catalog.lines[0]).toBe(
+        "- id=tagged | name=tagged | type=sf2 | tags=orchestral | default=a | presets=a=A [tags: Warm,lead]; b=B",
+      );
+    }
   });
 });

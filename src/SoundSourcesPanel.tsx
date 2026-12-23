@@ -22,6 +22,7 @@ import {
   isTauri,
   listSoundSources,
   previewSoundSource,
+  updateSoundSourcePresetTags,
   updateSoundSourceTags,
   type SoundSourceImport,
   type SoundSourceList,
@@ -58,6 +59,16 @@ type TagsFailure = {
   error?: string;
 };
 
+type PresetTagsTarget = {
+  sourceId: string;
+  presetId: string;
+};
+
+type PresetTagsFailure = PresetTagsTarget & {
+  issues: ValidationIssue[];
+  error?: string;
+};
+
 export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSource }: Props) {
   const { t } = useI18n();
   const desktop = isTauri();
@@ -79,8 +90,14 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   const [editDraft, setEditDraft] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [tagsFailure, setTagsFailure] = useState<TagsFailure | null>(null);
+  const [presetEditing, setPresetEditing] = useState<PresetTagsTarget | null>(null);
+  const [presetDraft, setPresetDraft] = useState("");
+  const [presetSaving, setPresetSaving] = useState<PresetTagsTarget | null>(null);
+  const [presetTagsFailure, setPresetTagsFailure] = useState<PresetTagsFailure | null>(null);
   const requestRef = useRef(0);
   const previewTokenRef = useRef(0);
+  const tagsTokenRef = useRef(0);
+  const presetTagsTokenRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const importing = importingKind !== null;
@@ -106,15 +123,24 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   }
 
   function discardTagEdit() {
+    tagsTokenRef.current += 1;
     setEditingId(null);
     setEditDraft("");
     setTagsFailure(null);
+  }
+
+  function discardPresetEdit() {
+    presetTagsTokenRef.current += 1;
+    setPresetEditing(null);
+    setPresetDraft("");
+    setPresetTagsFailure(null);
   }
 
   async function load() {
     invalidateProjectRender();
     stopPreview();
     discardTagEdit();
+    discardPresetEdit();
     const request = ++requestRef.current;
     setLoading(true);
     setMessage(null);
@@ -160,6 +186,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
     if (importing || deleting) return;
     stopPreview();
     discardTagEdit();
+    discardPresetEdit();
     setImportingKind(kind);
     try {
       const selected =
@@ -188,6 +215,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
     if (importing || deleting || confirmingDeleteId !== null) return;
     stopPreview();
     discardTagEdit();
+    discardPresetEdit();
     const affected = tracks.filter((track) => track.sourceId === source.id);
     setConfirmingDeleteId(source.id);
     try {
@@ -229,6 +257,12 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   }
 
   function changePreset(source: SoundSourceSummary, preset: string) {
+    if (presetSaving?.sourceId === source.id) return;
+    if (presetEditing?.sourceId === source.id) {
+      setPresetEditing(null);
+      setPresetDraft("");
+    }
+    if (presetTagsFailure?.sourceId === source.id) setPresetTagsFailure(null);
     setSelectedPresets((current) => ({ ...current, [source.id]: preset }));
     if (preview?.sourceId === source.id) stopPreview();
   }
@@ -290,19 +324,32 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   }
 
   function startEdit(source: SoundSourceSummary) {
-    if (savingId !== null) return;
+    if (savingId !== null || presetSaving !== null) return;
+    discardPresetEdit();
     setEditingId(source.id);
     setEditDraft(formatTagInput(source.tags));
     setTagsFailure(null);
   }
 
+  function startPresetEdit(source: SoundSourceSummary, presetId: string) {
+    if (savingId !== null || presetSaving !== null) return;
+    const preset = source.presets.find((item) => item.id === presetId);
+    if (!preset) return;
+    discardTagEdit();
+    setPresetEditing({ sourceId: source.id, presetId });
+    setPresetDraft(formatTagInput(preset.tags));
+    setPresetTagsFailure(null);
+  }
+
   async function saveTags(source: SoundSourceSummary) {
-    if (savingId !== null || controlsDisabled) return;
+    if (savingId !== null || presetSaving !== null || controlsDisabled) return;
     const tags = parseTagInput(editDraft);
+    const token = ++tagsTokenRef.current;
     setSavingId(source.id);
     setTagsFailure(null);
     try {
       const result = await updateSoundSourceTags(source.id, tags);
+      if (token !== tagsTokenRef.current) return;
       if (result.ok) {
         setList((current) =>
           current === null
@@ -320,9 +367,59 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
         setTagsFailure({ sourceId: source.id, issues: result.issues });
       }
     } catch (error) {
+      if (token !== tagsTokenRef.current) return;
       setTagsFailure({ sourceId: source.id, issues: [], error: String(error) });
     } finally {
       setSavingId(null);
+    }
+  }
+
+  async function savePresetTags(source: SoundSourceSummary, presetId: string) {
+    if (savingId !== null || presetSaving !== null || controlsDisabled) return;
+    const tags = parseTagInput(presetDraft);
+    const token = ++presetTagsTokenRef.current;
+    setPresetSaving({ sourceId: source.id, presetId });
+    setPresetTagsFailure(null);
+    try {
+      const result = await updateSoundSourcePresetTags(source.id, presetId, tags);
+      if (token !== presetTagsTokenRef.current) return;
+      if (result.ok) {
+        setList((current) =>
+          current === null
+            ? current
+            : {
+                ...current,
+                sources: current.sources.map((item) =>
+                  item.id === source.id
+                    ? {
+                        ...item,
+                        presets: item.presets.map((preset) =>
+                          preset.id === presetId ? { ...preset, tags: result.tags } : preset,
+                        ),
+                      }
+                    : item,
+                ),
+              },
+        );
+        setPresetEditing((current) =>
+          current && current.sourceId === source.id && current.presetId === presetId
+            ? null
+            : current,
+        );
+        setPresetDraft("");
+      } else {
+        setPresetTagsFailure({ sourceId: source.id, presetId, issues: result.issues });
+      }
+    } catch (error) {
+      if (token !== presetTagsTokenRef.current) return;
+      setPresetTagsFailure({
+        sourceId: source.id,
+        presetId,
+        issues: [],
+        error: String(error),
+      });
+    } finally {
+      setPresetSaving(null);
     }
   }
 
@@ -341,6 +438,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
       previewTokenRef.current += 1;
       releaseAudio();
       discardTagEdit();
+      discardPresetEdit();
     };
   }, []);
 
@@ -359,6 +457,27 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
     const previewFailureHere =
       previewFailure?.sourceId === source.id ? previewFailure : null;
     const tagsFailureHere = tagsFailure?.sourceId === source.id ? tagsFailure : null;
+    const selectedPresetSummary =
+      selectedPreset === ""
+        ? null
+        : source.presets.find((preset) => preset.id === selectedPreset) ?? null;
+    const presetTags = selectedPresetSummary?.tags ?? [];
+    const editingPreset =
+      presetEditing !== null &&
+      presetEditing.sourceId === source.id &&
+      presetEditing.presetId === selectedPreset;
+    const savingPreset =
+      presetSaving !== null &&
+      presetSaving.sourceId === source.id &&
+      presetSaving.presetId === selectedPreset;
+    const presetFailureHere =
+      presetTagsFailure !== null &&
+      presetTagsFailure.sourceId === source.id &&
+      presetTagsFailure.presetId === selectedPreset
+        ? presetTagsFailure
+        : null;
+    const canEditPresetTags =
+      !source.builtin && source.presets.length > 0 && selectedPreset !== "";
     return (
       <li key={source.id}>
         <strong>{source.name}</strong>{" "}
@@ -403,7 +522,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
             <button
               type="button"
               onClick={() => startEdit(source)}
-              disabled={controlsDisabled || savingId !== null}
+              disabled={controlsDisabled || savingId !== null || presetSaving !== null}
               aria-label={t("sourceEditLabel", { name: source.name })}
             >
               {t("edit")}
@@ -480,7 +599,8 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
             disabled={
               controlsDisabled ||
               source.presets.length === 0 ||
-              (editing && saving)
+              (editing && saving) ||
+              presetSaving?.sourceId === source.id
             }
             aria-label={t("sourcePresetLabel", { name: source.name })}
           >
@@ -503,6 +623,93 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
                 : t("preview")}
           </button>
         </div>
+        <div
+          className="source-tags source-preset-tags"
+          role="group"
+          aria-label={t("presetTagsLabel")}
+        >
+          {presetTags.length === 0 ? (
+            <span className="muted">{t("presetTagsEmpty")}</span>
+          ) : (
+            presetTags.map((tag, index) => (
+              <span key={`${tag}-${index}`} className="tag-chip">
+                {tag}
+              </span>
+            ))
+          )}
+        </div>
+        {canEditPresetTags && !editingPreset && (
+          <div className="source-actions">
+            <button
+              type="button"
+              onClick={() => startPresetEdit(source, selectedPreset)}
+              disabled={controlsDisabled || savingId !== null || presetSaving !== null}
+              aria-label={t("presetTagsEditLabel", { name: source.name })}
+            >
+              {t("presetTagsEdit")}
+            </button>
+          </div>
+        )}
+        {canEditPresetTags && editingPreset && (
+          <>
+            <form
+              className="source-tags-editor"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void savePresetTags(source, selectedPreset);
+              }}
+            >
+              <input
+                type="text"
+                value={presetDraft}
+                onChange={(event) => setPresetDraft(event.target.value)}
+                disabled={controlsDisabled || savingPreset}
+                aria-label={t("presetTagsInputLabel", { name: source.name })}
+              />
+              <button type="submit" disabled={controlsDisabled || savingPreset}>
+                {savingPreset ? t("saving") : t("save")}
+              </button>
+              <button
+                type="button"
+                onClick={discardPresetEdit}
+                disabled={controlsDisabled || savingPreset}
+              >
+                {t("cancel")}
+              </button>
+            </form>
+            <div
+              className="source-tag-suggestions"
+              role="group"
+              aria-label={t("tagSuggestions")}
+            >
+              <span className="muted">{t("tagSuggestions")}</span>
+              {TAG_SUGGESTIONS.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() =>
+                    setPresetDraft((current) => addTagToInput(current, tag))
+                  }
+                  disabled={controlsDisabled || savingPreset}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {presetFailureHere && (
+          <>
+            <p className="error">
+              {presetFailureHere.error
+                ? t("presetTagsSaveError", { error: presetFailureHere.error })
+                : t("presetTagsSaveFailed")}
+            </p>
+            {presetFailureHere.issues.length > 0 && (
+              <IssueList issues={presetFailureHere.issues} />
+            )}
+          </>
+        )}
         {previewFailureHere && (
           <>
             <p className="error">

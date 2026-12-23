@@ -506,11 +506,12 @@ pub fn update_sound_source_tags(
         Err(issue) => return tags_update_error(vec![issue]),
     };
     let written = normalized.clone();
-    let result = rewrite_managed_manifest(library_dir, source_id, "tags", move |object| {
+    let result = rewrite_managed_manifest(library_dir, source_id, "tags", move |object, _| {
         object.insert(
             "tags".to_owned(),
             Value::Array(written.into_iter().map(Value::String).collect()),
         );
+        Ok(())
     });
     match result {
         Ok(()) => SoundSourceTagsUpdate {
@@ -522,16 +523,103 @@ pub fn update_sound_source_tags(
     }
 }
 
+/// Result of updating one single preset's `tags` (contract §10.7 v1.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SoundSourcePresetTagsUpdate {
+    pub ok: bool,
+    pub preset_id: String,
+    pub tags: Vec<String>,
+    pub issues: Vec<ValidationIssue>,
+}
+
+/// Update `tags` of one preset of one managed library source (contract §10.7 v1.6).
+///
+/// Built-ins are rejected before any directory access; tag input is validated before
+/// reading the library; only managed layout sources are rewritten, atomically, with the
+/// target preset's other fields and every untouched manifest field preserved. Never
+/// panics on expected failures.
+pub fn update_sound_source_preset_tags(
+    source_id: &str,
+    preset_id: &str,
+    tags: &[String],
+    library_dir: &Path,
+) -> SoundSourcePresetTagsUpdate {
+    if source_id == BUILTIN_SOURCE_ID {
+        return preset_tags_update_error(
+            preset_id,
+            vec![issue(
+                "E_FORMAT_UNSUPPORTED",
+                "",
+                format!(
+                    "built-in sound source '{BUILTIN_SOURCE_ID}' preset tags cannot be modified"
+                ),
+                "The built-in sound source is read-only; its preset tags cannot be edited.",
+            )],
+        );
+    }
+    let normalized = match normalize_sound_source_tags(tags) {
+        Ok(tags) => tags,
+        Err(issue) => return preset_tags_update_error(preset_id, vec![issue]),
+    };
+    let written = normalized.clone();
+    let result = rewrite_managed_manifest(
+        library_dir,
+        source_id,
+        "preset tags",
+        move |object, file_name| {
+            let preset = object
+                .get_mut("presets")
+                .and_then(Value::as_array_mut)
+                .and_then(|presets| {
+                    presets
+                        .iter_mut()
+                        .find(|preset| preset.get("id").and_then(Value::as_str) == Some(preset_id))
+                });
+            let Some(preset) = preset else {
+                return Err(vec![issue(
+                    "E_PRESET_NOT_FOUND",
+                    file_name.to_owned(),
+                    format!("preset '{preset_id}' not found in sound source '{source_id}'"),
+                    "Check the preset id or refresh the sound source list and retry.",
+                )]);
+            };
+            let Some(preset_object) = preset.as_object_mut() else {
+                return Err(vec![issue(
+                    "E_LOAD_FAILED",
+                    file_name.to_owned(),
+                    format!("sound source manifest '{file_name}' has an invalid preset entry"),
+                    "The manifest could not be safely updated; no changes were written.",
+                )]);
+            };
+            preset_object.insert(
+                "tags".to_owned(),
+                Value::Array(written.into_iter().map(Value::String).collect()),
+            );
+            Ok(())
+        },
+    );
+    match result {
+        Ok(()) => SoundSourcePresetTagsUpdate {
+            ok: true,
+            preset_id: preset_id.to_owned(),
+            tags: normalized,
+            issues: Vec::new(),
+        },
+        Err(issues) => preset_tags_update_error(preset_id, issues),
+    }
+}
+
 /// Re-read one managed source's manifest, apply `mutate`, validate and write it atomically.
 ///
-/// Shared by `update_sound_source_tags` and `update_sound_source_license` (contract §10.7):
-/// finds the first valid manifest by file name, enforces the managed layout, preserves
-/// every untouched field and leaves the original file unchanged on any failure.
+/// Shared by `update_sound_source_tags`, `update_sound_source_preset_tags` and
+/// `update_sound_source_license` (contract §10.7): finds the first valid manifest by file
+/// name, enforces the managed layout, preserves every untouched field and leaves the
+/// original file unchanged on any failure.
 fn rewrite_managed_manifest(
     library_dir: &Path,
     source_id: &str,
     action: &str,
-    mutate: impl FnOnce(&mut Map<String, Value>),
+    mutate: impl FnOnce(&mut Map<String, Value>, &str) -> Result<(), Issues>,
 ) -> Result<(), Issues> {
     let (manifests, manifest_issues) = read_directory_manifests(library_dir);
     let load_issues: Issues = manifest_issues
@@ -670,7 +758,7 @@ fn rewrite_managed_manifest(
             "The manifest changed during the update; no changes were written.",
         )]);
     };
-    mutate(object);
+    mutate(object, &file_name)?;
 
     let report = validate_sound_source(&value);
     if !report.valid {
@@ -813,7 +901,7 @@ pub fn update_sound_source_license(
     let written_url = normalized.url.clone();
     let written_attribution = normalized.attribution.clone();
     let written_commercial_use = normalized.commercial_use.clone();
-    let result = rewrite_managed_manifest(library_dir, source_id, "license", move |object| {
+    let result = rewrite_managed_manifest(library_dir, source_id, "license", move |object, _| {
         let mut license = Map::new();
         license.insert("name".to_owned(), Value::String(normalized.name));
         if let Some(url) = normalized.url {
@@ -827,6 +915,7 @@ pub fn update_sound_source_license(
             "commercial_use".to_owned(),
             Value::String(normalized.commercial_use),
         );
+        Ok(())
     });
     match result {
         Ok(()) => SoundSourceLicenseUpdate {
@@ -861,6 +950,16 @@ fn tags_update_error(mut issues: Issues) -> SoundSourceTagsUpdate {
     issues.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.message.cmp(&b.message)));
     SoundSourceTagsUpdate {
         ok: false,
+        tags: Vec::new(),
+        issues,
+    }
+}
+
+fn preset_tags_update_error(preset_id: &str, mut issues: Issues) -> SoundSourcePresetTagsUpdate {
+    issues.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.message.cmp(&b.message)));
+    SoundSourcePresetTagsUpdate {
+        ok: false,
+        preset_id: preset_id.to_owned(),
         tags: Vec::new(),
         issues,
     }

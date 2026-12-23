@@ -341,6 +341,87 @@ describe("translate", () => {
     expect(translate("zh-Hant", "soundSourcesLoading")).toBe("正在載入音源…");
   });
 
+  it("translates send-all-sources, large prompt warning and preset tag labels in all three languages", () => {
+    expect(translate("en", "sendAllSources")).toBe("Send all sound sources and presets");
+    expect(translate("zh-Hans", "sendAllSources")).toBe("发送全部音源与 preset");
+    expect(translate("zh-Hant", "sendAllSources")).toBe("傳送全部音源與 preset");
+    for (const language of ["en", "zh-Hans", "zh-Hant"] as Language[]) {
+      const note = translate(language, "sendAllSourcesNote");
+      expect(note).not.toBe("sendAllSourcesNote");
+      expect(note).toContain("preset");
+      expect(note).toContain("token");
+    }
+    expect(translate("en", "sendAllSourcesNote")).toContain("overriding manual and automatic source selection");
+    expect(translate("en", "sendAllSourcesNote")).toContain("significantly increase token usage and wait time");
+    expect(translate("zh-Hans", "sendAllSourcesNote")).toContain("覆盖手动与自动音源选择");
+    expect(translate("zh-Hans", "sendAllSourcesNote")).toContain("显著增加 token 消耗与等待时间");
+    expect(translate("zh-Hant", "sendAllSourcesNote")).toContain("覆蓋手動與自動音源選擇");
+    expect(translate("zh-Hant", "sendAllSourcesNote")).toContain("顯著增加 token 消耗與等待時間");
+
+    const params = { chars: 12345 };
+    expect(translate("en", "largePromptWarning", params)).toBe(
+      "Prompt is large (12345 characters); this may significantly increase token usage and wait time.",
+    );
+    expect(translate("zh-Hans", "largePromptWarning", params)).toBe(
+      "提示词较大（12345 字符），可能显著增加 token 消耗和等待时间。",
+    );
+    expect(translate("zh-Hant", "largePromptWarning", params)).toBe(
+      "提示詞較大（12345 字元），可能顯著增加 token 消耗與等待時間。",
+    );
+
+    expect(translate("en", "presetTagsLabel")).toBe("Preset tags");
+    expect(translate("zh-Hans", "presetTagsLabel")).toBe("预设标签");
+    expect(translate("zh-Hant", "presetTagsLabel")).toBe("預設標籤");
+    expect(translate("en", "presetTagsEmpty")).toBe("No preset tags");
+    expect(translate("zh-Hans", "presetTagsEmpty")).toBe("无预设标签");
+    expect(translate("zh-Hant", "presetTagsEmpty")).toBe("無預設標籤");
+    expect(translate("en", "presetTagsEdit")).toBe("Edit preset tags");
+    expect(translate("zh-Hans", "presetTagsEdit")).toBe("编辑 preset 标签");
+    expect(translate("zh-Hant", "presetTagsEdit")).toBe("編輯 preset 標籤");
+    expect(translate("en", "presetTagsEditLabel", { name: "Piano" })).toBe("Edit preset tags for Piano");
+    expect(translate("zh-Hans", "presetTagsEditLabel", { name: "Piano" })).toBe(
+      "编辑 Piano 的 preset 标签",
+    );
+    expect(translate("zh-Hant", "presetTagsEditLabel", { name: "Piano" })).toBe(
+      "編輯 Piano 的 preset 標籤",
+    );
+    expect(translate("en", "presetTagsInputLabel", { name: "Piano" })).toBe("Piano preset tags");
+    expect(translate("zh-Hans", "presetTagsInputLabel", { name: "Piano" })).toBe("Piano 预设标签");
+    expect(translate("zh-Hant", "presetTagsInputLabel", { name: "Piano" })).toBe("Piano 預設標籤");
+    expect(translate("en", "presetTagsSaveFailed")).toBe("Could not save preset tags.");
+    expect(translate("zh-Hans", "presetTagsSaveFailed")).toBe("预设标签保存失败。");
+    expect(translate("zh-Hant", "presetTagsSaveFailed")).toBe("預設標籤儲存失敗。");
+    expect(translate("en", "presetTagsSaveError", { error: "boom" })).toBe(
+      "Could not save preset tags: boom",
+    );
+    expect(translate("zh-Hans", "presetTagsSaveError", { error: "boom" })).toBe(
+      "预设标签保存失败：boom",
+    );
+    expect(translate("zh-Hant", "presetTagsSaveError", { error: "boom" })).toBe(
+      "預設標籤儲存失敗：boom",
+    );
+
+    const addedKeys: TranslationKey[] = [
+      "sendAllSources",
+      "sendAllSourcesNote",
+      "largePromptWarning",
+      "presetTagsLabel",
+      "presetTagsEmpty",
+      "presetTagsEdit",
+      "presetTagsEditLabel",
+      "presetTagsInputLabel",
+      "presetTagsSaveFailed",
+      "presetTagsSaveError",
+    ];
+    for (const key of addedKeys) {
+      for (const language of ["en", "zh-Hans", "zh-Hant"] as Language[]) {
+        const text = translate(language, key, { chars: 1, name: "Piano", error: "x" });
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+      }
+    }
+  });
+
   it("matches all fixed AI Create preference IDs and labels in the contract", () => {
     const expected = {
       instruments: [

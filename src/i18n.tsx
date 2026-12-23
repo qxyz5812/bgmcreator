@@ -144,6 +144,11 @@ const en = {
   preferredSoundSources: "Preferred sound sources",
   preferredSoundSourcesNote:
     "Manually selected sources take priority and are never mixed with automatic matches. Without manual selections, matching instrument preferences include up to 3 local sources; the built-in synth is the final fallback.",
+  sendAllSources: "Send all sound sources and presets",
+  sendAllSourcesNote:
+    "When checked, sends the names and tags of all installed non-built-in sound sources plus all preset names and preset tags to the AI, overriding manual and automatic source selection. This may significantly increase token usage and wait time.",
+  largePromptWarning:
+    "Prompt is large ({chars} characters); this may significantly increase token usage and wait time.",
   musicPreferences: "Music preferences",
   preferenceGroupInstruments: "Instruments",
   preferenceGroupStyles: "Styles",
@@ -285,6 +290,13 @@ const en = {
   soundSourcePreviewError: "Preview failed: {error}",
   soundSourceTagsSaveFailed: "Could not save tags.",
   soundSourceTagsSaveError: "Could not save tags: {error}",
+  presetTagsLabel: "Preset tags",
+  presetTagsEmpty: "No preset tags",
+  presetTagsEdit: "Edit preset tags",
+  presetTagsEditLabel: "Edit preset tags for {name}",
+  presetTagsInputLabel: "{name} preset tags",
+  presetTagsSaveFailed: "Could not save preset tags.",
+  presetTagsSaveError: "Could not save preset tags: {error}",
 
   versionsHeading: "Versions",
   saveVersion: "Save version",
@@ -487,6 +499,11 @@ const zhHans: Dictionary = {
   preferredSoundSources: "优先音源",
   preferredSoundSourcesNote:
     "手动选择的音源优先，且不会混入自动匹配源。未手动选择时，乐器偏好匹配后最多纳入 3 个本地音源；内置合成器始终是最后回退。",
+  sendAllSources: "发送全部音源与 preset",
+  sendAllSourcesNote:
+    "勾选后会把全部已安装非内置音源的名称与 tags、全部 preset 名称及 preset tags 发送给 AI，并覆盖手动与自动音源选择；可能显著增加 token 消耗与等待时间。",
+  largePromptWarning:
+    "提示词较大（{chars} 字符），可能显著增加 token 消耗和等待时间。",
   musicPreferences: "音乐偏好",
   preferenceGroupInstruments: "乐器",
   preferenceGroupStyles: "风格",
@@ -626,6 +643,13 @@ const zhHans: Dictionary = {
   soundSourcePreviewError: "试听失败：{error}",
   soundSourceTagsSaveFailed: "标签保存失败。",
   soundSourceTagsSaveError: "标签保存失败：{error}",
+  presetTagsLabel: "预设标签",
+  presetTagsEmpty: "无预设标签",
+  presetTagsEdit: "编辑 preset 标签",
+  presetTagsEditLabel: "编辑 {name} 的 preset 标签",
+  presetTagsInputLabel: "{name} 预设标签",
+  presetTagsSaveFailed: "预设标签保存失败。",
+  presetTagsSaveError: "预设标签保存失败：{error}",
 
   versionsHeading: "版本",
   saveVersion: "保存版本",
@@ -819,6 +843,11 @@ const zhHant: Dictionary = {
   preferredSoundSources: "優先音源",
   preferredSoundSourcesNote:
     "手動選擇的音源優先，且不會混入自動匹配源。未手動選擇時，樂器偏好匹配後最多納入 3 個本機音源；內建合成器始終是最後回退。",
+  sendAllSources: "傳送全部音源與 preset",
+  sendAllSourcesNote:
+    "勾選後會把全部已安裝非內建音源的名稱與 tags、全部 preset 名稱及 preset tags 傳送給 AI，並覆蓋手動與自動音源選擇；可能顯著增加 token 消耗與等待時間。",
+  largePromptWarning:
+    "提示詞較大（{chars} 字元），可能顯著增加 token 消耗與等待時間。",
   musicPreferences: "音樂偏好",
   preferenceGroupInstruments: "樂器",
   preferenceGroupStyles: "風格",
@@ -958,6 +987,13 @@ const zhHant: Dictionary = {
   soundSourcePreviewError: "試聽失敗：{error}",
   soundSourceTagsSaveFailed: "標籤儲存失敗。",
   soundSourceTagsSaveError: "標籤儲存失敗：{error}",
+  presetTagsLabel: "預設標籤",
+  presetTagsEmpty: "無預設標籤",
+  presetTagsEdit: "編輯 preset 標籤",
+  presetTagsEditLabel: "編輯 {name} 的 preset 標籤",
+  presetTagsInputLabel: "{name} 預設標籤",
+  presetTagsSaveFailed: "預設標籤儲存失敗。",
+  presetTagsSaveError: "預設標籤儲存失敗：{error}",
 
   versionsHeading: "版本",
   saveVersion: "儲存版本",

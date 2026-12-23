@@ -77,6 +77,13 @@ export type SoundSourceTagsUpdate = {
   issues: ValidationIssue[];
 };
 
+export type SoundSourcePresetTagsUpdate = {
+  ok: boolean;
+  preset_id: string;
+  tags: string[];
+  issues: ValidationIssue[];
+};
+
 export type SoundSourceLicenseUpdate = {
   ok: boolean;
   license_name: string;
@@ -254,6 +261,25 @@ export async function updateSoundSourceTags(
   );
   return {
     ok: result?.ok === true,
+    tags: normalizeTags(result?.tags),
+    issues: Array.isArray(result?.issues) ? result.issues : [],
+  };
+}
+
+/** Update one preset's tags inside a managed source; missing fields degrade to a failed result. */
+export async function updateSoundSourcePresetTags(
+  sourceId: string,
+  presetId: string,
+  tags: string[],
+): Promise<SoundSourcePresetTagsUpdate> {
+  const result = await invoke<Partial<SoundSourcePresetTagsUpdate> | null>(
+    "update_sound_source_preset_tags",
+    { sourceId, presetId, tags },
+  );
+  const ok = result?.ok === true;
+  return {
+    ok,
+    preset_id: ok && typeof result?.preset_id === "string" ? result.preset_id : presetId,
     tags: normalizeTags(result?.tags),
     issues: Array.isArray(result?.issues) ? result.issues : [],
   };

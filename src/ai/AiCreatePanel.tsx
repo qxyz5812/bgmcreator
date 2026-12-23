@@ -9,7 +9,7 @@ import {
   validateJson,
 } from "../tauri";
 import { parseAiProject } from "./parse";
-import { DEFAULT_BRIEF, buildPrompt, type AiBrief } from "./prompt";
+import { DEFAULT_BRIEF, buildPrompt, isLargePrompt, type AiBrief } from "./prompt";
 import {
   AI_CREATE_PREFERENCE_GROUPS,
   EMPTY_AI_CREATE_PREFERENCES,
@@ -17,6 +17,7 @@ import {
   type AiCreatePreferences,
 } from "./preferences";
 import { requestAiProject, type AiProviderSettings } from "./provider";
+import { selectableSoundSources } from "./sourceCatalog";
 import {
   createSoundSourceRefreshSequence,
   emptySoundSourceSnapshot,
@@ -58,6 +59,7 @@ export function AiCreatePanel({
   );
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  const [sendAllSources, setSendAllSources] = useState(false);
   const sources = sourceSnapshot.sources;
   const selectedSourceIds = sourceSnapshot.selectedSourceIds;
   const sourceRefreshSequence = useRef(createSoundSourceRefreshSequence());
@@ -67,13 +69,22 @@ export function AiCreatePanel({
     [sources, selectedSourceIds],
   );
   const desktop = isTauri();
+  const usableAvailableSources = useMemo(
+    () => selectableSoundSources(sources).filter((source) => source.presets.length > 0),
+    [sources],
+  );
+  const allSourcesAvailable =
+    desktop && !sourcesLoading && sourcesLoaded && usableAvailableSources.length > 0;
+  const allSourcesActive =
+    desktop && sendAllSources && usableAvailableSources.length > 0;
   const prompt = useMemo(
     () =>
       buildPrompt(brief, chosenSources, {
         preferences,
         availableSources: desktop ? sources : [],
+        allSources: desktop && sendAllSources,
       }),
-    [brief, chosenSources, desktop, preferences, sources],
+    [brief, chosenSources, desktop, preferences, sendAllSources, sources],
   );
   const providerReady =
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
@@ -328,6 +339,21 @@ export function AiCreatePanel({
         <fieldset className="ai-sources">
           <legend>{t("preferredSoundSources")}</legend>
           <p className="ai-provider-note">{t("preferredSoundSourcesNote")}</p>
+          <label className="ai-checkbox">
+            <input
+              type="checkbox"
+              checked={sendAllSources}
+              disabled={!allSourcesAvailable}
+              onChange={(event) => setSendAllSources(event.target.checked)}
+            />
+            {t("sendAllSources")}
+          </label>
+          <p className="ai-provider-note">{t("sendAllSourcesNote")}</p>
+          {allSourcesActive && isLargePrompt(prompt) && (
+            <p className="ai-provider-note ai-large-prompt-warning" role="status">
+              {t("largePromptWarning", { chars: prompt.length })}
+            </p>
+          )}
           {sourcesLoading || !sourcesLoaded ? (
             <p className="ai-provider-note">{t("soundSourcesLoading")}</p>
           ) : sources.length === 0 ? (
@@ -338,6 +364,7 @@ export function AiCreatePanel({
                 <input
                   type="checkbox"
                   checked={selectedSourceIds.includes(source.id)}
+                  disabled={sendAllSources}
                   onChange={(event) => toggleSource(source.id, event.target.checked)}
                 />
                 {source.name || source.id}

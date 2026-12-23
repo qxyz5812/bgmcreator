@@ -4,8 +4,15 @@ import { describe, expect, it } from "vitest";
 
 import demo from "../../crates/music-core/tests/fixtures/demo.json";
 import schema from "../../schemas/music-project.schema.json";
+import type { SoundSourceSummary } from "../tauri";
 import { extractJsonObject } from "./parse";
-import { DEFAULT_BRIEF, buildPrompt, type AiBrief } from "./prompt";
+import {
+  DEFAULT_BRIEF,
+  LARGE_PROMPT_CHAR_THRESHOLD,
+  buildPrompt,
+  isLargePrompt,
+  type AiBrief,
+} from "./prompt";
 
 const brief: AiBrief = {
   scene: "village",
@@ -32,6 +39,29 @@ function expectSchemaValid(value: unknown) {
   const valid = validate(value);
   if (!valid) throw new Error(`Schema errors:\n${JSON.stringify(validate.errors, null, 2)}`);
   expect(valid).toBe(true);
+}
+
+function sourceSummary(
+  id: string,
+  presets: SoundSourceSummary["presets"],
+  overrides: Partial<SoundSourceSummary> = {},
+): SoundSourceSummary {
+  return {
+    id,
+    name: id,
+    version: "1.0.0",
+    builtin: false,
+    type: "sf2",
+    license_name: "Unknown",
+    license_url: "",
+    license_attribution: "",
+    commercial_use: "unknown",
+    tags: [],
+    default_preset: "",
+    import_group: "",
+    presets,
+    ...overrides,
+  };
 }
 
 describe("buildPrompt", () => {
@@ -220,7 +250,7 @@ describe("buildPrompt", () => {
     expect(catalogSection).toContain("No non-built-in candidate is available");
     expect(catalogSection).toContain("fallback");
     expect(catalogSection).toContain(
-      "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead; triangle_bass=Triangle Bass; noise_perc=Noise Percussion",
+      "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead [tags: lead]; triangle_bass=Triangle Bass [tags: bass]; noise_perc=Noise Percussion [tags: percussion]",
     );
     expect(lines.filter((line) => line.startsWith("- id="))).toHaveLength(1);
   });
@@ -248,8 +278,8 @@ describe("buildPrompt", () => {
     const text = buildPrompt({ ...brief, instruments: "flute, piano" }, [selected]);
     const catalogLines = text.split("\n").filter((line) => line.startsWith("- id="));
     expect(catalogLines).toEqual([
-      "- id=sf2_gm_basic | name=Example GM SoundFont | type=sf2 | tags=orchestral,warm | default=flute | presets=flute=Flute; piano=Piano",
-      "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead; triangle_bass=Triangle Bass; noise_perc=Noise Percussion",
+      "- id=sf2_gm_basic | name=Example GM SoundFont | type=sf2 | tags=orchestral,warm | default=flute | presets=flute=Flute [tags: melody]; piano=Piano [tags: keys]",
+      "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead [tags: lead]; triangle_bass=Triangle Bass [tags: bass]; noise_perc=Noise Percussion [tags: percussion]",
     ]);
     expect(text).not.toContain("brass=Brass");
     expect(text).not.toContain("other_source");
@@ -354,5 +384,238 @@ describe("buildPrompt", () => {
       expect(text).not.toContain("Bearer");
       expect(text).not.toContain("baseUrl");
     }
+  });
+
+  it("lists all installed sources and every preset in allSources mode", () => {
+    const manyPresets = Array.from({ length: 320 }, (_, index) => ({
+      id: `p${String(index).padStart(3, "0")}`,
+      name: `Preset ${index}`,
+      tags: index % 2 === 0 ? ["lead", "warm"] : [],
+      program: 900 + index,
+      bank: 77,
+    }));
+    const many = {
+      ...sourceSummary("many", manyPresets, {
+        name: "Many Library",
+        default_preset: "p100",
+        tags: ["orchestral", "warm"],
+        license_name: "SECRET_LICENSE_NAME",
+        license_url: "https://license.example/secret",
+        license_attribution: "SECRET_ATTRIBUTION",
+        commercial_use: "not_allowed",
+      }),
+      path: "SECRET_PATH.sf2",
+      description: "SECRET_DESCRIPTION",
+      program: 999,
+      bank: 55,
+    } as unknown as SoundSourceSummary;
+    const alpha = sourceSummary(
+      "alpha",
+      [
+        { id: "z_preset", name: "Z Preset", tags: ["ambient"] },
+        { id: "a_preset", name: "A Preset", tags: [] },
+      ],
+      { name: "Alpha Library", default_preset: "missing", tags: ["strings", "warm"] },
+    );
+    const beta = sourceSummary("beta", [{ id: "b", name: "B", tags: ["bass"] }], {
+      default_preset: "b",
+    });
+    const gamma = sourceSummary("gamma", [{ id: "g", name: "G", tags: ["lead"] }], {
+      default_preset: "g",
+    });
+    const delta = sourceSummary("delta", [{ id: "d", name: "D", tags: [] }], {
+      default_preset: "d",
+    });
+    const manualOnly = sourceSummary("manual_only", [{ id: "m", name: "M", tags: [] }], {
+      default_preset: "m",
+    });
+    const text = buildPrompt(
+      { ...brief, instruments: "" },
+      [manualOnly],
+      {
+        allSources: true,
+        availableSources: [gamma, many, delta, alpha, beta],
+        preferences: { instruments: ["piano"], styles: ["jazz"], moods: [], timbres: ["dark"] },
+      },
+    );
+
+    expect(text).toContain("## Sound source catalog (all installed local sources and presets)");
+    expect(text).not.toContain("filtered shortlist");
+    expect(text).not.toContain("up to 3");
+    expect(text).not.toContain("up to 16");
+    expect(text).toContain(
+      "This catalog is the complete list of every installed non-built-in sound source and all of its presets for the current request. No source count limit, preset count limit, or keyword filtering is applied.",
+    );
+    expect(text).toContain("You may freely choose any listed (source_id, preset) pair for instrument_ref");
+    expect(text).toContain("never invent or reference a source_id or preset that is not listed");
+    expect(text).toContain("not filtered or ranked by manual selection or music preferences");
+    expect(text).toContain("synth_8bit is always listed last and remains the fallback");
+    expect(text).toContain(
+      [
+        "## Music preferences",
+        "Treat these as soft creative guidance only; do not add preference fields to the project JSON.",
+        "- Instruments: piano",
+        "- Styles: jazz",
+        "- Moods: (not specified)",
+        "- Timbres: dark",
+      ].join("\n"),
+    );
+
+    const catalogLines = text.split("\n").filter((line) => line.startsWith("- id="));
+    expect(catalogLines.map((line) => line.match(/^- id=([^ ]+)/)?.[1])).toEqual([
+      "alpha",
+      "beta",
+      "delta",
+      "gamma",
+      "many",
+      "synth_8bit",
+    ]);
+    expect(catalogLines.filter((line) => line.includes("id=synth_8bit"))).toHaveLength(1);
+    expect(catalogLines[0]).toBe(
+      "- id=alpha | name=Alpha Library | type=sf2 | tags=strings,warm | default=- | presets=z_preset=Z Preset [tags: ambient]; a_preset=A Preset",
+    );
+    expect(text).toContain("z_preset=Z Preset [tags: ambient]");
+    expect(text).toContain("a_preset=A Preset");
+    expect(text).not.toContain("a_preset=A Preset [tags");
+    expect(text).toContain("b=B [tags: bass]");
+    expect(catalogLines[catalogLines.length - 1]).toContain(
+      "square_lead=Square Lead [tags: lead]; triangle_bass=Triangle Bass [tags: bass]; noise_perc=Noise Percussion [tags: percussion]",
+    );
+
+    const manyLine = catalogLines[4];
+    expect(manyLine).toContain("default=p100 | presets=p000=Preset 0 [tags: lead,warm]; p001=Preset 1;");
+    expect(manyLine).toContain("p319=Preset 319");
+    expect(manyLine.split("presets=")[1].split("; ")).toHaveLength(320);
+
+    expect(text).not.toContain("manual_only");
+    expect(text).not.toContain("SECRET_LICENSE_NAME");
+    expect(text).not.toContain("license.example");
+    expect(text).not.toContain("SECRET_ATTRIBUTION");
+    expect(text).not.toContain("SECRET_PATH");
+    expect(text).not.toContain("SECRET_DESCRIPTION");
+    expect(text).not.toContain("not_allowed");
+    expect(text).not.toContain("program");
+    expect(text).not.toContain("bank");
+    expect(text).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(text).not.toContain("apiKey");
+    expect(text).not.toContain("Authorization");
+    expect(text).not.toContain("Bearer");
+    expect(text).not.toContain("baseUrl");
+    expectSchemaValid(exampleFrom(text));
+  });
+
+  it("falls back to shortlist/builtin-only copy when allSources has no usable sources", () => {
+    const builtin = sourceSummary(
+      "synth_8bit",
+      [{ id: "square_lead", name: "Square Lead", tags: ["lead"] }],
+      { name: "Built-in 8-bit Synth", builtin: true, default_preset: "square_lead" },
+    );
+    const noPresets = sourceSummary("empty", []);
+    const manual = sourceSummary("manual_only", [{ id: "m", name: "M", tags: [] }], {
+      default_preset: "m",
+    });
+    const cases = [
+      {
+        availableSources: [],
+        reason: "no local source summaries are available",
+      },
+      {
+        availableSources: [builtin],
+        reason: "no local source summaries are available",
+      },
+      {
+        availableSources: [builtin, noPresets],
+        reason: "no local source has usable preset summaries",
+      },
+    ];
+    for (const { availableSources, reason } of cases) {
+      const text = buildPrompt({ ...brief, instruments: "piano" }, [manual], {
+        allSources: true,
+        availableSources,
+        preferences: { instruments: ["piano"], styles: [], moods: [], timbres: [] },
+      });
+      expect(text).toContain("## Sound source catalog (filtered shortlist)");
+      expect(text).not.toContain("## Sound source catalog (all installed local sources and presets)");
+      expect(text).toContain(
+        "This catalog is a filtered shortlist for the current request, not the full list of installed sound sources or presets.",
+      );
+      expect(text).not.toContain("complete list of every installed non-built-in sound source");
+      expect(text).not.toContain(
+        "No source count limit, preset count limit, or keyword filtering is applied.",
+      );
+      expect(text).not.toContain(
+        "You may freely choose any listed (source_id, preset) pair for instrument_ref",
+      );
+      expect(text).not.toContain(
+        "The listed non-built-in sources are not filtered or ranked by manual selection or music preferences",
+      );
+      expect(text).not.toContain("synth_8bit is always listed last and remains the fallback");
+      expect(text).toContain(
+        `No non-built-in candidate is available for this request because ${reason}`,
+      );
+      expect(text).not.toContain("manual_only");
+      const catalogLines = text.split("\n").filter((line) => line.startsWith("- id="));
+      expect(catalogLines).toHaveLength(1);
+      expect(catalogLines[0]).toContain("id=synth_8bit");
+    }
+  });
+
+  it("keeps the filtered shortlist and preset tags when allSources is false", () => {
+    const src = sourceSummary(
+      "short",
+      [
+        { id: "flute", name: "Flute", tags: ["lead", "warm"] },
+        { id: "brass", name: "Brass", tags: [] },
+      ],
+      { default_preset: "flute" },
+    );
+    const text = buildPrompt(
+      { ...brief, instruments: "flute" },
+      [],
+      {
+        allSources: false,
+        preferences: { instruments: ["flute"], styles: [], moods: [], timbres: [] },
+        availableSources: [src],
+      },
+    );
+    expect(text).toContain("## Sound source catalog (filtered shortlist)");
+    expect(text).not.toContain("## Sound source catalog (all installed local sources and presets)");
+    expect(text).toContain(
+      "filtered shortlist for the current request, not the full list of installed sound sources or presets",
+    );
+    expect(text).toContain("up to 3 candidates");
+    expect(text).toContain("flute=Flute [tags: lead,warm]");
+    expect(text).toContain("square_lead=Square Lead [tags: lead]");
+  });
+
+  it("exports the 12000-character threshold and isLargePrompt boundaries", () => {
+    expect(LARGE_PROMPT_CHAR_THRESHOLD).toBe(12000);
+    expect(isLargePrompt("")).toBe(false);
+    expect(isLargePrompt("x".repeat(12000))).toBe(false);
+    expect(isLargePrompt("x".repeat(12001))).toBe(true);
+    expect(isLargePrompt("😀".repeat(6000))).toBe(false);
+    expect(isLargePrompt("😀".repeat(6000) + "x")).toBe(true);
+  });
+
+  it("flags a 300+ preset full catalog prompt as large but not small or built-in prompts", () => {
+    const presets = Array.from({ length: 320 }, (_, index) => ({
+      id: `p${String(index).padStart(3, "0")}`,
+      name: `Preset ${index}`,
+      tags: index % 2 === 0 ? ["lead", "warm"] : [],
+    }));
+    const many = sourceSummary("many", presets, { default_preset: "p000" });
+    const fullText = buildPrompt(brief, [], { allSources: true, availableSources: [many] });
+    expect(fullText.length).toBeGreaterThan(LARGE_PROMPT_CHAR_THRESHOLD);
+    expect(isLargePrompt(fullText)).toBe(true);
+
+    const small = sourceSummary("small", [{ id: "a", name: "A", tags: ["lead"] }], {
+      default_preset: "a",
+    });
+    const smallText = buildPrompt(brief, [], { allSources: true, availableSources: [small] });
+    expect(isLargePrompt(smallText)).toBe(false);
+    expect(isLargePrompt(buildPrompt(brief))).toBe(false);
+
+    const longShortlist = buildPrompt({ ...brief, description: "x".repeat(13000) }, [small]);
+    expect(isLargePrompt(longShortlist)).toBe(true);
   });
 });
