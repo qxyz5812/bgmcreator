@@ -1,5 +1,12 @@
+import { translate } from "../i18n";
 import type { SoundSourcePresetSummary, SoundSourceSummary } from "../tauri";
 import type { AiBrief } from "./prompt";
+import {
+  AI_CREATE_PREFERENCE_GROUPS,
+  EMPTY_AI_CREATE_PREFERENCES,
+  normalizeAiCreatePreferences,
+  type AiCreatePreferences,
+} from "./preferences";
 
 /** Built-in source (sound-source.md §8.2); always listed last and never filtered. */
 export const BUILTIN_SOURCE: SoundSourceSummary = {
@@ -41,6 +48,7 @@ export const SYNONYM_GROUPS: readonly (readonly string[])[] = [
   ["trumpet", "小号"],
   ["violin", "小提琴"],
   ["cello", "大提琴"],
+  ["harp", "竖琴", "豎琴"],
 ];
 
 const synonymLookup = new Map<string, string[]>();
@@ -176,7 +184,20 @@ function presetKeywords(preset: SoundSourcePresetSummary): string[] {
     const normalized = tag.trim().toLowerCase();
     if (normalized !== "") keywords.add(normalized);
   }
-  return [...keywords];
+  return [...keywords].sort(compareText);
+}
+
+function sourceScore(source: NormalizedSource, instrumentText: string): number {
+  const keywords = new Set(presetKeywords(source));
+  for (const preset of source.presets) {
+    for (const keyword of presetKeywords(preset)) keywords.add(keyword);
+  }
+  const concepts = new Set<string>();
+  for (const keyword of keywords) {
+    if (!keywordMatches(keyword, instrumentText)) continue;
+    concepts.add(synonymLookup.get(keyword)?.[0] ?? keyword);
+  }
+  return concepts.size;
 }
 
 function presetScore(preset: SoundSourcePresetSummary, briefText: string): number {
@@ -242,31 +263,114 @@ function formatSourceLine(entry: SelectedPresets): string {
   return `- id=${entry.source.id} | name=${entry.source.name} | type=${entry.source.type} | tags=${tags} | default=${defaultText} | presets=${presets}`;
 }
 
+export const MAX_AUTO_SOURCES = 3;
+
 export type SourceCatalog = {
-  /** One line per listed source: selected sources (id ascending), then synth_8bit. */
+  /** One line per listed source: selected/matched sources, then synth_8bit. */
   lines: string[];
-  /** True when at least one non-built-in selected source was included. */
+  /** True when at least one non-built-in source was included. */
   hasSelectedSources: boolean;
+  selectionMode: "manual" | "automatic" | "builtin-only";
+  fallbackReason?: "no-instrument-preference" | "no-local-sources" | "no-usable-presets" | "no-keyword-match";
+};
+
+export type SourceCatalogOptions = {
+  preferences?: AiCreatePreferences;
+  availableSources?: readonly SoundSourceSummary[];
 };
 
 const BRIEF_MATCH_FIELDS = ["scene", "style", "mood", "instruments", "description"] as const;
+const PREFERENCE_GROUP_ORDER = ["instruments", "styles", "moods", "timbres"] as const;
 
-function briefTextFor(brief: Partial<AiBrief>): string {
-  return BRIEF_MATCH_FIELDS.map((field) => text(brief[field])).join("\n").toLowerCase();
+type PreferenceGroup = (typeof PREFERENCE_GROUP_ORDER)[number];
+
+function selectedPreferenceTerms(
+  preferences: AiCreatePreferences,
+  group: PreferenceGroup,
+): string[] {
+  const selected = new Set(preferences[group]);
+  return AI_CREATE_PREFERENCE_GROUPS[group].options
+    .filter((option) => selected.has(option.id))
+    .flatMap((option) => [
+      option.id,
+      translate("en", option.labelKey),
+      translate("zh-Hans", option.labelKey),
+      translate("zh-Hant", option.labelKey),
+    ]);
+}
+
+function instrumentMatchText(
+  brief: Partial<AiBrief>,
+  preferences: AiCreatePreferences,
+): string {
+  return [
+    text(brief.instruments).trim(),
+    ...selectedPreferenceTerms(preferences, "instruments"),
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .toLowerCase();
+}
+
+function catalogMatchText(brief: Partial<AiBrief>, preferences: AiCreatePreferences): string {
+  return [
+    ...BRIEF_MATCH_FIELDS.map((field) => text(brief[field])),
+    ...PREFERENCE_GROUP_ORDER.flatMap((group) => selectedPreferenceTerms(preferences, group)),
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .toLowerCase();
 }
 
 /**
  * Deterministic filtered catalog for the AI Create prompt (ai-assistance.md §2.5).
- * Selected sources are budgeted per source; synth_8bit is always listed last.
+ * Manual choices suppress automatic matching; synth_8bit is always listed last.
  */
 export function buildSourceCatalog(
   brief: Partial<AiBrief>,
   selectedSources: readonly SoundSourceSummary[] = [],
+  options: SourceCatalogOptions = {},
 ): SourceCatalog {
-  const briefText = briefTextFor(brief);
+  const preferences = normalizeAiCreatePreferences(options.preferences ?? EMPTY_AI_CREATE_PREFERENCES);
+  const catalogText = catalogMatchText(brief, preferences);
   const chosenSources = selectableSoundSources(selectedSources);
-  const entries: SelectedPresets[] = chosenSources.map((raw) =>
-    selectSourcePresets(normalizeSource(raw), briefText),
+  let selectedForCatalog = chosenSources;
+  let selectionMode: SourceCatalog["selectionMode"] = chosenSources.length > 0 ? "manual" : "builtin-only";
+  let fallbackReason: SourceCatalog["fallbackReason"];
+
+  if (chosenSources.length === 0) {
+    const instrumentText = instrumentMatchText(brief, preferences);
+    if (instrumentText === "") {
+      fallbackReason = "no-instrument-preference";
+    } else {
+      const available = selectableSoundSources(options.availableSources ?? []);
+      if (available.length === 0) {
+        fallbackReason = "no-local-sources";
+      } else {
+        const candidates = available
+          .map((raw) => ({ raw, normalized: normalizeSource(raw) }))
+          .filter((candidate) => candidate.normalized.presets.length > 0)
+          .map((candidate) => ({ ...candidate, score: sourceScore(candidate.normalized, instrumentText) }))
+          .filter((candidate) => candidate.score > 0)
+          .sort(
+            (a, b) =>
+              b.score - a.score || compareText(a.normalized.id, b.normalized.id),
+          )
+          .slice(0, MAX_AUTO_SOURCES);
+        if (candidates.length > 0) {
+          selectedForCatalog = candidates.map((candidate) => candidate.raw);
+          selectionMode = "automatic";
+        } else {
+          fallbackReason = available.some((source) => normalizeSource(source).presets.length > 0)
+            ? "no-keyword-match"
+            : "no-usable-presets";
+        }
+      }
+    }
+  }
+
+  const entries: SelectedPresets[] = selectedForCatalog.map((raw) =>
+    selectSourcePresets(normalizeSource(raw), catalogText),
   );
 
   const builtin = normalizeSource(BUILTIN_SOURCE);
@@ -282,6 +386,8 @@ export function buildSourceCatalog(
 
   return {
     lines: entries.map(formatSourceLine),
-    hasSelectedSources: chosenSources.length > 0,
+    hasSelectedSources: selectedForCatalog.length > 0,
+    selectionMode,
+    ...(fallbackReason ? { fallbackReason } : {}),
   };
 }

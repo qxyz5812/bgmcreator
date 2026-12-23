@@ -1,5 +1,13 @@
 import type { SoundSourceSummary } from "../tauri";
-import { buildSourceCatalog } from "./sourceCatalog";
+import {
+  EMPTY_AI_CREATE_PREFERENCES,
+  normalizeAiCreatePreferences,
+} from "./preferences";
+import { buildSourceCatalog, type SourceCatalogOptions } from "./sourceCatalog";
+
+export type { AiCreatePreferences } from "./preferences";
+
+export type AiCreatePromptOptions = SourceCatalogOptions;
 
 export type AiBrief = {
   scene: string;
@@ -39,6 +47,7 @@ function textOr(value: string, fallback: string): string {
 export function buildPrompt(
   brief: AiBrief,
   selectedSources: readonly SoundSourceSummary[] = [],
+  options: AiCreatePromptOptions = {},
 ): string {
   const bars = Math.round(clamp(brief.bars, 1, 64, DEFAULT_BRIEF.bars));
   const tempo = clamp(brief.tempo, 20, 400, DEFAULT_BRIEF.tempo);
@@ -48,10 +57,37 @@ export function buildPrompt(
     ? `loop: use { "start_tick": 0, "end_tick": ${lengthTicks} } (full-song loop)`
     : "loop: omit the loop field (linear playback)";
   const exampleLoop = brief.loop ? `  "loop": { "start_tick": 0, "end_tick": 3840 },\n` : "";
-  const catalog = buildSourceCatalog(brief, selectedSources);
-  const preferredNote = catalog.hasSelectedSources
-    ? "- The listed sources other than synth_8bit are the user's preferred sources: consider and prefer them when they fit, but you do not have to use all of them, or any of them."
-    : "- No optional sound sources are selected for this request: only the built-in synth_8bit source is provided, so use only its listed presets.";
+  const preferences = normalizeAiCreatePreferences(
+    options.preferences ?? EMPTY_AI_CREATE_PREFERENCES,
+  );
+  const catalog = buildSourceCatalog(brief, selectedSources, {
+    preferences,
+    availableSources: options.availableSources,
+  });
+  const preferenceLines = (["instruments", "styles", "moods", "timbres"] as const)
+    .map((group) => {
+      const label = {
+        instruments: "Instruments",
+        styles: "Styles",
+        moods: "Moods",
+        timbres: "Timbres",
+      }[group];
+      const values = preferences[group].join(", ") || "(not specified)";
+      return `- ${label}: ${values}`;
+    })
+    .join("\n");
+  const fallbackExplanation = {
+    "no-instrument-preference": "no instrument preference was provided",
+    "no-local-sources": "no local source summaries are available",
+    "no-usable-presets": "no local source has usable preset summaries",
+    "no-keyword-match": "no source or preset keyword concept matched the instrument preferences",
+  }[catalog.fallbackReason ?? "no-keyword-match"];
+  const preferredNote =
+    catalog.selectionMode === "manual"
+      ? "- The listed sources other than synth_8bit are the user's manually selected preferred sources: consider and prefer them when they fit, but you do not have to use all of them, or any of them. No other local source is included."
+      : catalog.selectionMode === "automatic"
+        ? "- The listed non-built-in sources are deterministic matches of the instrument preferences against source/preset ids, names and tags, selected as up to 3 candidates. If a listed non-built-in preset fits, prefer it over synth_8bit; you do not have to use all candidates or force an unsuitable preset. No other local source is included."
+        : `- No non-built-in candidate is available for this request because ${fallbackExplanation}; use only the listed built-in synth_8bit presets.`;
 
   return `You are a game BGM composer/arranger and also a strict JSON generator.
 
@@ -88,13 +124,6 @@ Task: Using the creative brief below, generate a Music Project JSON that can be 
 - sections[].intensity, if output, must be { "points": [{ "tick": 0, "value": 0.35 }, { "tick": 1920, "value": 0.55 }] }: at least 2 points, ticks ascending, points inside the section, values 0–1; omit this field if unsure, and never encode intensity as a number (e.g. 0.35).
 - harmony is optional, shape {chords: [{id, symbol, start_tick, duration_ticks}], progressions?: [{id, name, chord_ids}]}; chords must not exceed length_ticks, and all ids must be unique.
 
-## Sound source catalog (filtered shortlist)
-This catalog is a filtered shortlist for the current brief, not the full list of installed sound sources or presets.
-- Use only the listed (source_id, preset) pairs for instrument_ref; never invent a source_id or preset that is not listed.
-${preferredNote}
-- synth_8bit is always available as a fallback: when no other entry fits, use a preset from the synth_8bit catalog line.
-${catalog.lines.join("\n")}
-
 ## Composition guidance
 - Plan sections first: intro / theme / loop / transition / outro, and note the bar range of each section.
 - Choose key and chord progression; develop melodies from motifs instead of piling up notes beat by beat.
@@ -114,6 +143,17 @@ ${catalog.lines.join("\n")}
 - ${loopLine}
 - Preferred instruments: ${textOr(brief.instruments, "(not specified)")}
 - Additional description: ${textOr(brief.description, "(not specified)")}
+
+## Music preferences
+Treat these as soft creative guidance only; do not add preference fields to the project JSON.
+${preferenceLines}
+
+## Sound source catalog (filtered shortlist)
+This catalog is a filtered shortlist for the current request, not the full list of installed sound sources or presets.
+- Use only the listed (source_id, preset) pairs for instrument_ref; never invent a source_id or preset that is not listed.
+${preferredNote}
+- synth_8bit is always available as a fallback: when no other entry fits, use a preset from the synth_8bit catalog line.
+${catalog.lines.join("\n")}
 
 ## Example (2 bars, 2 tracks, 4/4, C major; structure illustration only, generate for the brief)
 {

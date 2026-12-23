@@ -11,6 +11,7 @@ import {
   type LanguageStorage,
   type TranslationKey,
 } from "./i18n";
+import { AI_CREATE_PREFERENCE_GROUPS } from "./ai/preferences";
 
 function memoryStorage(initial?: Record<string, string>): LanguageStorage & {
   data: Map<string, string>;
@@ -287,19 +288,86 @@ describe("translate", () => {
     expect(translate("en", "preferredSoundSources")).toBe("Preferred sound sources");
     expect(translate("zh-Hans", "preferredSoundSources")).toBe("优先音源");
     expect(translate("zh-Hant", "preferredSoundSources")).toBe("優先音源");
-    expect(translate("en", "preferredSoundSourcesNote")).toContain("does not need to use all");
-    expect(translate("zh-Hans", "preferredSoundSourcesNote")).toBe(
-      "勾选的音源会被优先考虑，AI 不必全部使用。",
-    );
-    expect(translate("zh-Hant", "preferredSoundSourcesNote")).toBe(
-      "勾選的音源會被優先考慮，AI 不必全部使用。",
-    );
+    expect(translate("en", "preferredSoundSourcesNote")).toContain("up to 3 local sources");
+    expect(translate("zh-Hans", "preferredSoundSourcesNote")).toContain("最多纳入 3 个本地音源");
+    expect(translate("zh-Hant", "preferredSoundSourcesNote")).toContain("最多納入 3 個本機音源");
     expect(translate("en", "noOptionalSoundSources")).toContain("only the built-in synth");
     expect(translate("zh-Hans", "noOptionalSoundSources")).toBe("未找到已导入的音源；仅提供内置音源。");
     expect(translate("zh-Hant", "noOptionalSoundSources")).toBe("找不到已匯入的音源；僅提供內建音源。");
     expect(translate("en", "soundSourcesLoading")).toBe("Loading sound sources…");
     expect(translate("zh-Hans", "soundSourcesLoading")).toBe("正在加载音源…");
     expect(translate("zh-Hant", "soundSourcesLoading")).toBe("正在載入音源…");
+  });
+
+  it("matches all fixed AI Create preference IDs and labels in the contract", () => {
+    const expected = {
+      instruments: [
+        ["piano", "Piano", "钢琴", "鋼琴"],
+        ["strings", "Strings", "弦乐", "弦樂"],
+        ["flute", "Flute", "长笛", "長笛"],
+        ["guitar", "Guitar", "吉他", "吉他"],
+        ["bass", "Bass", "贝斯", "貝斯"],
+        ["drums", "Drums / percussion", "鼓组 / 打击乐", "鼓組 / 打擊樂"],
+        ["synth", "Synth", "合成器", "合成器"],
+        ["brass", "Brass", "铜管", "銅管"],
+        ["trumpet", "Trumpet", "小号", "小號"],
+        ["violin", "Violin", "小提琴", "小提琴"],
+        ["cello", "Cello", "大提琴", "大提琴"],
+        ["harp", "Harp", "竖琴", "豎琴"],
+      ],
+      styles: [
+        ["chiptune", "Chiptune / 8-bit", "芯片音乐 / 8-bit", "晶片音樂 / 8-bit"],
+        ["jrpg", "JRPG", "日式 RPG", "日式 RPG"],
+        ["orchestral", "Orchestral", "管弦乐", "管弦樂"],
+        ["fantasy", "Fantasy", "奇幻", "奇幻"],
+        ["ambient", "Ambient", "氛围", "氛圍"],
+        ["jazz", "Jazz", "爵士", "爵士"],
+        ["cinematic", "Cinematic", "电影感", "電影感"],
+        ["electronic", "Electronic", "电子", "電子"],
+      ],
+      moods: [
+        ["calm", "Calm", "平静", "平靜"],
+        ["gentle", "Gentle", "温柔", "溫柔"],
+        ["cheerful", "Cheerful", "欢快", "歡快"],
+        ["tense", "Tense", "紧张", "緊張"],
+        ["sad", "Sad", "悲伤", "悲傷"],
+        ["mysterious", "Mysterious", "神秘", "神秘"],
+        ["heroic", "Heroic", "英雄感", "英雄感"],
+        ["dreamy", "Dreamy", "梦幻", "夢幻"],
+      ],
+      timbres: [
+        ["warm", "Warm", "温暖", "溫暖"],
+        ["bright", "Bright", "明亮", "明亮"],
+        ["soft", "Soft", "柔和", "柔和"],
+        ["dark", "Dark", "暗沉", "暗沉"],
+        ["aggressive", "Aggressive", "凌厉", "凌厲"],
+        ["lo-fi", "Lo-fi", "低保真", "低保真"],
+        ["airy", "Airy", "空灵", "空靈"],
+        ["metallic", "Metallic", "金属感", "金屬感"],
+      ],
+    } as const;
+    const groupLabels = {
+      instruments: ["Instruments", "乐器", "樂器"],
+      styles: ["Styles", "风格", "風格"],
+      moods: ["Moods", "情绪", "情緒"],
+      timbres: ["Timbres", "音色", "音色"],
+    } as const;
+    const languages = ["en", "zh-Hans", "zh-Hant"] as const;
+
+    expect(translate("en", "musicPreferences")).toBe("Music preferences");
+    expect(translate("zh-Hans", "musicPreferences")).toBe("音乐偏好");
+    expect(translate("zh-Hant", "musicPreferences")).toBe("音樂偏好");
+    for (const group of Object.keys(expected) as (keyof typeof expected)[]) {
+      expect(translate("en", AI_CREATE_PREFERENCE_GROUPS[group].labelKey)).toBe(groupLabels[group][0]);
+      expect(translate("zh-Hans", AI_CREATE_PREFERENCE_GROUPS[group].labelKey)).toBe(groupLabels[group][1]);
+      expect(translate("zh-Hant", AI_CREATE_PREFERENCE_GROUPS[group].labelKey)).toBe(groupLabels[group][2]);
+      const actual = AI_CREATE_PREFERENCE_GROUPS[group].options.map((option) => [
+        option.id,
+        ...languages.map((language) => translate(language, option.labelKey)),
+      ]);
+      expect(actual).toEqual(expected[group]);
+    }
+    expect(Object.values(expected).flat()).toHaveLength(36);
   });
 
   it("uses the product subtitle and accurate add-bar copy in all languages", () => {

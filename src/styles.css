@@ -538,6 +538,45 @@ select {
   align-self: start;
 }
 
+.ai-preferences {
+  margin: 0 0 16px;
+}
+
+.ai-preferences h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.ai-preference-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+
+.ai-preference-groups fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid #2f3d4e;
+  border-radius: 6px;
+}
+
+.ai-preference-groups legend {
+  padding: 0 4px;
+  color: #8b98a9;
+  font-size: 13px;
+}
+
+.ai-preference-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 4px 10px;
+}
+
+.ai-preference-options .ai-checkbox {
+  align-self: start;
+}
+
 .ai-source-tags {
   margin-left: 6px;
   color: #8b98a9;
@@ -946,7 +985,8 @@ select {
 }
 
 @media (max-width: 760px) {
-  .ai-form {
+  .ai-form,
+  .ai-preference-groups {
     grid-template-columns: 1fr;
   }
 }

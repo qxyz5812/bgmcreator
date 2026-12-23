@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { SoundSourcePresetSummary, SoundSourceSummary } from "../tauri";
-import { buildPrompt } from "./prompt";
+import { buildPrompt, type AiCreatePreferences } from "./prompt";
 import {
   BUILTIN_SOURCE,
   FALLBACK_EXTRA_PRESETS,
+  MAX_AUTO_SOURCES,
   MAX_PRESETS_PER_SOURCE,
   buildSourceCatalog,
   retainSelectedSourceIds,
@@ -50,9 +51,23 @@ const brief = {
   scene: "",
   style: "",
   mood: "",
+  bars: 8,
+  loop: true,
+  tempo: 96,
   instruments: "长笛、钢琴",
   description: "",
 };
+
+const emptyPreferences: AiCreatePreferences = {
+  instruments: [],
+  styles: [],
+  moods: [],
+  timbres: [],
+};
+
+function preferences(value: Partial<AiCreatePreferences>): AiCreatePreferences {
+  return { ...emptyPreferences, ...value };
+}
 
 const BUILTIN_LINE =
   "- id=synth_8bit | name=Built-in 8-bit Synth | type=synth | tags=8-bit,chiptune,synth,retro,electronic | default=square_lead | presets=square_lead=Square Lead; triangle_bass=Triangle Bass; noise_perc=Noise Percussion";
@@ -512,5 +527,375 @@ describe("sourceCatalog", () => {
     expect(output).toContain("filtered shortlist");
     expect(output).toContain("only the listed (source_id, preset) pairs");
     expect(output).toContain("never invent");
+  });
+
+  it("automatically selects matches from either instrument preference input", () => {
+    const flute = source("flute_source", [preset("flute", "Flute")]);
+    const byGroup = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      { preferences: preferences({ instruments: ["flute"] }), availableSources: [flute] },
+    );
+    const byBrief = buildSourceCatalog(
+      { ...brief, instruments: "Flute" },
+      [],
+      { preferences: emptyPreferences, availableSources: [flute] },
+    );
+    expect(byGroup.selectionMode).toBe("automatic");
+    expect(byBrief.selectionMode).toBe("automatic");
+    expect(byGroup.lines[0]).toContain("id=flute_source");
+    expect(byBrief.lines[0]).toContain("id=flute_source");
+  });
+
+  it("does not run auto matching for non-instrument brief fields or preference groups", () => {
+    const piano = source("piano_source", [preset("piano", "Piano")]);
+    const nonInstrumentInputs = [
+      { style: "piano" },
+      { mood: "piano" },
+      { scene: "piano" },
+      { description: "piano" },
+      { preferences: preferences({ styles: ["jrpg"] }) },
+      { preferences: preferences({ moods: ["calm"] }) },
+      { preferences: preferences({ timbres: ["warm"] }) },
+    ];
+    for (const input of nonInstrumentInputs) {
+      const catalog = buildSourceCatalog(
+        { ...brief, instruments: "", ...input },
+        [],
+        { preferences: input.preferences ?? emptyPreferences, availableSources: [piano] },
+      );
+      expect(catalog.selectionMode).toBe("builtin-only");
+      expect(catalog.lines).toEqual([BUILTIN_LINE]);
+    }
+
+    const ignoredMetadata = {
+      ...source("neutral_source", [preset("generic", "Generic")], {
+        name: "Neutral Source",
+        type: "piano",
+        default_preset: "piano",
+      }),
+      description: "piano",
+      path: "piano",
+      presets: [{ id: "generic", name: "Generic", tags: [], program: 73, bank: 1 }],
+    } as unknown as SoundSourceSummary;
+    const ignoredCatalog = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      {
+        preferences: preferences({ instruments: ["piano"] }),
+        availableSources: [ignoredMetadata],
+      },
+    );
+    expect(ignoredCatalog.selectionMode).toBe("builtin-only");
+  });
+
+  it("uses Styles, Moods and Timbres to match presets without triggering auto sources", () => {
+    const emptyBrief = { ...brief, scene: "", style: "", mood: "", instruments: "", description: "" };
+    const cases = [
+      { group: "styles", id: "orchestral", keyword: "orchestral" },
+      { group: "moods", id: "calm", keyword: "calm" },
+      { group: "timbres", id: "warm", keyword: "warm" },
+    ] as const;
+
+    for (const { group, id, keyword } of cases) {
+      const fallbackPresets = Array.from({ length: 5 }, (_, index) =>
+        preset(`fallback_${index}`, `Fallback ${index}`),
+      );
+      const target = preset("zz_target", "Target preset", [keyword]);
+      const available = source(
+        `source_${id}`,
+        [preset("default", "Default"), ...fallbackPresets, target],
+        { name: "Neutral source", default_preset: "default" },
+      );
+      const noPreferenceCatalog = buildSourceCatalog(emptyBrief, [available], {
+        preferences: emptyPreferences,
+        availableSources: [available],
+      });
+      expect(noPreferenceCatalog.lines[0]).toContain(
+        "presets=default=Default; fallback_0=Fallback 0; fallback_1=Fallback 1; fallback_2=Fallback 2; fallback_3=Fallback 3",
+      );
+      expect(noPreferenceCatalog.lines[0]).not.toContain("zz_target=Target preset");
+
+      const selectedPreference = preferences({ [group]: [id] });
+      const manualCatalog = buildSourceCatalog(emptyBrief, [available], {
+        preferences: selectedPreference,
+        availableSources: [available],
+      });
+      expect(manualCatalog.lines[0]).toContain("presets=default=Default; zz_target=Target preset");
+
+      const promptWithoutPreference = buildPrompt(emptyBrief, [available], {
+        preferences: emptyPreferences,
+        availableSources: [available],
+      });
+      const promptWithPreference = buildPrompt(emptyBrief, [available], {
+        preferences: selectedPreference,
+        availableSources: [available],
+      });
+      expect(promptWithoutPreference).not.toContain("zz_target=Target preset");
+      expect(promptWithPreference).toContain("zz_target=Target preset");
+
+      const automaticCatalog = buildSourceCatalog(emptyBrief, [], {
+        preferences: selectedPreference,
+        availableSources: [available],
+      });
+      expect(automaticCatalog.selectionMode).toBe("builtin-only");
+      expect(automaticCatalog.lines).toEqual([BUILTIN_LINE]);
+    }
+  });
+
+  it("manual selections suppress all automatic candidates and have no source-count cap", () => {
+    const manual = Array.from({ length: 4 }, (_, index) =>
+      source(`manual_${index}`, [preset("generic", "Generic")]),
+    );
+    const automatic = source("piano_auto", [preset("piano", "Piano")]);
+    const catalog = buildSourceCatalog(
+      { ...brief, instruments: "piano" },
+      manual,
+      { preferences: preferences({ instruments: ["piano"] }), availableSources: [automatic] },
+    );
+    expect(catalog.selectionMode).toBe("manual");
+    expect(catalog.lines.map((line) => line.match(/id=([^ ]+)/)?.[1])).toEqual([
+      "manual_0",
+      "manual_1",
+      "manual_2",
+      "manual_3",
+      "synth_8bit",
+    ]);
+    expect(catalog.lines.join("\n")).not.toContain("piano_auto");
+  });
+
+  it("matches empty-tag import summaries using preset names and ids", () => {
+    const imports = [
+      source("sf2_flute", [preset("flute", "Flute")], { tags: [], type: "sf2" }),
+      source("sf2_grand", [preset("grand_piano", "Grand Piano")], { tags: [], type: "sf2" }),
+      source("sf2_real", [preset("GrandPiano", "Grand Piano")], { tags: [], type: "sf2" }),
+      source("sfz_real", [preset("Flute", "Flute")], { tags: [], type: "sfz" }),
+      source("Flute", [preset("default", "Flute")], {
+        name: "Flute",
+        tags: [],
+        type: "wav-folder",
+        default_preset: "default",
+      }),
+    ];
+    const byFlute = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      { preferences: preferences({ instruments: ["flute"] }), availableSources: imports },
+    );
+    const byPiano = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      { preferences: preferences({ instruments: ["piano"] }), availableSources: imports },
+    );
+    expect(byFlute.lines.map((line) => line.match(/id=([^ ]+)/)?.[1])).toEqual([
+      "Flute",
+      "sf2_flute",
+      "sfz_real",
+      "synth_8bit",
+    ]);
+    expect(byPiano.lines.map((line) => line.match(/id=([^ ]+)/)?.[1])).toEqual([
+      "sf2_grand",
+      "sf2_real",
+      "synth_8bit",
+    ]);
+  });
+
+  it("matches harp synonyms and deduplicates repeated concepts across a source", () => {
+    const harp = source("harp_source", [preset("harp", "Harp")]);
+    for (const label of ["harp", "竖琴", "豎琴"]) {
+      const catalog = buildSourceCatalog(
+        { ...brief, instruments: label },
+        [],
+        { preferences: emptyPreferences, availableSources: [harp] },
+      );
+      expect(catalog.lines[0]).toContain("id=harp_source");
+    }
+
+    const duplicate = source(
+      "a_duplicate",
+      [preset("flute", "Flute", ["长笛"]), preset("solo_flute", "Solo Flute", ["flute"])],
+      { name: "Neutral Library A", tags: ["flute", "长笛"] },
+    );
+    const combined = source("z_multi", [preset("flute_piano", "Neutral Combo")], {
+      name: "Neutral Library B",
+    });
+    const ranked = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      {
+        preferences: preferences({ instruments: ["flute", "piano"] }),
+        availableSources: [duplicate, combined],
+      },
+    );
+    expect(ranked.lines.map((line) => line.match(/id=([^ ]+)/)?.[1])).toEqual([
+      "z_multi",
+      "a_duplicate",
+      "synth_8bit",
+    ]);
+  });
+
+  it("scores source-level id/name/tags and sorts ties by ASCII id, independent of input order", () => {
+    const sourceOnly = source("a_piano_library", [preset("generic", "Generic")], {
+      name: "Neutral Library",
+    });
+    const tieZ = source("z_flute_library", [preset("generic", "Generic")]);
+    const tieB = source("b_flute_library", [preset("generic", "Generic")]);
+    const first = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      {
+        preferences: preferences({ instruments: ["piano", "flute"] }),
+        availableSources: [tieZ, sourceOnly, tieB],
+      },
+    );
+    const reversed = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      {
+        preferences: preferences({ instruments: ["piano", "flute"] }),
+        availableSources: [tieB, tieZ, sourceOnly],
+      },
+    );
+    expect(first.lines).toEqual(reversed.lines);
+    expect(first.lines.map((line) => line.match(/id=([^ ]+)/)?.[1])).toEqual([
+      "a_piano_library",
+      "b_flute_library",
+      "z_flute_library",
+      "synth_8bit",
+    ]);
+  });
+
+  it("matches source-level name and tags independently of preset metadata", () => {
+    const sourceName = source("name_only", [preset("generic", "Generic")], {
+      name: "Piano Collection",
+    });
+    const sourceTag = source("tag_only", [preset("generic", "Generic")], {
+      tags: ["piano"],
+    });
+    for (const candidate of [sourceName, sourceTag]) {
+      const catalog = buildSourceCatalog(
+        { ...brief, instruments: "" },
+        [],
+        {
+          preferences: preferences({ instruments: ["piano"] }),
+          availableSources: [candidate],
+        },
+      );
+      expect(catalog.selectionMode).toBe("automatic");
+      expect(catalog.lines[0]).toContain(`id=${candidate.id}`);
+    }
+  });
+
+  it("caps automatic candidates at three by score then source id", () => {
+    const candidates = [
+      source("d_piano", [preset("piano", "Piano")]),
+      source("c_flute", [preset("flute", "Flute")]),
+      source("b_piano", [preset("piano", "Piano")]),
+      source("a_both", [preset("Flute_Piano", "Flute Piano")]),
+    ];
+    const catalog = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      {
+        preferences: preferences({ instruments: ["flute", "piano"] }),
+        availableSources: candidates,
+      },
+    );
+    expect(MAX_AUTO_SOURCES).toBe(3);
+    expect(catalog.lines.map((line) => line.match(/id=([^ ]+)/)?.[1])).toEqual([
+      "a_both",
+      "b_piano",
+      "c_flute",
+      "synth_8bit",
+    ]);
+  });
+
+  it("uses builtin only for absent query, no usable summaries, and zero matches", () => {
+    const piano = source("piano_source", [preset("piano", "Piano")]);
+    const noQuery = buildSourceCatalog({ ...brief, instruments: "" }, [], {
+      preferences: emptyPreferences,
+      availableSources: [piano],
+    });
+    const noSources = buildSourceCatalog({ ...brief, instruments: "piano" }, [], {
+      preferences: emptyPreferences,
+      availableSources: [],
+    });
+    const noPresets = buildSourceCatalog({ ...brief, instruments: "piano" }, [], {
+      preferences: emptyPreferences,
+      availableSources: [source("empty", [])],
+    });
+    const noMatch = buildSourceCatalog({ ...brief, instruments: "harp" }, [], {
+      preferences: emptyPreferences,
+      availableSources: [piano],
+    });
+    expect(noQuery.fallbackReason).toBe("no-instrument-preference");
+    expect(noSources.fallbackReason).toBe("no-local-sources");
+    expect(noPresets.fallbackReason).toBe("no-usable-presets");
+    expect(noMatch.fallbackReason).toBe("no-keyword-match");
+    for (const catalog of [noQuery, noSources, noPresets, noMatch]) {
+      expect(catalog.selectionMode).toBe("builtin-only");
+      expect(catalog.lines).toEqual([BUILTIN_LINE]);
+    }
+  });
+
+  it("does not filter automatic candidates by license or leak unselected metadata", () => {
+    const selected = source("unknown_license_piano", [preset("piano", "Piano")], {
+      tags: ["private-source-tag"],
+    });
+    const notAllowed = {
+      ...source("not_allowed_piano", [preset("piano_alt", "Piano")]),
+      commercial_use: "not_allowed",
+    };
+    const unselected = source("secret_unselected_source", [preset("secret_preset", "Secret Flute")], {
+      tags: ["secret-tag"],
+    });
+    const output = buildPrompt(
+      { ...brief, instruments: "" },
+      [],
+      {
+        preferences: preferences({ instruments: ["piano"] }),
+        availableSources: [selected, notAllowed, unselected],
+      },
+    );
+    expect(output).toContain("unknown_license_piano");
+    expect(output).toContain("not_allowed_piano");
+    expect(output).toContain("private-source-tag");
+    expect(output).not.toContain("secret_unselected_source");
+    expect(output).not.toContain("secret_preset");
+    expect(output).not.toContain("secret-tag");
+  });
+
+  it("is deterministic when preset, tag and summary fields are reordered", () => {
+    const first = source(
+      "candidate",
+      [preset("b_flute", "Flute", ["strings", "piano"]), preset("a_piano", "Piano", ["flute"])],
+      { name: "Piano Strings", tags: ["flute", "piano"] },
+    );
+    const reordered = {
+      presets: [
+        { tags: ["flute"], name: "Piano", id: "a_piano" },
+        { tags: ["piano", "strings"], name: "Flute", id: "b_flute" },
+      ],
+      tags: ["piano", "flute"],
+      type: "sf2",
+      id: "candidate",
+      name: "Piano Strings",
+    } as SoundSourceSummary;
+    const preferencesForMatch = preferences({ instruments: ["piano", "flute"] });
+    const before = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      { preferences: preferencesForMatch, availableSources: [first] },
+    );
+    const after = buildSourceCatalog(
+      { ...brief, instruments: "" },
+      [],
+      { preferences: preferencesForMatch, availableSources: [reordered] },
+    );
+    expect(before.lines.map((line) => line.match(/id=([^ ]+)/)?.[1])).toEqual(
+      after.lines.map((line) => line.match(/id=([^ ]+)/)?.[1]),
+    );
+    expect(before.lines[0].split("presets=")[1]).toBe("a_piano=Piano; b_flute=Flute");
+    expect(after.lines[0].split("presets=")[1]).toBe("a_piano=Piano; b_flute=Flute");
   });
 });

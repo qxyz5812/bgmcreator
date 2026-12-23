@@ -7,12 +7,23 @@ import {
   isTauri,
   listSoundSources,
   validateJson,
-  type SoundSourceSummary,
 } from "../tauri";
 import { parseAiProject } from "./parse";
 import { DEFAULT_BRIEF, buildPrompt, type AiBrief } from "./prompt";
+import {
+  AI_CREATE_PREFERENCE_GROUPS,
+  EMPTY_AI_CREATE_PREFERENCES,
+  type AiCreatePreferenceGroup,
+  type AiCreatePreferences,
+} from "./preferences";
 import { requestAiProject, type AiProviderSettings } from "./provider";
-import { retainSelectedSourceIds, selectableSoundSources } from "./sourceCatalog";
+import {
+  createSoundSourceRefreshSequence,
+  emptySoundSourceSnapshot,
+  requestSoundSourceRefresh,
+  updateSoundSourceSnapshotFromRefresh,
+  type SoundSourceSnapshot,
+} from "./sourceRefresh";
 
 type Props = {
   provider: AiProviderSettings;
@@ -34,22 +45,36 @@ export function AiCreatePanel({
 }: Props) {
   const { t } = useI18n();
   const [brief, setBrief] = useState<AiBrief>(DEFAULT_BRIEF);
+  const [preferences, setPreferences] = useState<AiCreatePreferences>(
+    () => EMPTY_AI_CREATE_PREFERENCES,
+  );
   const [paste, setPaste] = useState("");
   const [error, setError] = useState<UiMessage | null>(null);
   const [message, setMessage] = useState<UiMessage | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [sources, setSources] = useState<SoundSourceSummary[]>([]);
+  const [sourceSnapshot, setSourceSnapshot] = useState<SoundSourceSnapshot>(
+    emptySoundSourceSnapshot,
+  );
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
-  const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([]);
+  const sources = sourceSnapshot.sources;
+  const selectedSourceIds = sourceSnapshot.selectedSourceIds;
+  const sourceRefreshSequence = useRef(createSoundSourceRefreshSequence());
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const chosenSources = useMemo(
     () => sources.filter((source) => selectedSourceIds.includes(source.id)),
     [sources, selectedSourceIds],
   );
-  const prompt = useMemo(() => buildPrompt(brief, chosenSources), [brief, chosenSources]);
   const desktop = isTauri();
+  const prompt = useMemo(
+    () =>
+      buildPrompt(brief, chosenSources, {
+        preferences,
+        availableSources: desktop ? sources : [],
+      }),
+    [brief, chosenSources, desktop, preferences, sources],
+  );
   const providerReady =
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
 
@@ -60,27 +85,22 @@ export function AiCreatePanel({
   }, [copyFailed]);
 
   useEffect(() => {
-    if (!desktop || !active) return;
-    let cancelled = false;
+    const refresh = requestSoundSourceRefresh(desktop, active, listSoundSources);
+    if (!refresh) return;
+    const requestId = sourceRefreshSequence.current.begin();
     setSourcesLoading(true);
-    listSoundSources()
-      .then((list) => {
-        if (cancelled) return;
-        const available = selectableSoundSources(list.sources);
-        setSources(available);
-        setSelectedSourceIds((previous) => retainSelectedSourceIds(previous, available));
-        setSourcesLoading(false);
-        setSourcesLoaded(true);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setSources([]);
-        setSelectedSourceIds([]);
-        setSourcesLoading(false);
-        setSourcesLoaded(true);
-      });
+    void updateSoundSourceSnapshotFromRefresh(
+      refresh,
+      requestId,
+      sourceRefreshSequence.current,
+      setSourceSnapshot,
+    ).then((result) => {
+      if (result === "stale") return;
+      setSourcesLoading(false);
+      setSourcesLoaded(true);
+    });
     return () => {
-      cancelled = true;
+      sourceRefreshSequence.current.invalidate(requestId);
       setSourcesLoading(false);
       setSourcesLoaded(false);
     };
@@ -91,10 +111,25 @@ export function AiCreatePanel({
   }
 
   function toggleSource(id: string, checked: boolean) {
-    setSelectedSourceIds((previous) => {
-      if (checked) return previous.includes(id) ? previous : [...previous, id];
-      return previous.filter((item) => item !== id);
-    });
+    setSourceSnapshot((previous) => ({
+      ...previous,
+      selectedSourceIds: checked
+        ? previous.selectedSourceIds.includes(id)
+          ? previous.selectedSourceIds
+          : [...previous.selectedSourceIds, id]
+        : previous.selectedSourceIds.filter((item) => item !== id),
+    }));
+  }
+
+  function togglePreference(group: AiCreatePreferenceGroup, id: string, checked: boolean) {
+    setPreferences((previous) => ({
+      ...previous,
+      [group]: checked
+        ? previous[group].includes(id)
+          ? previous[group]
+          : [...previous[group], id]
+        : previous[group].filter((value) => value !== id),
+    }));
   }
 
   async function copyPrompt() {
@@ -260,6 +295,34 @@ export function AiCreatePanel({
           />
         </label>
       </div>
+
+      <section className="ai-preferences" aria-labelledby="ai-preferences-heading">
+        <h3 id="ai-preferences-heading">{t("musicPreferences")}</h3>
+        <div className="ai-preference-groups">
+          {(Object.keys(AI_CREATE_PREFERENCE_GROUPS) as AiCreatePreferenceGroup[]).map((group) => {
+            const definition = AI_CREATE_PREFERENCE_GROUPS[group];
+            return (
+              <fieldset key={group}>
+                <legend>{t(definition.labelKey)}</legend>
+                <div className="ai-preference-options">
+                  {definition.options.map((option) => (
+                    <label key={option.id} className="ai-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={preferences[group].includes(option.id)}
+                        onChange={(event) =>
+                          togglePreference(group, option.id, event.target.checked)
+                        }
+                      />
+                      {t(option.labelKey)}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            );
+          })}
+        </div>
+      </section>
 
       {desktop && (
         <fieldset className="ai-sources">
