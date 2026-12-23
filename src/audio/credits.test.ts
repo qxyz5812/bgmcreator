@@ -28,6 +28,7 @@ function summary(
     commercial_use: "allowed",
     tags: [],
     default_preset: "",
+    import_group: "",
     presets: [],
     ...overrides,
   };

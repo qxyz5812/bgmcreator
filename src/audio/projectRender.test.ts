@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { parseProject, type ProjectView, type Track } from "../project";
-import type { ProjectRenderResult, SoundSourceSummary } from "../tauri";
+import type { ProjectRenderResult } from "../tauri";
 
 const tauri = vi.hoisted(() => ({
   isTauri: vi.fn(),
@@ -11,7 +11,6 @@ const tauri = vi.hoisted(() => ({
 vi.mock("../tauri", () => tauri);
 
 import {
-  ExportBlockedError,
   cancelPendingProjectRender,
   exportTrackWarnings,
   externalPcmMap,
@@ -20,7 +19,6 @@ import {
   invalidateProjectRender,
   isDesktopRuntime,
   isExternalTrack,
-  licenseGateIssues,
   loadProjectRender,
   pcmToAudioBuffer,
   pcmToFloat32,
@@ -77,27 +75,6 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
-}
-
-function source(
-  id: string,
-  overrides: Partial<SoundSourceSummary> = {},
-): SoundSourceSummary {
-  return {
-    id,
-    name: id,
-    version: "1.0.0",
-    builtin: false,
-    type: "sf2",
-    license_name: "CC0 1.0",
-    license_url: "",
-    license_attribution: "",
-    commercial_use: "allowed",
-    tags: [],
-    default_preset: "",
-    presets: [],
-    ...overrides,
-  };
 }
 
 describe("projectRender helpers", () => {
@@ -246,64 +223,6 @@ describe("projectRender helpers", () => {
     expect(exportTrackWarnings(makeProject([]), okResult())).toEqual([]);
   });
 
-  it("blocks installed referenced sources with commercial_use != allowed, sorted and deduped", () => {
-    const project = makeProject([
-      makeTrack("t1", "b_src", "p"),
-      makeTrack("t2", "a_src", "p"),
-      makeTrack("t3", "a_src", "p"),
-      makeTrack("t4", "allowed_src", "p"),
-      makeTrack("t5", "ghost_src", "p"),
-      makeTrack("t6", "synth_8bit", "square_lead"),
-      makeTrack("t7", "builtin_extra", "p"),
-      makeTrack("t8", "weird_src", "p"),
-      makeTrack("t9", "unused_src", "p"),
-    ]);
-    const sources = [
-      source("a_src", { commercial_use: "unknown" }),
-      source("b_src", { commercial_use: "not_allowed" }),
-      source("allowed_src", { commercial_use: "allowed" }),
-      source("builtin_extra", { builtin: true, commercial_use: "not_allowed" }),
-      source("weird_src", { commercial_use: "maybe" }),
-      source("unused_src", { commercial_use: "unknown" }),
-    ];
-    const issues = licenseGateIssues(project, sources);
-    expect(issues.map((issue) => [issue.code, issue.path])).toEqual([
-      ["W_LICENSE_UNKNOWN", ""],
-      ["W_EXPORT_BLOCKED", ""],
-      ["W_EXPORT_BLOCKED", ""],
-      ["W_LICENSE_UNKNOWN", ""],
-      ["W_EXPORT_BLOCKED", ""],
-      ["W_EXPORT_BLOCKED", ""],
-    ]);
-    expect(issues[0].message).toContain("a_src");
-    expect(issues[0].hint).toContain("Sounds");
-    expect(issues[0].hint).toContain("allowed");
-    expect(issues[2].message).toContain("b_src");
-    expect(issues[2].message).toContain("not_allowed");
-    expect(issues[3].message).toContain("unused_src");
-    expect(issues[4].message).toContain("unused_src");
-    expect(issues[5].message).toContain("weird_src");
-    expect(issues.some((issue) => issue.message.includes("allowed_src"))).toBe(false);
-    expect(issues.some((issue) => issue.message.includes("ghost_src"))).toBe(false);
-    expect(issues.some((issue) => issue.message.includes("builtin_extra"))).toBe(false);
-  });
-
-  it("builds ExportBlockedError message sorted by source id", () => {
-    const project = makeProject([
-      makeTrack("t1", "z_src", "p"),
-      makeTrack("t2", "a_src", "p"),
-    ]);
-    const issues = licenseGateIssues(project, [
-      source("z_src", { commercial_use: "not_allowed" }),
-      source("a_src", { commercial_use: "unknown" }),
-    ]);
-    const error = new ExportBlockedError(issues);
-    expect(error).toBeInstanceOf(Error);
-    expect(error.issues).toBe(issues);
-    expect(error.message).toBe(
-      "Export blocked: sound source 'a_src' (commercial_use=unknown); sound source 'z_src' (commercial_use=not_allowed)",
-    );
-  });
 });
 
 describe("loadProjectRender cache", () => {

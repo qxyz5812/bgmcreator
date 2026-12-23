@@ -238,6 +238,7 @@ describe("buildPrompt", () => {
       commercial_use: "unknown",
       tags: ["orchestral", "warm"],
       default_preset: "flute",
+      import_group: "",
       presets: [
         { id: "flute", name: "Flute", tags: ["melody"] },
         { id: "piano", name: "Piano", tags: ["keys"] },
@@ -316,6 +317,7 @@ describe("buildPrompt", () => {
             commercial_use: "unknown",
             tags: [],
             default_preset: "piano",
+            import_group: "",
             presets: [{ id: "piano", name: "Piano", tags: [] }],
           },
           {
@@ -330,6 +332,7 @@ describe("buildPrompt", () => {
             commercial_use: "unknown",
             tags: ["private-tag"],
             default_preset: "secret",
+            import_group: "",
             presets: [{ id: "secret", name: "Secret Flute", tags: [] }],
           },
         ],

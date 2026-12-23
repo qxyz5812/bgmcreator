@@ -55,7 +55,8 @@ fn managed_manifest(id: &str, path: &str) -> Value {
         },
         "description": "Preserved description.",
         "homepage": "https://example.com/source",
-        "tags": ["old_tag", "Legacy"]
+        "tags": ["old_tag", "Legacy"],
+        "import_group": "Piano Pack"
     })
 }
 
@@ -175,6 +176,7 @@ fn update_writes_normalized_tags_and_preserves_other_fields_and_preset_order() {
     assert_eq!(after["presets"][1]["bank"], json!(2));
     assert_eq!(after["description"], json!("Preserved description."));
     assert_eq!(after["homepage"], json!("https://example.com/source"));
+    assert_eq!(after["import_group"], json!("Piano Pack"));
     assert!(validate_sound_source(&after).valid);
     assert_eq!(
         fs::read(folder.join("samples/inst.sfz")).expect("asset"),

@@ -1,9 +1,8 @@
 use music_core::{
-    app_sound_sources, builtin_sound_sources, export_blocked_by_license,
-    unresolved_instrument_warnings, unresolved_instrument_warnings_with_providers,
-    validate_document, validate_project_with_available_sources, validate_project_with_sources,
-    validate_sound_source, Project, SoundSourceIndex, ValidationIssue, ValidationReport,
-    BUILTIN_SYNTH_MANIFEST,
+    app_sound_sources, builtin_sound_sources, unresolved_instrument_warnings,
+    unresolved_instrument_warnings_with_providers, validate_document,
+    validate_project_with_available_sources, validate_project_with_sources, validate_sound_source,
+    Project, SoundSourceIndex, ValidationIssue, ValidationReport, BUILTIN_SYNTH_MANIFEST,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -59,27 +58,27 @@ fn without(mut manifest: Value, field: &str) -> Value {
 }
 
 #[test]
-fn contract_sf2_example_is_valid_but_blocks_export() {
-    let report = validate_sound_source(&sf2());
+fn contract_sf2_example_is_valid_and_keeps_metadata() {
+    let manifest = sf2();
+    let report = validate_sound_source(&manifest);
     assert!(report.valid, "errors: {:?}", report.errors);
     assert!(report.errors.is_empty());
-    // §8.1 declares commercial_use = unknown: preview yes, export no.
-    assert!(export_blocked_by_license(&sf2()));
+    // §8.1 declares commercial_use = unknown; it is metadata only.
+    assert_eq!(manifest["commercial_use"], json!("unknown"));
 }
 
 #[test]
-fn contract_synth_example_is_valid_and_exportable() {
-    let report = validate_sound_source(&synth());
+fn contract_synth_example_is_valid_and_keeps_metadata() {
+    let manifest = synth();
+    let report = validate_sound_source(&manifest);
     assert!(report.valid, "errors: {:?}", report.errors);
     assert!(report.errors.is_empty());
-    assert!(!export_blocked_by_license(&synth()));
+    assert_eq!(manifest["commercial_use"], json!("allowed"));
 }
 
 #[test]
 fn missing_license_is_reported_as_license_missing() {
     assert_error_at(&without(sf2(), "license"), "E_LICENSE_MISSING", "/license");
-    // An unusable license also blocks export.
-    assert!(export_blocked_by_license(&without(sf2(), "license")));
 }
 
 #[test]
@@ -89,22 +88,23 @@ fn missing_commercial_use_is_reported_as_license_missing() {
         "E_LICENSE_MISSING",
         "/commercial_use",
     );
-    assert!(export_blocked_by_license(&without(sf2(), "commercial_use")));
 }
 
 #[test]
-fn commercial_use_controls_export_only() {
-    for value in ["unknown", "not_allowed"] {
+fn commercial_use_accepts_all_documented_values() {
+    for value in ["unknown", "not_allowed", "allowed"] {
         let mut manifest = sf2();
         manifest["commercial_use"] = json!(value);
-        assert!(validate_sound_source(&manifest).valid);
-        assert!(export_blocked_by_license(&manifest), "{value} must block");
+        assert!(
+            validate_sound_source(&manifest).valid,
+            "{value} must be valid"
+        );
+        assert_eq!(manifest["commercial_use"], json!(value));
     }
 
-    let mut manifest = sf2();
-    manifest["commercial_use"] = json!("allowed");
-    assert!(validate_sound_source(&manifest).valid);
-    assert!(!export_blocked_by_license(&manifest));
+    let mut invalid = sf2();
+    invalid["commercial_use"] = json!("maybe");
+    assert_error_at(&invalid, "E_FORMAT_UNSUPPORTED", "/commercial_use");
 }
 
 #[test]
@@ -283,15 +283,14 @@ fn nested_missing_required_fields_point_at_the_missing_field() {
 }
 
 #[test]
-fn malformed_license_blocks_export() {
+fn malformed_license_is_rejected_by_validation() {
     for license in [json!({}), json!("CC0"), json!({ "name": "" })] {
         let mut manifest = sf2();
         manifest["license"] = license.clone();
         manifest["commercial_use"] = json!("allowed");
-        assert!(
-            export_blocked_by_license(&manifest),
-            "license {license} must block export"
-        );
+        let report = validate_sound_source(&manifest);
+        assert!(!report.valid, "license {license} must be invalid");
+        assert_error(&report, "E_FORMAT_UNSUPPORTED");
     }
 }
 
@@ -321,8 +320,6 @@ fn non_object_input_does_not_panic() {
         let report = validate_sound_source(&value);
         assert!(!report.valid);
         assert!(!report.errors.is_empty());
-        // Missing license info means export stays blocked.
-        assert!(export_blocked_by_license(&value));
     }
 }
 
@@ -502,12 +499,11 @@ fn sf2_demo_value() -> Value {
 }
 
 #[test]
-fn builtin_manifest_is_valid_and_exportable() {
+fn builtin_manifest_is_valid() {
     let manifest: Value =
         serde_json::from_str(BUILTIN_SYNTH_MANIFEST).expect("built-in manifest is valid JSON");
     let report = validate_sound_source(&manifest);
     assert!(report.valid, "errors: {:?}", report.errors);
-    assert!(!export_blocked_by_license(&manifest));
 }
 
 #[test]
@@ -950,6 +946,7 @@ fn app_sound_sources_merges_directory_after_builtins() {
         "Placeholder entry; verify before shipping"
     );
     assert_eq!(sf2_summary.tags, Vec::<String>::new());
+    assert_eq!(sf2_summary.import_group, "");
     assert_eq!(sf2_summary.default_preset, "flute");
     assert_eq!(sf2_summary.presets[0].id, "acoustic_bass");
     assert_eq!(sf2_summary.presets[0].tags, ["bass"]);
@@ -974,6 +971,7 @@ fn app_sound_sources_merges_directory_after_builtins() {
         synth.tags,
         ["8-bit", "chiptune", "synth", "retro", "electronic"]
     );
+    assert_eq!(synth.import_group, "");
     assert_eq!(synth.default_preset, "square_lead");
     let preset_ids: Vec<&str> = synth
         .presets
@@ -999,6 +997,7 @@ fn app_sound_sources_merges_directory_after_builtins() {
         "license_attribution",
         "commercial_use",
         "tags",
+        "import_group",
         "default_preset",
         "presets",
     ] {
@@ -1025,10 +1024,12 @@ fn app_sound_sources_merges_directory_after_builtins() {
         synth_json["tags"],
         json!(["8-bit", "chiptune", "synth", "retro", "electronic"])
     );
+    assert_eq!(synth_json["import_group"], json!(""));
     assert_eq!(synth_json["default_preset"], json!("square_lead"));
     assert_eq!(synth_json["presets"][1]["tags"], json!(["lead"]));
     assert_eq!(json[0]["builtin"], json!(false));
     assert_eq!(json[0]["tags"], json!([]));
+    assert_eq!(json[0]["import_group"], json!(""));
     assert_eq!(json[0]["default_preset"], json!("flute"));
     assert!(synth_json.get("path").is_none());
     assert!(synth_json.get("license").is_none());
@@ -1172,6 +1173,53 @@ fn preset_level_tags_keep_their_existing_behavior() {
 }
 
 #[test]
+fn top_level_import_group_is_optional_and_valid_when_canonical() {
+    // Old manifests without `import_group` stay valid.
+    assert!(validate_sound_source(&sf2()).valid);
+
+    for group in ["Piano Pack", "a", &"é".repeat(120)] {
+        let mut manifest = sf2();
+        manifest["import_group"] = json!(group);
+        let report = validate_sound_source(&manifest);
+        assert!(report.valid, "errors: {:?}", report.errors);
+    }
+}
+
+#[test]
+fn top_level_import_group_rejects_shape_length_and_whitespace() {
+    let cases: [(&str, Value); 7] = [
+        ("non-string", json!(42)),
+        ("null", json!(Value::Null)),
+        ("empty", json!("")),
+        ("too long", json!("a".repeat(121))),
+        ("too long unicode", json!("é".repeat(121))),
+        ("leading whitespace", json!(" Pack")),
+        ("trailing whitespace", json!("Pack ")),
+    ];
+    for (label, value) in cases {
+        let mut manifest = sf2();
+        manifest["import_group"] = value;
+        let original = manifest.clone();
+        let report = validate_sound_source(&manifest);
+        assert!(!report.valid, "{label}: expected invalid");
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|issue| issue.code == "E_FORMAT_UNSUPPORTED" && issue.path == "/import_group"),
+            "{label}: got {:?}",
+            report.errors
+        );
+        // Validation never repairs the input.
+        assert_eq!(manifest, original);
+    }
+
+    let mut whitespace_only = sf2();
+    whitespace_only["import_group"] = json!("   ");
+    assert_error_at(&whitespace_only, "E_FORMAT_UNSUPPORTED", "/import_group");
+}
+
+#[test]
 fn summaries_fall_back_when_tags_default_preset_or_preset_tags_are_missing() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut manifest = sf2();
@@ -1211,6 +1259,7 @@ fn summaries_expose_manifest_top_level_tags_in_manifest_order() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut manifest = sf2();
     manifest["tags"] = json!(["orchestral", "warm", "8-bit"]);
+    manifest["import_group"] = json!("GeneralUser Pack");
     write_source(dir.path(), "tagged.source.json", &manifest);
 
     let (index, issues) = SoundSourceIndex::from_directory(dir.path());
@@ -1221,6 +1270,7 @@ fn summaries_expose_manifest_top_level_tags_in_manifest_order() {
         .find(|summary| summary.id == "sf2_gm_basic")
         .expect("source summarized");
     assert_eq!(summary.tags, ["orchestral", "warm", "8-bit"]);
+    assert_eq!(summary.import_group, "GeneralUser Pack");
     assert_eq!(summary.default_preset, "flute");
 }
 

@@ -43,6 +43,7 @@ function source(
     commercial_use: "unknown",
     tags: options.tags ?? [],
     default_preset: options.default_preset ?? "",
+    import_group: "",
     presets,
   };
 }

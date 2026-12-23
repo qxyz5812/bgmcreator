@@ -22,6 +22,7 @@ function source(id: string): SoundSourceSummary {
     commercial_use: "unknown",
     tags: [],
     default_preset: "default",
+    import_group: "",
     presets: [{ id: "default", name: "Default", tags: [] }],
   };
 }

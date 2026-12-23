@@ -106,6 +106,38 @@ export function initialPreset(
   return source.presets[0]?.id ?? "";
 }
 
+export type SoundSourceGroupItem =
+  | { kind: "source"; source: SoundSourceSummary }
+  | { kind: "group"; group: string; sources: SoundSourceSummary[] };
+
+/**
+ * Group sources for the Sounds page (sound-source.md §10.8): scan in input
+ * order; a non-empty `import_group` opens a group at its first source and
+ * collects every source with the same group (keeping input order). Ungrouped
+ * and built-in sources stay as plain rows in their original position.
+ */
+export function groupSoundSources(
+  sources: readonly SoundSourceSummary[],
+): SoundSourceGroupItem[] {
+  const items: SoundSourceGroupItem[] = [];
+  const groups = new Map<string, { kind: "group"; group: string; sources: SoundSourceSummary[] }>();
+  for (const source of sources) {
+    const group = source.import_group;
+    if (group === "" || source.builtin || source.id === "synth_8bit") {
+      items.push({ kind: "source", source });
+      continue;
+    }
+    let entry = groups.get(group);
+    if (!entry) {
+      entry = { kind: "group", group, sources: [] };
+      groups.set(group, entry);
+      items.push(entry);
+    }
+    entry.sources.push(source);
+  }
+  return items;
+}
+
 const PREVIEW_MIME = "audio/wav";
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 

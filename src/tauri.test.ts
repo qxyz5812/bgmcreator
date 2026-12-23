@@ -130,6 +130,7 @@ describe("listSoundSources", () => {
           commercial_use: "allowed",
           tags: ["8-bit", "chiptune", "synth", "retro", "electronic"],
           default_preset: "square_lead",
+          import_group: "",
           presets: [{ id: "square_lead", name: "Square Lead", tags: ["lead"] }],
         },
       ],
@@ -157,7 +158,7 @@ describe("listSoundSources", () => {
     });
   });
 
-  it("degrades missing or malformed version/builtin/tags/default_preset fields on each source", async () => {
+  it("degrades missing or malformed version/builtin/tags/default_preset/import_group fields on each source", async () => {
     core.invoke.mockResolvedValue({
       directory: "/data/sound-sources",
       sources: [
@@ -175,6 +176,7 @@ describe("listSoundSources", () => {
           builtin: "yes",
           tags: "warm",
           default_preset: 7,
+          import_group: 9,
           type: "sf2",
           commercial_use: "unknown",
           presets: null,
@@ -198,6 +200,7 @@ describe("listSoundSources", () => {
           commercial_use: "unknown",
           tags: [],
           default_preset: "",
+          import_group: "",
           presets: [
             { id: "a", name: "A", tags: [] },
             { id: "", name: "", tags: [] },
@@ -215,6 +218,7 @@ describe("listSoundSources", () => {
           commercial_use: "unknown",
           tags: [],
           default_preset: "",
+          import_group: "",
           presets: [],
         },
       ],
@@ -222,7 +226,7 @@ describe("listSoundSources", () => {
     });
   });
 
-  it("keeps tags/default_preset and preset tags from the summary", async () => {
+  it("keeps tags/default_preset/import_group and preset tags from the summary", async () => {
     core.invoke.mockResolvedValue({
       directory: "/data/sound-sources",
       sources: [
@@ -238,6 +242,7 @@ describe("listSoundSources", () => {
           commercial_use: "unknown",
           tags: ["orchestral", "warm"],
           default_preset: "flute",
+          import_group: "GeneralUser GS",
           presets: [
             { id: "flute", name: "Flute", tags: ["melody", 3] },
             { id: "piano", name: "Piano", tags: "warm" },
@@ -261,6 +266,7 @@ describe("listSoundSources", () => {
           commercial_use: "unknown",
           tags: ["orchestral", "warm"],
           default_preset: "flute",
+          import_group: "GeneralUser GS",
           presets: [
             { id: "flute", name: "Flute", tags: ["melody"] },
             { id: "piano", name: "Piano", tags: [] },

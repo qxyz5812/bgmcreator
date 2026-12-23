@@ -1,7 +1,7 @@
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 
-import { formatMessage, useI18n, type Translate, type UiMessage } from "./i18n";
+import { formatMessage, useI18n, type UiMessage } from "./i18n";
 import { invalidateProjectRender } from "./audio/projectRender";
 import { IssueList } from "./IssueList";
 import {
@@ -10,6 +10,7 @@ import {
   formatConflictPrompt,
   formatDeletePrompt,
   formatTagInput,
+  groupSoundSources,
   initialPreset,
   parseTagInput,
   previewDataUrl,
@@ -21,7 +22,6 @@ import {
   isTauri,
   listSoundSources,
   previewSoundSource,
-  updateSoundSourceLicense,
   updateSoundSourceTags,
   type SoundSourceImport,
   type SoundSourceList,
@@ -58,40 +58,6 @@ type TagsFailure = {
   error?: string;
 };
 
-type LicenseDraft = {
-  name: string;
-  url: string;
-  attribution: string;
-  commercial_use: string;
-};
-
-const EMPTY_LICENSE_DRAFT: LicenseDraft = {
-  name: "",
-  url: "",
-  attribution: "",
-  commercial_use: "unknown",
-};
-
-type LicenseFailure = {
-  sourceId: string;
-  issues: ValidationIssue[];
-  error?: string;
-};
-
-function licenseCommercialUse(value: string): string {
-  return value === "allowed" || value === "not_allowed" || value === "unknown" ? value : "unknown";
-}
-
-function exportWarning(commercialUse: string, t: Translate): string | null {
-  if (commercialUse === "not_allowed") {
-    return t("commercialNotAllowed");
-  }
-  if (commercialUse === "unknown") {
-    return t("commercialUnknown");
-  }
-  return null;
-}
-
 export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSource }: Props) {
   const { t } = useI18n();
   const desktop = isTauri();
@@ -113,10 +79,6 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   const [editDraft, setEditDraft] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [tagsFailure, setTagsFailure] = useState<TagsFailure | null>(null);
-  const [licenseEditingId, setLicenseEditingId] = useState<string | null>(null);
-  const [licenseDraft, setLicenseDraft] = useState<LicenseDraft>(EMPTY_LICENSE_DRAFT);
-  const [licenseSavingId, setLicenseSavingId] = useState<string | null>(null);
-  const [licenseFailure, setLicenseFailure] = useState<LicenseFailure | null>(null);
   const requestRef = useRef(0);
   const previewTokenRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -149,21 +111,10 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
     setTagsFailure(null);
   }
 
-  function discardLicenseEdit() {
-    setLicenseEditingId(null);
-    setLicenseDraft(EMPTY_LICENSE_DRAFT);
-    setLicenseFailure(null);
-  }
-
-  function discardEdit() {
-    discardTagEdit();
-    discardLicenseEdit();
-  }
-
   async function load() {
     invalidateProjectRender();
     stopPreview();
-    discardEdit();
+    discardTagEdit();
     const request = ++requestRef.current;
     setLoading(true);
     setMessage(null);
@@ -208,7 +159,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   async function importSource(kind: ImportKind) {
     if (importing || deleting) return;
     stopPreview();
-    discardEdit();
+    discardTagEdit();
     setImportingKind(kind);
     try {
       const selected =
@@ -236,7 +187,7 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   async function deleteSource(source: SoundSourceSummary) {
     if (importing || deleting || confirmingDeleteId !== null) return;
     stopPreview();
-    discardEdit();
+    discardTagEdit();
     const affected = tracks.filter((track) => track.sourceId === source.id);
     setConfirmingDeleteId(source.id);
     try {
@@ -339,15 +290,14 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
   }
 
   function startEdit(source: SoundSourceSummary) {
-    if (savingId !== null || licenseSavingId !== null) return;
-    discardLicenseEdit();
+    if (savingId !== null) return;
     setEditingId(source.id);
     setEditDraft(formatTagInput(source.tags));
     setTagsFailure(null);
   }
 
   async function saveTags(source: SoundSourceSummary) {
-    if (savingId !== null || licenseSavingId !== null || controlsDisabled) return;
+    if (savingId !== null || controlsDisabled) return;
     const tags = parseTagInput(editDraft);
     setSavingId(source.id);
     setTagsFailure(null);
@@ -376,61 +326,6 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
     }
   }
 
-  function startLicenseEdit(source: SoundSourceSummary) {
-    if (savingId !== null || licenseSavingId !== null) return;
-    discardTagEdit();
-    setLicenseEditingId(source.id);
-    setLicenseDraft({
-      name: source.license_name,
-      url: source.license_url,
-      attribution: source.license_attribution,
-      commercial_use: licenseCommercialUse(source.commercial_use),
-    });
-    setLicenseFailure(null);
-  }
-
-  async function saveLicense(source: SoundSourceSummary) {
-    if (licenseSavingId !== null || savingId !== null || controlsDisabled) return;
-    setLicenseSavingId(source.id);
-    setLicenseFailure(null);
-    try {
-      const result = await updateSoundSourceLicense(source.id, {
-        name: licenseDraft.name,
-        url: licenseDraft.url,
-        attribution: licenseDraft.attribution,
-        commercial_use: licenseDraft.commercial_use,
-      });
-      if (result.ok) {
-        setList((current) =>
-          current === null
-            ? current
-            : {
-                ...current,
-                sources: current.sources.map((item) =>
-                  item.id === source.id
-                    ? {
-                        ...item,
-                        license_name: result.license_name,
-                        license_url: result.license_url,
-                        license_attribution: result.license_attribution,
-                        commercial_use: result.commercial_use,
-                      }
-                    : item,
-                ),
-              },
-        );
-        setLicenseEditingId((current) => (current === source.id ? null : current));
-        setLicenseDraft(EMPTY_LICENSE_DRAFT);
-      } else {
-        setLicenseFailure({ sourceId: source.id, issues: result.issues });
-      }
-    } catch (error) {
-      setLicenseFailure({ sourceId: source.id, issues: [], error: String(error) });
-    } finally {
-      setLicenseSavingId(null);
-    }
-  }
-
   useEffect(() => {
     if (desktop) void load();
     // Refresh re-reads the app-level sound source library directory.
@@ -445,9 +340,184 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
     return () => {
       previewTokenRef.current += 1;
       releaseAudio();
-      discardEdit();
+      discardTagEdit();
     };
   }, []);
+
+  function renderSourceRow(source: SoundSourceSummary) {
+    const editing = editingId === source.id;
+    const saving = savingId === source.id;
+    const selectedPreset = selectedPresetFor(source);
+    const previewDisabled = controlsDisabled || source.presets.length === 0;
+    const activePreview = preview?.sourceId === source.id ? preview : null;
+    const previewLabel =
+      activePreview?.phase === "loading"
+        ? t("sourcePreviewingLabel", { name: source.name })
+        : activePreview?.phase === "playing"
+          ? t("sourceStopLabel", { name: source.name })
+          : t("sourcePreviewLabel", { name: source.name });
+    const previewFailureHere =
+      previewFailure?.sourceId === source.id ? previewFailure : null;
+    const tagsFailureHere = tagsFailure?.sourceId === source.id ? tagsFailure : null;
+    return (
+      <li key={source.id}>
+        <strong>{source.name}</strong>{" "}
+        <span className="path">{source.id}</span>
+        {source.builtin && (
+          <span className="muted"> · {t("sourceBuiltin")}</span>
+        )}
+        {!source.builtin && (
+          <>
+            {" "}
+            <button
+              type="button"
+              onClick={() => void deleteSource(source)}
+              disabled={controlsDisabled}
+              aria-label={t("sourceDeleteLabel", { name: source.name })}
+            >
+              {deletingId === source.id ? t("deleting") : t("delete")}
+            </button>
+          </>
+        )}
+        <p className="muted">
+          {t("sourceMeta", {
+            type: source.type,
+            version: source.version || t("unknownValue"),
+            license: source.license_name || t("unknownValue"),
+            count: source.presets.length,
+          })}
+        </p>
+        <div className="source-tags">
+          {source.tags.length === 0 ? (
+            <span className="muted">{t("soundSourceTagsEmpty")}</span>
+          ) : (
+            source.tags.map((tag) => (
+              <span key={tag} className="tag-chip">
+                {tag}
+              </span>
+            ))
+          )}
+        </div>
+        {!source.builtin && !editing && (
+          <div className="source-actions">
+            <button
+              type="button"
+              onClick={() => startEdit(source)}
+              disabled={controlsDisabled || savingId !== null}
+              aria-label={t("sourceEditLabel", { name: source.name })}
+            >
+              {t("edit")}
+            </button>
+          </div>
+        )}
+        {!source.builtin && editing && (
+          <>
+            <form
+              className="source-tags-editor"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveTags(source);
+              }}
+            >
+              <input
+                type="text"
+                value={editDraft}
+                onChange={(event) => setEditDraft(event.target.value)}
+                disabled={controlsDisabled || saving}
+                aria-label={t("sourceTagsInputLabel", { name: source.name })}
+              />
+              <button
+                type="submit"
+                disabled={controlsDisabled || saving}
+              >
+                {saving ? t("saving") : t("save")}
+              </button>
+              <button
+                type="button"
+                onClick={discardTagEdit}
+                disabled={controlsDisabled || saving}
+              >
+                {t("cancel")}
+              </button>
+            </form>
+            <div
+              className="source-tag-suggestions"
+              role="group"
+              aria-label={t("tagSuggestions")}
+            >
+              <span className="muted">{t("tagSuggestions")}</span>
+              {TAG_SUGGESTIONS.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() =>
+                    setEditDraft((current) => addTagToInput(current, tag))
+                  }
+                  disabled={controlsDisabled || saving}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {tagsFailureHere && (
+          <>
+            <p className="error">
+              {tagsFailureHere.error
+                ? t("soundSourceTagsSaveError", { error: tagsFailureHere.error })
+                : t("soundSourceTagsSaveFailed")}
+            </p>
+            {tagsFailureHere.issues.length > 0 && (
+              <IssueList issues={tagsFailureHere.issues} />
+            )}
+          </>
+        )}
+        <div className="source-preview">
+          <select
+            value={selectedPreset}
+            onChange={(event) => changePreset(source, event.target.value)}
+            disabled={
+              controlsDisabled ||
+              source.presets.length === 0 ||
+              (editing && saving)
+            }
+            aria-label={t("sourcePresetLabel", { name: source.name })}
+          >
+            {source.presets.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.name || preset.id}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => void togglePreview(source)}
+            disabled={previewDisabled}
+            aria-label={previewLabel}
+          >
+            {activePreview?.phase === "loading"
+              ? t("previewing")
+              : activePreview?.phase === "playing"
+                ? t("stop")
+                : t("preview")}
+          </button>
+        </div>
+        {previewFailureHere && (
+          <>
+            <p className="error">
+              {previewFailureHere.error
+                ? t("soundSourcePreviewError", { error: previewFailureHere.error })
+                : t("soundSourcePreviewFailed")}
+            </p>
+            {previewFailureHere.issues.length > 0 && (
+              <IssueList issues={previewFailureHere.issues} />
+            )}
+          </>
+        )}
+      </li>
+    );
+  }
 
   if (!desktop) {
     return (
@@ -494,291 +564,27 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
             <p className="muted">{t("noSoundSources")}</p>
           ) : (
             <ul className="issues">
-              {list.sources.map((source) => {
-                const warning = exportWarning(source.commercial_use, t);
-                const editing = editingId === source.id;
-                const saving = savingId === source.id;
-                const editingLicense = licenseEditingId === source.id;
-                const savingLicense = licenseSavingId === source.id;
-                const savingAny = savingId !== null || licenseSavingId !== null;
-                const licenseFailureHere =
-                  licenseFailure?.sourceId === source.id ? licenseFailure : null;
-                const selectedPreset = selectedPresetFor(source);
-                const previewDisabled = controlsDisabled || source.presets.length === 0;
-                const activePreview = preview?.sourceId === source.id ? preview : null;
-                const previewLabel =
-                  activePreview?.phase === "loading"
-                    ? t("sourcePreviewingLabel", { name: source.name })
-                    : activePreview?.phase === "playing"
-                      ? t("sourceStopLabel", { name: source.name })
-                      : t("sourcePreviewLabel", { name: source.name });
-                const previewFailureHere =
-                  previewFailure?.sourceId === source.id ? previewFailure : null;
-                const tagsFailureHere = tagsFailure?.sourceId === source.id ? tagsFailure : null;
-                return (
-                  <li key={source.id}>
-                    <strong>{source.name}</strong>{" "}
-                    <span className="path">{source.id}</span>
-                    {source.builtin && (
-                      <span className="muted"> · {t("sourceBuiltin")}</span>
-                    )}
-                    {!source.builtin && (
-                      <>
-                        {" "}
-                        <button
-                          type="button"
-                          onClick={() => void deleteSource(source)}
-                          disabled={controlsDisabled}
-                          aria-label={t("sourceDeleteLabel", { name: source.name })}
-                        >
-                          {deletingId === source.id ? t("deleting") : t("delete")}
-                        </button>
-                      </>
-                    )}
-                    <p className="muted">
-                      {t("sourceMeta", {
-                        type: source.type,
-                        version: source.version || t("unknownValue"),
-                        license: source.license_name || t("unknownValue"),
-                        commercial: source.commercial_use || t("unknownValue"),
-                        count: source.presets.length,
-                      })}
-                    </p>
-                    {warning && <p className="error">{warning}</p>}
-                    <div className="source-tags">
-                      {source.tags.length === 0 ? (
-                        <span className="muted">{t("soundSourceTagsEmpty")}</span>
-                      ) : (
-                        source.tags.map((tag) => (
-                          <span key={tag} className="tag-chip">
-                            {tag}
-                          </span>
-                        ))
-                      )}
-                    </div>
-                    {!source.builtin && !editing && !editingLicense && (
-                      <div className="source-actions">
-                        <button
-                          type="button"
-                          onClick={() => startEdit(source)}
-                          disabled={controlsDisabled || savingAny}
-                          aria-label={t("sourceEditLabel", { name: source.name })}
-                        >
-                          {t("edit")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => startLicenseEdit(source)}
-                          disabled={controlsDisabled || savingAny}
-                          aria-label={t("sourceEditLicenseLabel", { name: source.name })}
-                        >
-                          {t("editLicense")}
-                        </button>
-                      </div>
-                    )}
-                    {!source.builtin && editing && (
-                      <>
-                        <form
-                          className="source-tags-editor"
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            void saveTags(source);
-                          }}
-                        >
-                          <input
-                            type="text"
-                            value={editDraft}
-                            onChange={(event) => setEditDraft(event.target.value)}
-                            disabled={controlsDisabled || saving}
-                            aria-label={t("sourceTagsInputLabel", { name: source.name })}
-                          />
-                          <button
-                            type="submit"
-                            disabled={controlsDisabled || saving}
-                          >
-                            {saving ? t("saving") : t("save")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={discardTagEdit}
-                            disabled={controlsDisabled || saving}
-                          >
-                            {t("cancel")}
-                          </button>
-                        </form>
-                        <div
-                          className="source-tag-suggestions"
-                          role="group"
-                          aria-label={t("tagSuggestions")}
-                        >
-                          <span className="muted">{t("tagSuggestions")}</span>
-                          {TAG_SUGGESTIONS.map((tag) => (
-                            <button
-                              key={tag}
-                              type="button"
-                              onClick={() =>
-                                setEditDraft((current) => addTagToInput(current, tag))
-                              }
-                              disabled={controlsDisabled || saving}
-                            >
-                              {tag}
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                    {tagsFailureHere && (
-                      <>
-                        <p className="error">
-                          {tagsFailureHere.error
-                            ? t("soundSourceTagsSaveError", { error: tagsFailureHere.error })
-                            : t("soundSourceTagsSaveFailed")}
-                        </p>
-                        {tagsFailureHere.issues.length > 0 && (
-                          <IssueList issues={tagsFailureHere.issues} />
-                        )}
-                      </>
-                    )}
-                    {!source.builtin && editingLicense && (
-                      <form
-                        className="source-license-editor"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void saveLicense(source);
-                        }}
+              {groupSoundSources(list.sources).map((item) =>
+                item.kind === "source" ? (
+                  renderSourceRow(item.source)
+                ) : (
+                  <li key={`group:${item.group}`}>
+                    <details className="source-group">
+                      <summary
+                        aria-label={t("sourceGroupToggleLabel", { group: item.group })}
                       >
-                        <label>
-                          {t("licenseNameLabel")}
-                          <input
-                            type="text"
-                            value={licenseDraft.name}
-                            onChange={(event) =>
-                              setLicenseDraft((current) => ({
-                                ...current,
-                                name: event.target.value,
-                              }))
-                            }
-                            disabled={controlsDisabled || savingLicense}
-                            required
-                          />
-                        </label>
-                        <label>
-                          {t("licenseUrlLabel")}
-                          <input
-                            type="text"
-                            value={licenseDraft.url}
-                            onChange={(event) =>
-                              setLicenseDraft((current) => ({
-                                ...current,
-                                url: event.target.value,
-                              }))
-                            }
-                            disabled={controlsDisabled || savingLicense}
-                          />
-                        </label>
-                        <label>
-                          {t("licenseAttributionLabel")}
-                          <textarea
-                            value={licenseDraft.attribution}
-                            onChange={(event) =>
-                              setLicenseDraft((current) => ({
-                                ...current,
-                                attribution: event.target.value,
-                              }))
-                            }
-                            disabled={controlsDisabled || savingLicense}
-                            rows={2}
-                          />
-                        </label>
-                        <label>
-                          {t("licenseCommercialUseLabel")}
-                          <select
-                            value={licenseDraft.commercial_use}
-                            onChange={(event) =>
-                              setLicenseDraft((current) => ({
-                                ...current,
-                                commercial_use: event.target.value,
-                              }))
-                            }
-                            disabled={controlsDisabled || savingLicense}
-                          >
-                            <option value="allowed">{t("commercialUseAllowed")}</option>
-                            <option value="not_allowed">{t("commercialUseNotAllowed")}</option>
-                            <option value="unknown">{t("commercialUseUnknownOption")}</option>
-                          </select>
-                        </label>
-                        <div className="source-actions">
-                          <button type="submit" disabled={controlsDisabled || savingLicense}>
-                            {savingLicense ? t("saving") : t("save")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={discardLicenseEdit}
-                            disabled={controlsDisabled || savingLicense}
-                          >
-                            {t("cancel")}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                    {licenseFailureHere && (
-                      <>
-                        <p className="error">
-                          {licenseFailureHere.error
-                            ? t("sourceLicenseSaveError", { error: licenseFailureHere.error })
-                            : t("sourceLicenseSaveFailed")}
-                        </p>
-                        {licenseFailureHere.issues.length > 0 && (
-                          <IssueList issues={licenseFailureHere.issues} />
-                        )}
-                      </>
-                    )}
-                    <div className="source-preview">
-                      <select
-                        value={selectedPreset}
-                        onChange={(event) => changePreset(source, event.target.value)}
-                        disabled={
-                          controlsDisabled ||
-                          source.presets.length === 0 ||
-                          (editing && saving) ||
-                          (editingLicense && savingLicense)
-                        }
-                        aria-label={t("sourcePresetLabel", { name: source.name })}
-                      >
-                        {source.presets.map((preset) => (
-                          <option key={preset.id} value={preset.id}>
-                            {preset.name || preset.id}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => void togglePreview(source)}
-                        disabled={previewDisabled}
-                        aria-label={previewLabel}
-                      >
-                        {activePreview?.phase === "loading"
-                          ? t("previewing")
-                          : activePreview?.phase === "playing"
-                            ? t("stop")
-                            : t("preview")}
-                      </button>
-                    </div>
-                    {previewFailureHere && (
-                      <>
-                        <p className="error">
-                          {previewFailureHere.error
-                            ? t("soundSourcePreviewError", { error: previewFailureHere.error })
-                            : t("soundSourcePreviewFailed")}
-                        </p>
-                        {previewFailureHere.issues.length > 0 && (
-                          <IssueList issues={previewFailureHere.issues} />
-                        )}
-                      </>
-                    )}
+                        {t("sourceGroupSummary", {
+                          group: item.group,
+                          count: item.sources.length,
+                        })}
+                      </summary>
+                      <ul className="issues">
+                        {item.sources.map((source) => renderSourceRow(source))}
+                      </ul>
+                    </details>
                   </li>
-                );
-              })}
+                ),
+              )}
             </ul>
           )}
           {list.issues.length > 0 && <IssueList issues={list.issues} />}

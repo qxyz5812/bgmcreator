@@ -8,11 +8,12 @@ import {
   formatConflictPrompt,
   formatDeletePrompt,
   formatTagInput,
+  groupSoundSources,
   initialPreset,
   parseTagInput,
   previewDataUrl,
 } from "./soundSources";
-import type { SoundSourceImportConflict } from "./tauri";
+import type { SoundSourceImportConflict, SoundSourceSummary } from "./tauri";
 
 const tEn = translate.bind(null, "en");
 const tZhHans = translate.bind(null, "zh-Hans");
@@ -172,6 +173,88 @@ describe("previewDataUrl", () => {
     expect(previewDataUrl("audio/wav", "")).toBeNull();
     expect(previewDataUrl("audio/wav", "not base64!")).toBeNull();
     expect(previewDataUrl("audio/wav", "abc")).toBeNull();
+  });
+});
+
+describe("groupSoundSources", () => {
+  function source(
+    id: string,
+    importGroup: string,
+    builtin = false,
+  ): SoundSourceSummary {
+    return {
+      id,
+      name: id,
+      version: "1.0.0",
+      builtin,
+      type: builtin ? "synth" : "sf2",
+      license_name: "CC0 1.0",
+      license_url: "",
+      license_attribution: "",
+      commercial_use: "unknown",
+      tags: [],
+      default_preset: "",
+      import_group: importGroup,
+      presets: [],
+    };
+  }
+
+  it("keeps ungrouped and built-in sources as plain rows in original order", () => {
+    const items = groupSoundSources([
+      source("u1", ""),
+      source("u2", ""),
+      source("synth_8bit", "ignored", true),
+    ]);
+    expect(items).toEqual([
+      { kind: "source", source: source("u1", "") },
+      { kind: "source", source: source("u2", "") },
+      { kind: "source", source: source("synth_8bit", "ignored", true) },
+    ]);
+  });
+
+  it("inserts a group at its first appearance and collects all members in input order", () => {
+    const items = groupSoundSources([
+      source("a1", "GeneralUser GS"),
+      source("u1", ""),
+      source("b1", "Other Pack"),
+      source("a2", "GeneralUser GS"),
+      source("synth_8bit", "", true),
+      source("b2", "Other Pack"),
+      source("a3", "GeneralUser GS"),
+    ]);
+    expect(
+      items.map((item) =>
+        item.kind === "source"
+          ? item.source.id
+          : `${item.group}:${item.sources.map((member) => member.id).join(",")}`,
+      ),
+    ).toEqual([
+      "GeneralUser GS:a1,a2,a3",
+      "u1",
+      "Other Pack:b1,b2",
+      "synth_8bit",
+    ]);
+  });
+
+  it("groups a built-in source with a non-empty group name as a plain row", () => {
+    const items = groupSoundSources([
+      source("a1", "Pack"),
+      source("synth_8bit", "Pack", true),
+      source("a2", "Pack"),
+    ]);
+    expect(items.map((item) => (item.kind === "source" ? item.source.id : item.group))).toEqual([
+      "Pack",
+      "synth_8bit",
+    ]);
+    const group = items[0];
+    if (group.kind !== "group") throw new Error("expected a group");
+    expect(group.sources.map((member) => member.id)).toEqual(["a1", "a2"]);
+  });
+
+  it("returns an empty list for no sources and treats empty group names as ungrouped", () => {
+    expect(groupSoundSources([])).toEqual([]);
+    const items = groupSoundSources([source("a", ""), source("b", "")]);
+    expect(items.every((item) => item.kind === "source")).toBe(true);
   });
 });
 

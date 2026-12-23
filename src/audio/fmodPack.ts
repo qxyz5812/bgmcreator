@@ -164,7 +164,7 @@ export function exportFileMime(name: string): string {
 /**
  * FMOD-ready pack (`fmod-package.md` §3): adaptive manifest, stem WAVs, MIDI,
  * credits and README.txt in one folder, in that order. Reuses exportStems for
- * validation, license gate, PCM cache and warnings; anything failing throws
+ * validation, PCM cache and warnings; anything failing throws
  * before any files are returned.
  */
 export async function exportFmodPack(

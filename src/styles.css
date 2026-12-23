@@ -218,10 +218,7 @@ th {
   font-size: 12px;
 }
 
-.source-tags-editor input,
-.source-license-editor input,
-.source-license-editor textarea,
-.source-license-editor select {
+.source-tags-editor input {
   min-width: 220px;
   border: 1px solid #33404f;
   background: #0d1219;
@@ -231,16 +228,12 @@ th {
   font: inherit;
 }
 
-.source-license-editor {
-  display: grid;
-  gap: 6px;
-  margin-top: 6px;
+.source-group {
+  margin-top: 4px;
 }
 
-.source-license-editor label {
-  display: grid;
-  gap: 2px;
-  font-size: 12px;
+.source-group > ul {
+  margin: 6px 0 0 12px;
 }
 
 .tag-chip {

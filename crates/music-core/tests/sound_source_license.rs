@@ -1,7 +1,7 @@
 use music_core::{
-    app_sound_sources, export_blocked_by_license, update_sound_source_license,
-    validate_sound_source, validate_sound_source_license_request, SoundSourceLicenseUpdate,
-    ValidationIssue, BUILTIN_SOURCE_ID,
+    app_sound_sources, update_sound_source_license, validate_sound_source,
+    validate_sound_source_license_request, SoundSourceLicenseUpdate, ValidationIssue,
+    BUILTIN_SOURCE_ID,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -84,7 +84,8 @@ fn managed_manifest(id: &str, path: &str) -> Value {
         },
         "description": "Preserved description.",
         "homepage": "https://example.com/source",
-        "tags": ["old_tag", "Legacy"]
+        "tags": ["old_tag", "Legacy"],
+        "import_group": "Piano Pack"
     })
 }
 
@@ -313,10 +314,10 @@ fn update_writes_license_and_preserves_other_fields_and_summaries() {
     assert_eq!(after["presets"][0]["id"], json!("z_preset"));
     assert_eq!(after["presets"][1]["id"], json!("a_preset"));
     assert_eq!(after["tags"], json!(["old_tag", "Legacy"]));
+    assert_eq!(after["import_group"], json!("Piano Pack"));
     assert_eq!(after["description"], json!("Preserved description."));
     assert_eq!(after["homepage"], json!("https://example.com/source"));
     assert!(validate_sound_source(&after).valid);
-    assert!(!export_blocked_by_license(&after));
     assert_eq!(
         fs::read(folder.join("samples/inst.sfz")).expect("asset"),
         b"<region>"
@@ -337,6 +338,7 @@ fn update_writes_license_and_preserves_other_fields_and_summaries() {
     );
     assert_eq!(summary.license_attribution, "Alice\n  Bob");
     assert_eq!(summary.commercial_use, "allowed");
+    assert_eq!(summary.import_group, "Piano Pack");
 
     // Empty optional fields are omitted from the manifest; clearing them updates the summary.
     let outcome =
@@ -350,7 +352,6 @@ fn update_writes_license_and_preserves_other_fields_and_summaries() {
     assert_eq!(cleared["license"], json!({ "name": "Unknown" }));
     assert_eq!(cleared["commercial_use"], json!("unknown"));
     assert!(validate_sound_source(&cleared).valid);
-    assert!(export_blocked_by_license(&cleared));
 
     let (index, issues) = app_sound_sources(Some(&library));
     assert!(issues.is_empty(), "got {issues:?}");

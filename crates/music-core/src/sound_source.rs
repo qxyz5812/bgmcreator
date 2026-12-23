@@ -117,23 +117,6 @@ pub fn validate_sound_source(value: &Value) -> ValidationReport {
     }
 }
 
-/// Whether the license info forbids export/packaging (contract §5).
-///
-/// `unknown` and `not_allowed` allow local preview but block export; `allowed` blocks
-/// only when the license block is missing.
-pub fn export_blocked_by_license(value: &Value) -> bool {
-    // Fail closed on a malformed license block: a license is only usable when it is an
-    // object with a non-empty name.
-    let licensed = value
-        .get("license")
-        .and_then(Value::as_object)
-        .and_then(|license| license.get("name"))
-        .and_then(Value::as_str)
-        .is_some_and(|name| !name.is_empty());
-    let allowed = value.get("commercial_use").and_then(Value::as_str) == Some("allowed");
-    !licensed || !allowed
-}
-
 /// One preset resolved from the index, ready to be bound to a track (contract §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedInstrument {
@@ -164,6 +147,7 @@ pub struct SoundSourceSummary {
     pub license_attribution: String,
     pub commercial_use: String,
     pub tags: Vec<String>,
+    pub import_group: String,
     pub default_preset: String,
     pub presets: Vec<SoundSourcePresetSummary>,
 }
@@ -178,8 +162,9 @@ pub struct SoundSourcePresetSummary {
 
 /// In-memory index of validated SoundSource manifests, keyed by `source_id` (contract §5).
 ///
-/// Invalid manifests never enter the index; `resolve` only answers "what is installed",
-/// so license blocking stays an export-path concern.
+/// Invalid manifests never enter the index; `resolve` only answers "what is installed".
+/// `license`/`commercial_use` are metadata only and never block loading, playback,
+/// preview, export or packaging (contract v1.5 §5).
 #[derive(Debug, Clone)]
 pub struct SoundSourceIndex {
     sources: HashMap<String, IndexedSource>,
@@ -356,6 +341,7 @@ impl SoundSourceIndex {
                     license_attribution: source.license_attribution.clone(),
                     commercial_use: source.commercial_use.clone(),
                     tags: source.tags.clone(),
+                    import_group: source.import_group.clone(),
                     default_preset: source.default_preset.clone(),
                     presets,
                 }
@@ -481,6 +467,7 @@ struct IndexedSource {
     license_attribution: String,
     commercial_use: String,
     tags: Vec<String>,
+    import_group: String,
     default_preset: String,
     presets: HashMap<String, IndexedPreset>,
 }
@@ -536,6 +523,11 @@ impl IndexedSource {
             .unwrap_or_default()
             .to_owned();
         let tags = string_list(manifest, "tags");
+        let import_group = manifest
+            .get("import_group")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let default_preset = manifest
             .get("default_preset")
             .and_then(Value::as_str)
@@ -577,6 +569,7 @@ impl IndexedSource {
             license_attribution,
             commercial_use,
             tags,
+            import_group,
             default_preset,
             presets,
         }
@@ -607,7 +600,8 @@ fn byte_field(value: &Value, key: &str) -> Option<u8> {
 
 /// One `W_INSTRUMENT_UNRESOLVED` per track whose `instrument_ref` cannot resolve (contract §5).
 ///
-/// License restrictions never warn here: they block export, not loading.
+/// `license`/`commercial_use` are metadata only and never produce warnings or blocks
+/// (contract v1.5 §5).
 pub fn unresolved_instrument_warnings(
     project: &Project,
     index: &SoundSourceIndex,
@@ -828,6 +822,7 @@ impl<'a> Context<'a> {
 
     fn check_invariants(&mut self) {
         self.check_top_level_tags();
+        self.check_import_group();
         let Some(presets) = self.root.get("presets").and_then(Value::as_array) else {
             return;
         };
@@ -913,6 +908,26 @@ impl<'a> Context<'a> {
                     "tags 按 Unicode 小写折叠大小写不敏感去重，只保留首次出现的拼写。",
                 ));
             }
+        }
+    }
+
+    /// Top-level `import_group` must already be canonical (contract §3 v1.5): non-empty,
+    /// 1–120 Unicode characters and without leading/trailing whitespace. Shape and length
+    /// are enforced by the schema; this handles the whitespace rule.
+    fn check_import_group(&mut self) {
+        if self.schema_failed("/import_group") {
+            return;
+        }
+        let Some(group) = self.root.get("import_group").and_then(Value::as_str) else {
+            return;
+        };
+        if group.trim() != group {
+            self.errors.push(issue(
+                "E_FORMAT_UNSUPPORTED",
+                "/import_group",
+                "import_group has leading or trailing whitespace",
+                "import_group 必须是规范形式：去掉首尾空白后再写入 manifest。",
+            ));
         }
     }
 }

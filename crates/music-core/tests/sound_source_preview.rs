@@ -853,10 +853,11 @@ fn sfz_preview_excludes_regions_outside_velocity_range() {
     fs::create_dir_all(&folder).expect("create folder");
     // 22050 Hz sample exercises resampling while staying audible.
     write_tone(&folder.join("tone.wav"), 22_050, 440.0, 8_000);
+    write_tone(&folder.join("unmatched.wav"), 44_100, 880.0, 8_000);
     fs::write(
         folder.join("excluded.sfz"),
-        "<region> sample=tone.wav pitch_keycenter=72 hivel=99\n\
-         <region> sample=tone.wav pitch_keycenter=76 lovel=101\n\
+        "<region> sample=unmatched.wav pitch_keycenter=72 hivel=99\n\
+         <region> sample=unmatched.wav pitch_keycenter=76 lovel=101\n\
          <region> sample=tone.wav pitch_keycenter=60\n",
     )
     .expect("write excluded sfz");
@@ -886,6 +887,46 @@ fn sfz_preview_excludes_regions_outside_velocity_range() {
         excluded.audio_base64, plain.audio_base64,
         "regions with hivel < 100 or lovel > 100 must not match velocity 100"
     );
+}
+
+#[test]
+fn sfz_preview_skips_nonmatching_missing_sample_and_falls_back_from_bad_match() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+    let folder = library.join("Fallback");
+    fs::create_dir_all(&folder).expect("create folder");
+    write_tone(&folder.join("tone.wav"), 44_100, 440.0, 8_000);
+    fs::write(folder.join("bad.wav"), b"not a wav").expect("write bad wav");
+    fs::write(
+        folder.join("fallback.sfz"),
+        "<region> sample=missing-nonmatch.wav pitch_keycenter=72 lokey=100 hikey=127\n\
+         <region> sample=bad.wav pitch_keycenter=60\n\
+         <region> sample=tone.wav pitch_keycenter=60\n",
+    )
+    .expect("write fallback sfz");
+    fs::write(
+        folder.join("plain.sfz"),
+        "<region> sample=tone.wav pitch_keycenter=60\n",
+    )
+    .expect("write plain sfz");
+    install_manifest(
+        &library,
+        "Fallback",
+        &manifest(
+            "sfz_fallback",
+            "sfz",
+            "Fallback",
+            json!([
+                { "id": "fallback", "name": "Fallback" },
+                { "id": "plain", "name": "Plain" }
+            ]),
+        ),
+    );
+    let fallback = preview_sound_source("sfz_fallback", "fallback", Some(&library));
+    let plain = preview_sound_source("sfz_fallback", "plain", Some(&library));
+    decode_preview_audio(&fallback);
+    decode_preview_audio(&plain);
+    assert_eq!(fallback.audio_base64, plain.audio_base64);
 }
 
 #[test]

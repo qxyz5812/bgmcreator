@@ -12,9 +12,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::preview::{
-    add_resampled_note, build_sfz_regions, load_soundfont, load_wav_folder_sample,
-    parse_sfz_regions, preset_int_field, preview_issue, read_utf8_file, region_matches,
-    render_sf2_chunk, resolve_sfz_target, source_layout, SourceLayout,
+    add_resampled_note, decode_wav, find_sfz_region_sample, load_soundfont, load_wav_folder_sample,
+    parse_sfz_regions, preset_int_field, preview_issue, read_utf8_file, render_sf2_chunk,
+    resolve_sfz_target, source_layout, SfzSampleCache, SourceLayout,
 };
 use crate::sound_source::{read_directory_manifests, BUILTIN_SOURCE_ID};
 use crate::validation::ValidationIssue;
@@ -882,12 +882,19 @@ fn render_sfz_track(
     let (sfz_path, sfz_display) = resolve_sfz_target(layout, preset)?;
     let text = read_utf8_file(&sfz_path, &sfz_display)?;
     let specs = parse_sfz_regions(&text);
-    let regions = build_sfz_regions(specs, &sfz_path, &layout.source_folder);
+    let mut cache = SfzSampleCache::new();
+    let mut decode = |path: &Path, display: &str| decode_wav(path, display);
     let mut selected = Vec::with_capacity(track.notes.len());
     for note in &track.notes {
-        let Some(region) = regions.iter().find(|region| {
-            region.sample.is_some() && region_matches(region, note.pitch, note.velocity)
-        }) else {
+        let Some(selection) = find_sfz_region_sample(
+            &specs,
+            &sfz_path,
+            &layout.source_folder,
+            note.pitch,
+            note.velocity,
+            &mut cache,
+            &mut decode,
+        ) else {
             return Err(vec![preview_issue(
                 "E_LOAD_FAILED",
                 sfz_display.clone(),
@@ -898,25 +905,18 @@ fn render_sfz_track(
                 "Check the region key/velocity ranges and sample files in the SFZ source.",
             )]);
         };
-        selected.push(region);
+        selected.push(selection);
     }
     let mut output = vec![0.0f32; frames];
-    for (note, region) in track.notes.iter().zip(selected) {
+    for (note, (sample_index, root_pitch)) in track.notes.iter().zip(selected) {
         let (start, end) = note_frames(note, request, frames);
         if start >= frames || end <= start {
             continue;
         }
-        let Some(sample) = region.sample.as_ref() else {
+        let Some(sample) = cache.sample(sample_index) else {
             continue;
         };
-        add_resampled_note(
-            &mut output,
-            sample,
-            region.root_pitch,
-            note.pitch,
-            start,
-            end,
-        );
+        add_resampled_note(&mut output, sample, root_pitch, note.pitch, start, end);
     }
     Ok(quantize_pcm(&output))
 }

@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demo from "../../crates/music-core/tests/fixtures/demo.json";
 import { parseProject, type ProjectView } from "../project";
 import type { ProjectRenderResult, SoundSourceSummary } from "../tauri";
-import { ExportBlockedError } from "./projectRender";
 import { exportMidi, exportStems, buildAdaptiveManifest } from "./export";
 import {
   buildFmodReadme,
@@ -127,6 +126,7 @@ function sourceSummary(
     commercial_use: commercialUse,
     tags: [],
     default_preset: "",
+    import_group: "",
     presets: [],
     ...overrides,
   };
@@ -613,25 +613,25 @@ describe("exportFmodPack", () => {
     expect(FakeOfflineAudioContext.instances).toHaveLength(0);
   });
 
-  it("rejects a license-blocked pack before rendering with the gate issues", async () => {
-    let caught: unknown;
-    try {
-      await exportFmodPack(externalProject(), {
+  it.each(["unknown", "not_allowed"])(
+    "still builds the pack when commercial_use is %s, recording it in credits",
+    async (commercialUse) => {
+      const result = await exportFmodPack(externalProject(), {
         desktop: true,
-        sources: [sourceSummary("sf2_pad", "not_allowed")],
+        sources: [sourceSummary("sf2_pad", commercialUse)],
         renderResult: renderResultWith([
           { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
         ]),
       });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(ExportBlockedError);
-    expect((caught as ExportBlockedError).issues.map((issue) => issue.code)).toEqual([
-      "W_EXPORT_BLOCKED",
-    ]);
-    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
-  });
+      expect(result.warnings).toEqual([]);
+      expect(FakeOfflineAudioContext.instances.length).toBeGreaterThan(0);
+      const credits = JSON.parse(TEXT_DECODER.decode(result.files[5].data));
+      expect(credits.sources[0]).toMatchObject({
+        source_id: "sf2_pad",
+        commercial_use: commercialUse,
+      });
+    },
+  );
 
   it("rejects a missing OfflineAudioContext", async () => {
     vi.stubGlobal("OfflineAudioContext", undefined);

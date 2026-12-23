@@ -92,7 +92,7 @@ export function buildCreditsManifest(
     if (trackIds) trackIds.push(track.id);
     else trackIdsBySource.set(sourceId, [track.id]);
   }
-  // Duplicate summary ids keep the first entry, same as the license gate.
+  // Duplicate summary ids keep the first entry.
   const summaries = new Map<string, SoundSourceSummary>();
   for (const source of options.sources ?? []) {
     if (!summaries.has(source.id)) summaries.set(source.id, source);

@@ -95,6 +95,11 @@
         "minLength": 1,
         "maxLength": 40
       }
+    },
+    "import_group": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
     }
   },
   "allOf": [

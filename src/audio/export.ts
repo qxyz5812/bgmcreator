@@ -9,12 +9,10 @@ import { encodeMidi } from "./midi";
 import { buildCreditsManifest, creditsFileName, type CreditsManifest } from "./credits";
 import { MASTER_GAIN, scheduleNote } from "./player";
 import {
-  ExportBlockedError,
   exportTrackWarnings,
   externalPcmMap,
   hasExternalTracks,
   isDesktopRuntime,
-  licenseGateIssues,
   loadProjectRender,
   pcmToAudioBuffer,
 } from "./projectRender";
@@ -181,8 +179,6 @@ async function resolveExternalRender(
     return { warnings: [], sources: options.sources };
   }
   const sources = options.sources ?? (await listSoundSources()).sources;
-  const blocked = licenseGateIssues(project, sources);
-  if (blocked.length > 0) throw new ExportBlockedError(blocked);
   const result = options.renderResult ?? (await loadProjectRender(project));
   if (result === null) {
     throw new Error("The project changed while sound sources were rendering; please retry the export.");

@@ -3,7 +3,6 @@ import {
   isTauri,
   renderProjectTracks,
   type ProjectRenderResult,
-  type SoundSourceSummary,
   type ValidationIssue,
 } from "../tauri";
 
@@ -135,67 +134,4 @@ export function exportTrackWarnings(
     });
   });
   return warnings;
-}
-
-/** License gate for export: only installed, referenced, non-builtin sources block. */
-export function licenseGateIssues(
-  project: ProjectView,
-  sources: SoundSourceSummary[],
-): ValidationIssue[] {
-  const referenced = new Set<string>();
-  for (const track of project.tracks) {
-    const sourceId = track.instrument_ref.source_id;
-    if (sourceId !== "synth_8bit") referenced.add(sourceId);
-  }
-  const byId = new Map<string, SoundSourceSummary>();
-  for (const source of sources) {
-    if (!byId.has(source.id)) byId.set(source.id, source);
-  }
-  const issues: ValidationIssue[] = [];
-  for (const sourceId of [...referenced].sort()) {
-    const source = byId.get(sourceId);
-    if (!source || source.builtin) continue;
-    if (source.commercial_use === "allowed") continue;
-    const hint = "Confirm the license in the Sounds page and set commercial use to allowed.";
-    if (source.commercial_use === "unknown") {
-      issues.push({
-        code: "W_LICENSE_UNKNOWN",
-        path: "",
-        message: `sound source '${sourceId}' commercial_use is unknown`,
-        hint,
-      });
-    }
-    issues.push({
-      code: "W_EXPORT_BLOCKED",
-      path: "",
-      message: `export blocked: sound source '${sourceId}' commercial_use is '${source.commercial_use}'`,
-      hint,
-    });
-  }
-  return issues;
-}
-
-const BLOCKED_SOURCE_PATTERN = /sound source '([^']*)' commercial_use is '([^']*)'/;
-
-export class ExportBlockedError extends Error {
-  issues: ValidationIssue[];
-
-  constructor(issues: ValidationIssue[]) {
-    const blocked: Array<{ id: string; commercialUse: string }> = [];
-    for (const issue of issues) {
-      if (issue.code !== "W_EXPORT_BLOCKED") continue;
-      const match = BLOCKED_SOURCE_PATTERN.exec(issue.message);
-      if (match) blocked.push({ id: match[1], commercialUse: match[2] });
-    }
-    blocked.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const message =
-      blocked.length > 0
-        ? `Export blocked: ${blocked
-            .map((entry) => `sound source '${entry.id}' (commercial_use=${entry.commercialUse})`)
-            .join("; ")}`
-        : "Export blocked: a sound source is not licensed for commercial use.";
-    super(message);
-    this.name = "ExportBlockedError";
-    this.issues = issues;
-  }
 }

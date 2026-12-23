@@ -4,7 +4,6 @@ import demo from "../../crates/music-core/tests/fixtures/demo.json";
 import { parseProject, type ProjectView } from "../project";
 import type { ProjectRenderResult, SoundSourceSummary } from "../tauri";
 import { MASTER_GAIN } from "./player";
-import { ExportBlockedError } from "./projectRender";
 import { buildSchedule, trackMix } from "./schedule";
 import {
   MAX_EXPORT_SECONDS,
@@ -381,6 +380,7 @@ function sourceSummary(
     commercial_use: commercialUse,
     tags: [],
     default_preset: "",
+    import_group: "",
     presets: [],
     ...overrides,
   };
@@ -1589,31 +1589,26 @@ describe("external sound source rendering", () => {
     );
   });
 
-  it("blocks export before rendering when an installed source is not allowed", async () => {
-    const project = externalProject();
-    const sources = [sourceSummary("sf2_pad", "unknown")];
-    const options = {
-      desktop: true,
-      sources,
-      renderResult: renderResultWith([
-        { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
-      ]),
-    };
-    let caught: unknown;
-    try {
-      await exportProject(project, {}, options);
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(ExportBlockedError);
-    const blocked = caught as ExportBlockedError;
-    expect(blocked.issues.map((issue) => issue.code)).toEqual([
-      "W_LICENSE_UNKNOWN",
-      "W_EXPORT_BLOCKED",
-    ]);
-    expect(blocked.message).toContain("sf2_pad");
-    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
-  });
+  it.each(["unknown", "not_allowed"])(
+    "still exports when an installed source has commercial_use %s, with no license warnings",
+    async (commercialUse) => {
+      const project = externalProject();
+      const result = await exportProject(project, {}, {
+        desktop: true,
+        sources: [sourceSummary("sf2_pad", commercialUse)],
+        renderResult: renderResultWith([
+          { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+        ]),
+      });
+      expect(result.warnings).toEqual([]);
+      expect(result.warnings.some((issue) => issue.code.includes("LICENSE"))).toBe(false);
+      const pad = result.credits.sources.find((entry) => entry.source_id === "sf2_pad");
+      expect(pad?.commercial_use).toBe(commercialUse);
+      const context = lastContext();
+      expect(context.bufferSources).toHaveLength(1);
+      expect(context.bufferSources[0].starts).toEqual([0]);
+    },
+  );
 
   it("rejects a failed render container with a readable error and no render", async () => {
     const project = externalProject();
@@ -1697,25 +1692,20 @@ describe("external sound source rendering", () => {
     expect(externalContext.oscillators).toHaveLength(0);
   });
 
-  it("blocks stems export before rendering when licensing fails", async () => {
+  it("still exports stems when commercial_use is not_allowed, recording it in credits", async () => {
     const project = externalProject();
-    let caught: unknown;
-    try {
-      await exportStems(project, {
-        desktop: true,
-        sources: [sourceSummary("sf2_pad", "not_allowed")],
-        renderResult: renderResultWith([
-          { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
-        ]),
-      });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(ExportBlockedError);
-    expect((caught as ExportBlockedError).issues.map((issue) => issue.code)).toEqual([
-      "W_EXPORT_BLOCKED",
-    ]);
-    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+    const result = await exportStems(project, {
+      desktop: true,
+      sources: [sourceSummary("sf2_pad", "not_allowed")],
+      renderResult: renderResultWith([
+        { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+      ]),
+    });
+    expect(result.warnings).toEqual([]);
+    expect(result.warnings.some((issue) => issue.code.includes("LICENSE"))).toBe(false);
+    const pad = result.credits.sources.find((entry) => entry.source_id === "sf2_pad");
+    expect(pad?.commercial_use).toBe("not_allowed");
+    expect(result.stems.length).toBeGreaterThan(0);
   });
 });
 
@@ -1915,17 +1905,19 @@ describe("credits manifest export integration", () => {
     });
   });
 
-  it("throws without returning credits when the license gate blocks", async () => {
-    await expect(
-      exportStems(externalProject(), {
-        desktop: true,
-        sources: [sourceSummary("sf2_pad", "unknown")],
-        renderResult: renderResultWith([
-          { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
-        ]),
-      }),
-    ).rejects.toBeInstanceOf(ExportBlockedError);
-    expect(FakeOfflineAudioContext.instances).toHaveLength(0);
+  it("returns credits when commercial_use is unknown and warnings stay empty", async () => {
+    const result = await exportStems(externalProject(), {
+      desktop: true,
+      sources: [sourceSummary("sf2_pad", "unknown")],
+      renderResult: renderResultWith([
+        { track_id: "t_pad", ok: true, pcm: EXTERNAL_PCM, issues: [] },
+      ]),
+    });
+    expect(result.warnings).toEqual([]);
+    expect(result.credits.sources.find((entry) => entry.source_id === "sf2_pad")).toMatchObject({
+      source_id: "sf2_pad",
+      commercial_use: "unknown",
+    });
   });
 
   it("throws without returning credits on validation failure", async () => {

@@ -183,6 +183,48 @@ describe("translate", () => {
     expect(translate("en", "sourceBuiltin")).toBe("built-in");
     expect(translate("zh-Hans", "sourceBuiltin")).toBe("内置");
     expect(translate("zh-Hant", "sourceBuiltin")).toBe("內建");
+    expect(
+      translate("en", "sourceGroupSummary", { group: "GeneralUser GS", count: 2 }),
+    ).toBe("GeneralUser GS · 2 source(s)");
+    expect(
+      translate("zh-Hans", "sourceGroupSummary", { group: "GeneralUser GS", count: 2 }),
+    ).toBe("GeneralUser GS · 2 个音源");
+    expect(
+      translate("zh-Hant", "sourceGroupSummary", { group: "GeneralUser GS", count: 2 }),
+    ).toBe("GeneralUser GS · 2 個音源");
+    expect(
+      translate("en", "sourceGroupToggleLabel", { group: "GeneralUser GS" }),
+    ).toBe("Toggle GeneralUser GS group");
+    expect(
+      translate("zh-Hans", "sourceGroupToggleLabel", { group: "GeneralUser GS" }),
+    ).toBe("展开或收起分组 GeneralUser GS");
+    expect(
+      translate("zh-Hant", "sourceGroupToggleLabel", { group: "GeneralUser GS" }),
+    ).toBe("展開或收合分組 GeneralUser GS");
+    expect(
+      translate("en", "sourceMeta", {
+        type: "sf2",
+        version: "1.0.0",
+        license: "CC0 1.0",
+        count: 2,
+      }),
+    ).toBe("sf2 · 1.0.0 · license: CC0 1.0 · 2 preset(s)");
+    expect(
+      translate("zh-Hans", "sourceMeta", {
+        type: "sf2",
+        version: "1.0.0",
+        license: "CC0 1.0",
+        count: 2,
+      }),
+    ).toBe("sf2 · 1.0.0 · 许可证：CC0 1.0 · 2 个预设");
+    expect(
+      translate("zh-Hant", "sourceMeta", {
+        type: "sf2",
+        version: "1.0.0",
+        license: "CC0 1.0",
+        count: 2,
+      }),
+    ).toBe("sf2 · 1.0.0 · 授權：CC0 1.0 · 2 個預設");
 
     for (const language of ["en", "zh-Hans", "zh-Hant"] as Language[]) {
       const copy = `${translate(language, "soundSourcesScanPrefix")}sound-sources${translate(

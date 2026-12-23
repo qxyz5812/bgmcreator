@@ -194,20 +194,28 @@ pub fn import_sound_source(
             .and_then(Value::as_str)
             .unwrap_or("default")
             .to_owned();
-        let manifest = json!({
-            "manifest_version": "1.0",
-            "id": id,
-            "name": info.display_name,
-            "version": version,
-            "type": info.raw.kind.as_str(),
-            "license": { "name": "Unknown" },
-            "commercial_use": "unknown",
-            "path": path_value,
-            "presets": info.raw.presets,
-            "default_preset": default_preset,
-            "capabilities": { "polyphony": 64, "channels": 2 },
-            "tags": [],
-        });
+        let manifest = {
+            let mut manifest = json!({
+                "manifest_version": "1.0",
+                "id": id,
+                "name": info.display_name,
+                "version": version,
+                "type": info.raw.kind.as_str(),
+                "license": { "name": "Unknown" },
+                "commercial_use": "unknown",
+                "path": path_value,
+                "presets": info.raw.presets,
+                "default_preset": default_preset,
+                "capabilities": { "polyphony": 64, "channels": 2 },
+                "tags": [],
+            });
+            if let Some(group) = &info.raw.import_group {
+                if let Some(object) = manifest.as_object_mut() {
+                    object.insert("import_group".to_owned(), Value::String(group.clone()));
+                }
+            }
+            manifest
+        };
         let report = validate_sound_source(&manifest);
         if !report.valid {
             let detail = report
@@ -1776,6 +1784,8 @@ struct Payload {
 struct RawSource {
     kind: SourceKind,
     display_raw: String,
+    /// Shared group name when one input produces multiple sources (contract §10.2 v1.5).
+    import_group: Option<String>,
     presets: Vec<Value>,
     payload: Payload,
     sf2_basename: Option<String>,
@@ -1922,6 +1932,7 @@ fn detect_sources(
         return Ok(vec![RawSource {
             kind: SourceKind::Sfz,
             display_raw: input_default_display("source"),
+            import_group: None,
             presets,
             payload,
             sf2_basename: None,
@@ -1965,6 +1976,11 @@ fn detect_sources(
             return Err(issues);
         }
         let multiple = parsed.len() > 1;
+        let import_group = if multiple {
+            Some(sanitize_display_name(&input_default_display("")))
+        } else {
+            None
+        };
         let mut sources = Vec::new();
         for (entry, presets) in parsed {
             let basename = entry.rel.rsplit('/').next().unwrap_or(&entry.rel);
@@ -1977,6 +1993,7 @@ fn detect_sources(
             sources.push(RawSource {
                 kind: SourceKind::Sf2,
                 display_raw,
+                import_group: import_group.clone(),
                 presets,
                 payload: Payload {
                     dirs: Vec::new(),
@@ -2005,6 +2022,7 @@ fn detect_sources(
         return Ok(vec![RawSource {
             kind: SourceKind::WavFolder,
             display_raw,
+            import_group: None,
             presets: vec![json!({ "id": "default", "name": preset_name })],
             payload,
             sf2_basename: None,

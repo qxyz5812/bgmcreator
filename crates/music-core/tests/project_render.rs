@@ -1212,6 +1212,56 @@ fn sfz_matches_velocity_and_resamples_with_linear_interpolation() {
 }
 
 #[test]
+fn sfz_fallback_uses_next_matching_region_when_first_sample_is_corrupt() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+    let folder = library.join("SfzFallback");
+    fs::create_dir_all(&folder).expect("create sfz folder");
+    fs::write(folder.join("bad.wav"), b"not a wav").expect("write bad wav");
+    write_constant_wav(&folder.join("good.wav"), 44_100, 0.5, 4_000);
+    fs::write(
+        folder.join("fallback.sfz"),
+        "<region> sample=bad.wav pitch_keycenter=60\n\
+         <region> sample=good.wav pitch_keycenter=60\n",
+    )
+    .expect("write fallback sfz");
+    install_manifest(
+        &library,
+        "SfzFallback",
+        &manifest(
+            "sfz_fallback",
+            "sfz",
+            "SfzFallback",
+            json!([{ "id": "fallback", "name": "Fallback" }]),
+        ),
+    );
+    let outcome = render_project_tracks(
+        &project_json(
+            480,
+            120.0,
+            480,
+            vec![track(
+                "t",
+                "sfz_fallback",
+                "fallback",
+                vec![note(60, 0, 48, 100)],
+            )],
+        ),
+        Some(&library),
+    );
+    assert!(outcome.ok, "issues: {:?}", outcome.issues);
+    let rendered = &outcome.tracks[0];
+    assert!(rendered.ok, "issues: {:?}", rendered.issues);
+    let pcm = rendered.pcm.as_ref().expect("pcm");
+    assert_eq!(pcm.len(), 22_050);
+    assert!(
+        pcm.iter().any(|sample| sample.unsigned_abs() >= 1_000),
+        "fallback sample must produce non-silent output"
+    );
+    assert_eq!(pcm[0], 16_384, "output must come from good.wav");
+}
+
+#[test]
 fn sfz_fails_whole_track_without_usable_region_or_with_unsafe_sample() {
     let root = tempfile::tempdir().expect("temp dir");
     let library = root.path().join("sound-sources");

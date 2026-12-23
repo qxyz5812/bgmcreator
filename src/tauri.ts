@@ -31,6 +31,7 @@ export type SoundSourceSummary = {
   commercial_use: string;
   tags: string[];
   default_preset: string;
+  import_group: string;
   presets: SoundSourcePresetSummary[];
 };
 
@@ -149,6 +150,7 @@ function normalizeSourceSummary(value: unknown): SoundSourceSummary | null {
       typeof value["commercial_use"] === "string" ? value["commercial_use"] : "",
     tags: normalizeTags(value["tags"]),
     default_preset: typeof value["default_preset"] === "string" ? value["default_preset"] : "",
+    import_group: typeof value["import_group"] === "string" ? value["import_group"] : "",
     presets,
   };
 }

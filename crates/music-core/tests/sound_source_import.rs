@@ -411,6 +411,7 @@ fn import_single_sf2_file_parses_presets_and_filters_invalid_records() {
     let manifest = assert_generated_manifest_valid(&library, "Nice Piano 3.1.0");
     assert_eq!(manifest["type"], json!("sf2"));
     assert_eq!(manifest["version"], json!("3.1.0"));
+    assert!(manifest.get("import_group").is_none());
     assert_eq!(
         manifest["path"],
         json!("Nice Piano 3.1.0/Nice Piano 3.1.0.SF2")
@@ -501,6 +502,7 @@ fn import_single_sf3_and_zip_containing_sf3_generate_sf2_sources() {
     let manifest = assert_generated_manifest_valid(&library, "Dummy SF3 1.0");
     assert_eq!(manifest["type"], json!("sf2"));
     assert_eq!(manifest["path"], json!("Dummy SF3 1.0/Dummy SF3 1.0.SF3"));
+    assert!(manifest.get("import_group").is_none());
     assert_eq!(
         manifest["presets"],
         json!([{ "id": "DummyPreset", "name": "DummyPreset", "program": 3, "bank": 1 }])
@@ -529,6 +531,7 @@ fn import_single_sf3_and_zip_containing_sf3_generate_sf2_sources() {
         assert_eq!(manifest["type"], json!("sf2"));
         assert_eq!(manifest["path"], json!(format!("{folder}/{file}")));
         assert_eq!(manifest["presets"][0]["id"], json!(preset));
+        assert_eq!(manifest["import_group"], json!("Fonts"));
         assert!(library.join(folder).join(file).exists());
     }
 
@@ -540,6 +543,7 @@ fn import_single_sf3_and_zip_containing_sf3_generate_sf2_sources() {
     let manifest = assert_generated_manifest_valid(&library, "Folder Sf3");
     assert_eq!(manifest["type"], json!("sf2"));
     assert_eq!(manifest["path"], json!("Folder Sf3/Inst.sf3"));
+    assert!(manifest.get("import_group").is_none());
 }
 
 // Fixture `tests/fixtures/dummy.sf3` comes from
@@ -587,7 +591,49 @@ fn import_multiple_sf2_creates_one_source_per_file_with_dedupe() {
         assert_eq!(manifest["type"], json!("sf2"));
         assert_eq!(manifest["id"], json!(folder));
         assert_eq!(manifest["path"], json!(format!("{folder}/Grand.sf2")));
+        assert_eq!(manifest["import_group"], json!("Duo"));
         assert!(library.join(folder).join("Grand.sf2").exists());
+    }
+}
+
+#[test]
+fn import_group_is_written_for_multi_source_zip_and_recomputed_on_overwrite() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("sound-sources");
+    let bytes = minimal_sf2(&[("Piano", 0, 0)]);
+
+    // Flat multi-sf2 zip: group name is the cleaned zip stem.
+    let zip_path = root.path().join("Zip Pack .zip");
+    write_zip(&zip_path, &[("A.sf2", &bytes), ("B.sf2", &bytes)]);
+    let outcome = import_sound_source(&zip_path, &library, false);
+    assert!(outcome.ok, "issues: {:?}", outcome.issues);
+    let a = assert_generated_manifest_valid(&library, "A");
+    let b = assert_generated_manifest_valid(&library, "B");
+    assert_eq!(a["import_group"], json!("Zip Pack"));
+    assert_eq!(b["import_group"], json!("Zip Pack"));
+
+    // Overwriting the multi-source folder with a single-source input omits the field.
+    let single_root = root.path().join("single");
+    write_file(&single_root.join("A"), "A.sf2", &bytes);
+    let outcome = import_sound_source(&single_root.join("A"), &library, true);
+    assert!(outcome.ok, "issues: {:?}", outcome.issues);
+    let overwritten = assert_generated_manifest_valid(&library, "A");
+    assert!(overwritten.get("import_group").is_none());
+    // Unrelated source in the same batch keeps its group.
+    assert_eq!(
+        assert_generated_manifest_valid(&library, "B")["import_group"],
+        json!("Zip Pack")
+    );
+
+    // Overwriting again with a multi-source input writes the new group name.
+    let multi_root = root.path().join("multi");
+    write_file(&multi_root.join("Fresh Group"), "A.sf2", &bytes);
+    write_file(&multi_root.join("Fresh Group"), "B.sf2", &bytes);
+    let outcome = import_sound_source(&multi_root.join("Fresh Group"), &library, true);
+    assert!(outcome.ok, "issues: {:?}", outcome.issues);
+    for folder in ["A", "B"] {
+        let manifest = assert_generated_manifest_valid(&library, folder);
+        assert_eq!(manifest["import_group"], json!("Fresh Group"));
     }
 }
 

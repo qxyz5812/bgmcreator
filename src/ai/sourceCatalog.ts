@@ -21,6 +21,7 @@ export const BUILTIN_SOURCE: SoundSourceSummary = {
   commercial_use: "allowed",
   tags: ["8-bit", "chiptune", "synth", "retro", "electronic"],
   default_preset: "square_lead",
+  import_group: "",
   presets: [
     { id: "square_lead", name: "Square Lead", tags: ["lead"] },
     { id: "triangle_bass", name: "Triangle Bass", tags: ["bass"] },

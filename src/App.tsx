@@ -19,7 +19,6 @@ import {
 import { AiSettingsPanel } from "./AiSettingsPanel";
 import { exportMidi, exportProject, exportStems } from "./audio/export";
 import { exportFileMime, exportFmodPack } from "./audio/fmodPack";
-import { ExportBlockedError } from "./audio/projectRender";
 import { defaultTrackSettings } from "./audio/schedule";
 import { Editor, type EditorHandle } from "./editor/Editor";
 import { createHistory, record, redo, undo } from "./history";
@@ -93,7 +92,6 @@ export function App() {
   const [loadNonce, setLoadNonce] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [exportIssues, setExportIssues] = useState<ValidationIssue[]>([]);
   const [exportWarnings, setExportWarnings] = useState<ValidationIssue[]>([]);
   const [manifestFile, setManifestFile] = useState<{ name: string; json: string } | null>(null);
   const [creditsFile, setCreditsFile] = useState<{ name: string; json: string } | null>(null);
@@ -152,7 +150,6 @@ export function App() {
     setStemFiles(null);
     setFmodFiles(null);
     setAiNotice(null);
-    setExportIssues([]);
     setExportWarnings([]);
     return true;
   }
@@ -313,7 +310,6 @@ export function App() {
     const project = parsed.project;
     if (!project || exporting || dialogBusy.current) return;
     setExporting(true);
-    setExportIssues([]);
     setExportWarnings([]);
     try {
       let dir: string | null = null;
@@ -369,7 +365,6 @@ export function App() {
       }
       if (result.warnings.length > 0) setExportWarnings(result.warnings);
     } catch (error) {
-      if (error instanceof ExportBlockedError) setExportIssues(error.issues);
       setStatus({
         key: "statusExportFailed",
         params: { error: error instanceof Error ? error.message : String(error) },
@@ -384,7 +379,6 @@ export function App() {
     if (!project || exporting || dialogBusy.current) return;
     setExporting(true);
     setStemFiles(null);
-    setExportIssues([]);
     setExportWarnings([]);
     try {
       let dir: string | null = null;
@@ -452,7 +446,6 @@ export function App() {
       }
       if (result.warnings.length > 0) setExportWarnings(result.warnings);
     } catch (error) {
-      if (error instanceof ExportBlockedError) setExportIssues(error.issues);
       setStatus({
         key: "statusExportFailed",
         params: { error: error instanceof Error ? error.message : String(error) },
@@ -478,7 +471,6 @@ export function App() {
     const project = parsed.project;
     if (!project || exporting || dialogBusy.current) return;
     setExporting(true);
-    setExportIssues([]);
     setExportWarnings([]);
     try {
       let dir: string | null = null;
@@ -513,7 +505,6 @@ export function App() {
     if (!project || exporting || dialogBusy.current) return;
     setExporting(true);
     setFmodFiles(null);
-    setExportIssues([]);
     setExportWarnings([]);
     try {
       let dir: string | null = null;
@@ -555,7 +546,6 @@ export function App() {
       }
       if (result.warnings.length > 0) setExportWarnings(result.warnings);
     } catch (error) {
-      if (error instanceof ExportBlockedError) setExportIssues(error.issues);
       setStatus({
         key: "statusExportFailed",
         params: { error: error instanceof Error ? error.message : String(error) },
@@ -654,9 +644,6 @@ export function App() {
           {formatMessage(t, status)}
           {dirty && <span className="dirty"> · {t("unsavedChanges")}</span>}
         </p>
-        {exportIssues.length > 0 && (
-          <IssueList title={t("errorsHeading")} issues={exportIssues} />
-        )}
         {exportWarnings.length > 0 && (
           <IssueList title={t("warningsHeading")} issues={exportWarnings} />
         )}

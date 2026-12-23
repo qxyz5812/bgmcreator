@@ -8,7 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufReader, Cursor};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use rustysynth_ext::{SoundFont, Synthesizer, SynthesizerSettings};
@@ -878,15 +882,6 @@ pub(crate) struct SfzRegionSpec {
     pub(crate) valid: bool,
 }
 
-pub(crate) struct SfzRegion {
-    pub(crate) lokey: i32,
-    pub(crate) hikey: i32,
-    pub(crate) lovel: i32,
-    pub(crate) hivel: i32,
-    pub(crate) root_pitch: f64,
-    pub(crate) sample: Option<DecodedSample>,
-}
-
 fn sfz_tokens(line: &str) -> Vec<String> {
     let chars: Vec<char> = line.chars().collect();
     let mut tokens = Vec::new();
@@ -1045,27 +1040,75 @@ pub(crate) fn parse_sfz_regions(text: &str) -> Vec<SfzRegionSpec> {
     regions
 }
 
-fn load_sfz_sample(raw: &str, sfz_dir: &Path, source_folder: &Path) -> Result<DecodedSample, ()> {
+type SfzDecodeFn<'a> = dyn FnMut(&Path, &str) -> Result<DecodedSample, Vec<ValidationIssue>> + 'a;
+
+/// Resolve one SFZ `sample=` value to a safe regular WAV inside the source folder.
+fn resolve_sfz_sample_path(
+    raw: &str,
+    sfz_dir: &Path,
+    source_folder: &Path,
+) -> Option<(PathBuf, String)> {
     let cleaned = raw
         .trim()
         .trim_matches('"')
         .trim_matches('\'')
         .trim()
         .to_owned();
-    let segments = safe_relative_segments(&cleaned).ok_or(())?;
-    let Some(last) = segments.last() else {
-        return Err(());
-    };
+    let segments = safe_relative_segments(&cleaned)?;
+    let last = segments.last()?;
     if !extension_matches(last, "wav") {
-        return Err(());
+        return None;
     }
     // `sfz_dir` must itself stay inside the source folder.
     if !path_starts_with(sfz_dir, source_folder) {
-        return Err(());
+        return None;
     }
     let display = segments.join("/");
-    let path = checked_resolve(sfz_dir, &segments, ResourceKind::File, &display).map_err(|_| ())?;
-    decode_wav(&path, &display).map_err(|_| ())
+    let path = checked_resolve(sfz_dir, &segments, ResourceKind::File, &display).ok()?;
+    Some((path, display))
+}
+
+/// Per-call SFZ sample decode cache (contract §11.3 v1.5): each normalized sample path is
+/// decoded at most once, caching both successes and failures for this call only.
+pub(crate) struct SfzSampleCache {
+    samples: Vec<DecodedSample>,
+    by_path: HashMap<PathBuf, Option<usize>>,
+}
+
+impl SfzSampleCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            samples: Vec::new(),
+            by_path: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn sample(&self, index: usize) -> Option<&DecodedSample> {
+        self.samples.get(index)
+    }
+
+    fn load(
+        &mut self,
+        raw: &str,
+        sfz_dir: &Path,
+        source_folder: &Path,
+        decode: &mut SfzDecodeFn<'_>,
+    ) -> Option<usize> {
+        let (path, display) = resolve_sfz_sample_path(raw, sfz_dir, source_folder)?;
+        if let Some(cached) = self.by_path.get(&path) {
+            return *cached;
+        }
+        let entry = match decode(&path, &display) {
+            Ok(sample) => {
+                let index = self.samples.len();
+                self.samples.push(sample);
+                Some(index)
+            }
+            Err(_) => None,
+        };
+        self.by_path.insert(path, entry);
+        entry
+    }
 }
 
 fn path_starts_with(path: &Path, base: &Path) -> bool {
@@ -1075,41 +1118,40 @@ fn path_starts_with(path: &Path, base: &Path) -> bool {
         && path_segments[..base_segments.len()] == base_segments[..]
 }
 
-pub(crate) fn build_sfz_regions(
-    specs: Vec<SfzRegionSpec>,
-    sfz_path: &Path,
-    source_folder: &Path,
-) -> Vec<SfzRegion> {
-    let sfz_dir = sfz_path.parent().unwrap_or(source_folder);
-    specs
-        .into_iter()
-        .map(|spec| {
-            let sample = if spec.valid {
-                spec.sample
-                    .as_deref()
-                    .and_then(|raw| load_sfz_sample(raw, sfz_dir, source_folder).ok())
-            } else {
-                None
-            };
-            SfzRegion {
-                lokey: spec.lokey,
-                hikey: spec.hikey,
-                lovel: spec.lovel,
-                hivel: spec.hivel,
-                root_pitch: spec.pitch_keycenter as f64,
-                sample,
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn region_matches(region: &SfzRegion, pitch: u8, velocity: u8) -> bool {
+fn region_spec_matches(region: &SfzRegionSpec, pitch: u8, velocity: u8) -> bool {
     let pitch = pitch as i32;
     let velocity = velocity as i32;
-    region.lokey <= pitch
+    region.valid
+        && region.lokey <= pitch
         && pitch <= region.hikey
         && region.lovel <= velocity
         && velocity <= region.hivel
+}
+
+/// Pick the first matching SFZ region whose sample decodes, resolving/decoding lazily
+/// (contract §11.3 v1.5): non-matching regions never touch their sample files.
+pub(crate) fn find_sfz_region_sample(
+    specs: &[SfzRegionSpec],
+    sfz_path: &Path,
+    source_folder: &Path,
+    pitch: u8,
+    velocity: u8,
+    cache: &mut SfzSampleCache,
+    decode: &mut SfzDecodeFn<'_>,
+) -> Option<(usize, f64)> {
+    let sfz_dir = sfz_path.parent().unwrap_or(source_folder);
+    for spec in specs {
+        if !region_spec_matches(spec, pitch, velocity) {
+            continue;
+        }
+        let Some(raw) = spec.sample.as_deref() else {
+            continue;
+        };
+        if let Some(index) = cache.load(raw, sfz_dir, source_folder, decode) {
+            return Some((index, spec.pitch_keycenter as f64));
+        }
+    }
+    None
 }
 
 pub(crate) fn resolve_sfz_target(
@@ -1166,16 +1208,32 @@ fn render_sfz_preview(
     layout: &SourceLayout,
     preset: &str,
 ) -> Result<Vec<f32>, Vec<ValidationIssue>> {
+    render_sfz_preview_with_decoder(layout, preset, &mut |path, display| {
+        decode_wav(path, display)
+    })
+}
+
+fn render_sfz_preview_with_decoder(
+    layout: &SourceLayout,
+    preset: &str,
+    decode: &mut SfzDecodeFn<'_>,
+) -> Result<Vec<f32>, Vec<ValidationIssue>> {
     let (sfz_path, sfz_display) = resolve_sfz_target(layout, preset)?;
 
     let text = read_utf8_file(&sfz_path, &sfz_display)?;
     let specs = parse_sfz_regions(&text);
-    let regions = build_sfz_regions(specs, &sfz_path, &layout.source_folder);
+    let mut cache = SfzSampleCache::new();
     let mut output = vec![0.0f32; PREVIEW_TOTAL_FRAMES];
     for (pitch, start, end) in PREVIEW_NOTES {
-        let Some(region) = regions.iter().find(|region| {
-            region.sample.is_some() && region_matches(region, pitch, PREVIEW_VELOCITY)
-        }) else {
+        let Some((sample_index, root_pitch)) = find_sfz_region_sample(
+            &specs,
+            &sfz_path,
+            &layout.source_folder,
+            pitch,
+            PREVIEW_VELOCITY,
+            &mut cache,
+            decode,
+        ) else {
             return Err(vec![preview_issue(
                 "E_LOAD_FAILED",
                 sfz_display,
@@ -1183,8 +1241,15 @@ fn render_sfz_preview(
                 "Check the region key/velocity ranges and sample files in the SFZ source.",
             )]);
         };
-        let sample = region.sample.as_ref().expect("region sample checked");
-        add_resampled_note(&mut output, sample, region.root_pitch, pitch, start, end);
+        let Some(sample) = cache.sample(sample_index) else {
+            return Err(vec![preview_issue(
+                "E_LOAD_FAILED",
+                sfz_display,
+                format!("no usable SFZ region found for pitch {pitch}"),
+                "Check the region key/velocity ranges and sample files in the SFZ source.",
+            )]);
+        };
+        add_resampled_note(&mut output, sample, root_pitch, pitch, start, end);
     }
     Ok(output)
 }
@@ -1204,12 +1269,76 @@ pub(crate) fn preset_int_field(value: &Value, key: &str, bounds: (i32, i32)) -> 
         .then_some(number as i32)
 }
 
+const SOUNDFONT_CACHE_CAPACITY: usize = 2;
+
+#[derive(Clone, PartialEq, Eq)]
+struct SoundFontCacheKey {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// Bounded, process-wide read-only `Arc<SoundFont>` cache shared by preview and project
+/// render (contract `sound-source.md` §11.4, `project-render.md` §3.5).
+///
+/// Only the parsed immutable SoundFont is cached; synthesizer/voice/PCM state never is.
+static SOUNDFONT_CACHE: Mutex<Vec<(SoundFontCacheKey, Arc<SoundFont>)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+static SOUNDFONT_PARSE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+fn soundfont_cache_lock() -> std::sync::MutexGuard<'static, Vec<(SoundFontCacheKey, Arc<SoundFont>)>>
+{
+    SOUNDFONT_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn soundfont_cache_get(key: &SoundFontCacheKey) -> Option<Arc<SoundFont>> {
+    let mut cache = soundfont_cache_lock();
+    let position = cache.iter().position(|(cached, _)| cached == key)?;
+    let entry = cache.remove(position);
+    let sound_font = Arc::clone(&entry.1);
+    cache.push(entry);
+    Some(sound_font)
+}
+
+fn soundfont_cache_insert(key: SoundFontCacheKey, sound_font: Arc<SoundFont>) {
+    let mut cache = soundfont_cache_lock();
+    if let Some(position) = cache.iter().position(|(cached, _)| cached == &key) {
+        cache.remove(position);
+    }
+    while cache.len() >= SOUNDFONT_CACHE_CAPACITY {
+        cache.remove(0);
+    }
+    cache.push((key, sound_font));
+}
+
 pub(crate) fn load_soundfont(
     layout: &SourceLayout,
 ) -> Result<(Arc<SoundFont>, String), Vec<ValidationIssue>> {
     let resource = resolve_manifest_resource(layout, ResourceKind::File)?;
     let display_rel = resource.display_rel.clone();
-    let file = fs::File::open(&resource.path).map_err(|error| {
+    let metadata = fs::metadata(&resource.path).map_err(|error| {
+        vec![preview_issue(
+            "E_LOAD_FAILED",
+            display_rel.clone(),
+            format!(
+                "failed to open SoundFont '{display_rel}': {}",
+                io_error_kind(&error)
+            ),
+            "Check that the SoundFont file exists inside the sound source folder.",
+        )]
+    })?;
+    let key = SoundFontCacheKey {
+        path: resource.path,
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    };
+    if let Some(sound_font) = soundfont_cache_get(&key) {
+        return Ok((sound_font, display_rel));
+    }
+    let file = fs::File::open(&key.path).map_err(|error| {
         vec![preview_issue(
             "E_LOAD_FAILED",
             display_rel.clone(),
@@ -1221,6 +1350,8 @@ pub(crate) fn load_soundfont(
         )]
     })?;
     let mut reader = BufReader::new(file);
+    #[cfg(test)]
+    SOUNDFONT_PARSE_COUNT.fetch_add(1, Ordering::SeqCst);
     let sound_font = SoundFont::new(&mut reader).map_err(|error| {
         vec![preview_issue(
             "E_LOAD_FAILED",
@@ -1229,7 +1360,9 @@ pub(crate) fn load_soundfont(
             "Use a standard SF2 or SF3 SoundFont file; damaged files are not supported.",
         )]
     })?;
-    Ok((Arc::new(sound_font), display_rel))
+    let sound_font = Arc::new(sound_font);
+    soundfont_cache_insert(key, Arc::clone(&sound_font));
+    Ok((sound_font, display_rel))
 }
 
 fn render_sf2_preview(
@@ -1617,5 +1750,318 @@ mod tests {
         assert!(safe_relative_segments("sub/trail.").is_none());
         assert!(safe_relative_segments("sub/trail ").is_none());
         assert!(safe_relative_segments("sub/.../x.wav").is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // SFZ on-demand decoding with an injected decoder
+    // -----------------------------------------------------------------------
+
+    fn sfz_test_layout(root: &Path, sfz_text: &str, files: &[&str]) -> SourceLayout {
+        let source_folder = root.join("sound-sources").join("Sfz");
+        fs::create_dir_all(&source_folder).expect("create sfz folder");
+        fs::write(source_folder.join("inst.sfz"), sfz_text).expect("write sfz");
+        for file in files {
+            let path = source_folder.join(file);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("create sample parent");
+            }
+            fs::write(path, b"stub").expect("write sample stub");
+        }
+        SourceLayout {
+            source_folder,
+            managed_folder: Some("Sfz".to_owned()),
+            manifest_path: "Sfz".to_owned(),
+        }
+    }
+
+    fn fake_sample(amplitude: f32) -> DecodedSample {
+        DecodedSample {
+            samples: vec![amplitude; 64],
+            sample_rate: 44_100.0,
+        }
+    }
+
+    #[test]
+    fn sfz_preview_decodes_only_matching_regions_and_caches_one_path_once() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let layout = sfz_test_layout(
+            root.path(),
+            "<region> sample=unmatched.wav lokey=100 hikey=127\n\
+             <region> sample=unmatched.wav hivel=99\n\
+             <region> sample=missing-unmatched.wav lokey=100 hikey=127\n\
+             <region> sample=../outside.wav lokey=100 hikey=127\n\
+             <region> sample=tone.wav pitch_keycenter=60\n\
+             <region> sample=./tone.wav pitch_keycenter=60\n",
+            &["tone.wav", "unmatched.wav"],
+        );
+        let mut calls: Vec<String> = Vec::new();
+        let mut decoder = |_path: &Path, display: &str| {
+            calls.push(display.to_owned());
+            Ok(fake_sample(0.25))
+        };
+        let output =
+            render_sfz_preview_with_decoder(&layout, "inst", &mut decoder).expect("preview ok");
+        // Real non-matching samples exist and are decodable, yet are never decoded; the
+        // two path spellings of the matching sample share one decode.
+        assert_eq!(calls, ["tone.wav"]);
+        assert!(!calls.iter().any(|call| call == "unmatched.wav"));
+        assert!(output.iter().any(|value| *value > 0.0));
+    }
+
+    #[test]
+    fn sfz_preview_falls_back_after_failed_region_and_caches_failures() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let layout = sfz_test_layout(
+            root.path(),
+            "<region> sample=bad.wav pitch_keycenter=60\n\
+             <region> sample=good.wav pitch_keycenter=60\n",
+            &["bad.wav", "good.wav"],
+        );
+        let mut calls: Vec<String> = Vec::new();
+        let mut decoder = |_path: &Path, display: &str| {
+            calls.push(display.to_owned());
+            if display == "bad.wav" {
+                Err(vec![preview_issue(
+                    "E_LOAD_FAILED",
+                    display,
+                    "bad sample",
+                    "fix sample",
+                )])
+            } else {
+                Ok(fake_sample(0.5))
+            }
+        };
+        let output =
+            render_sfz_preview_with_decoder(&layout, "inst", &mut decoder).expect("fallback ok");
+        // The failing region is tried once and cached; the good sample is decoded once.
+        assert_eq!(calls, ["bad.wav", "good.wav"]);
+        assert!(output.iter().any(|value| *value >= 0.5));
+    }
+
+    #[test]
+    fn sfz_preview_fails_when_all_matching_regions_fail() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let layout = sfz_test_layout(
+            root.path(),
+            "<region> sample=bad1.wav pitch_keycenter=60\n\
+             <region> sample=bad2.wav pitch_keycenter=60\n",
+            &["bad1.wav", "bad2.wav"],
+        );
+        let mut calls: Vec<String> = Vec::new();
+        let mut decoder = |_path: &Path, display: &str| {
+            calls.push(display.to_owned());
+            Err(vec![preview_issue(
+                "E_LOAD_FAILED",
+                display,
+                "bad sample",
+                "fix sample",
+            )])
+        };
+        let issues = render_sfz_preview_with_decoder(&layout, "inst", &mut decoder)
+            .expect_err("all regions fail");
+        assert_eq!(calls, ["bad1.wav", "bad2.wav"]);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.code == "E_LOAD_FAILED" && issue.path == "inst.sfz"));
+    }
+
+    // -----------------------------------------------------------------------
+    // SoundFont cache
+    // -----------------------------------------------------------------------
+
+    static CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
+    const DUMMY_SF3_TEST: &[u8] = include_bytes!("../tests/fixtures/dummy.sf3");
+
+    fn cache_test_guard() -> std::sync::MutexGuard<'static, ()> {
+        CACHE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn reset_soundfont_cache_for_test() {
+        soundfont_cache_lock().clear();
+        SOUNDFONT_PARSE_COUNT.store(0, Ordering::SeqCst);
+    }
+
+    fn parse_count() -> usize {
+        SOUNDFONT_PARSE_COUNT.load(Ordering::SeqCst)
+    }
+
+    fn cache_len() -> usize {
+        soundfont_cache_lock().len()
+    }
+
+    fn soundfont_layout(root: &Path, folder: &str, file_name: &str, bytes: &[u8]) -> SourceLayout {
+        let source_folder = root.join("sound-sources").join(folder);
+        fs::create_dir_all(&source_folder).expect("create soundfont folder");
+        fs::write(source_folder.join(file_name), bytes).expect("write soundfont");
+        SourceLayout {
+            source_folder,
+            managed_folder: Some(folder.to_owned()),
+            manifest_path: format!("{folder}/{file_name}"),
+        }
+    }
+
+    #[test]
+    fn soundfont_cache_reuses_parsed_font_and_reloads_after_file_change() {
+        let _guard = cache_test_guard();
+        reset_soundfont_cache_for_test();
+        let root = tempfile::tempdir().expect("temp dir");
+        let layout = soundfont_layout(root.path(), "Dummy", "dummy.sf3", DUMMY_SF3_TEST);
+
+        let (first, display) = load_soundfont(&layout).expect("first load");
+        assert_eq!(display, "dummy.sf3");
+        let (second, _) = load_soundfont(&layout).expect("cached load");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(parse_count(), 1);
+
+        // mtime change invalidates the cache entry even with identical bytes.
+        let path = layout.source_folder.join("dummy.sf3");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open sf3");
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_234_567))
+            .expect("set mtime");
+        drop(file);
+        let (third, _) = load_soundfont(&layout).expect("reloaded");
+        assert!(!Arc::ptr_eq(&first, &third));
+        assert_eq!(parse_count(), 2);
+
+        // Replacing the file with corrupt data misses and fails; failures are not cached.
+        fs::write(&path, b"not a soundfont").expect("replace sf3");
+        let issues = load_soundfont(&layout).expect_err("corrupt file fails");
+        assert!(issues.iter().any(|issue| issue.code == "E_LOAD_FAILED"));
+        assert_eq!(parse_count(), 3);
+        let _ = load_soundfont(&layout).expect_err("still fails");
+        assert_eq!(parse_count(), 4);
+    }
+
+    #[test]
+    fn soundfont_cache_is_bounded_and_evicts_old_entries() {
+        let _guard = cache_test_guard();
+        reset_soundfont_cache_for_test();
+        let root = tempfile::tempdir().expect("temp dir");
+        let layout_a = soundfont_layout(root.path(), "A", "a.sf3", DUMMY_SF3_TEST);
+        let layout_b = soundfont_layout(root.path(), "B", "b.sf3", DUMMY_SF3_TEST);
+        let layout_c = soundfont_layout(root.path(), "C", "c.sf3", DUMMY_SF3_TEST);
+
+        load_soundfont(&layout_a).expect("load A");
+        load_soundfont(&layout_b).expect("load B");
+        load_soundfont(&layout_c).expect("load C");
+        assert_eq!(parse_count(), 3);
+        assert!(cache_len() <= SOUNDFONT_CACHE_CAPACITY);
+
+        // B is still resident; A was evicted as the oldest entry.
+        load_soundfont(&layout_b).expect("cached B");
+        assert_eq!(parse_count(), 3);
+        load_soundfont(&layout_a).expect("reload A");
+        assert_eq!(parse_count(), 4);
+        assert!(cache_len() <= SOUNDFONT_CACHE_CAPACITY);
+    }
+
+    #[test]
+    fn soundfont_cache_is_safe_under_concurrent_first_loads() {
+        let _guard = cache_test_guard();
+        reset_soundfont_cache_for_test();
+        let root = tempfile::tempdir().expect("temp dir");
+        let layout = soundfont_layout(root.path(), "Concurrent", "font.sf3", DUMMY_SF3_TEST);
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let barrier = Arc::clone(&barrier);
+            let source_folder = layout.source_folder.clone();
+            let managed_folder = layout.managed_folder.clone();
+            let manifest_path = layout.manifest_path.clone();
+            handles.push(std::thread::spawn(move || {
+                let layout = SourceLayout {
+                    source_folder,
+                    managed_folder,
+                    manifest_path,
+                };
+                barrier.wait();
+                load_soundfont(&layout).map(|_| ())
+            }));
+        }
+        for handle in handles {
+            handle
+                .join()
+                .expect("worker must not panic")
+                .expect("load must succeed");
+        }
+        let count_after_threads = parse_count();
+        assert!((1..=4).contains(&count_after_threads));
+        assert_eq!(cache_len(), 1);
+
+        // Once populated, subsequent loads hit the cache.
+        load_soundfont(&layout).expect("cached load");
+        assert_eq!(parse_count(), count_after_threads);
+    }
+
+    #[test]
+    fn soundfont_cache_is_shared_by_preview_and_project_render() {
+        let _guard = cache_test_guard();
+        reset_soundfont_cache_for_test();
+        let root = tempfile::tempdir().expect("temp dir");
+        let library = root.path().join("sound-sources");
+        let folder = library.join("Dummy");
+        fs::create_dir_all(&folder).expect("create folder");
+        fs::write(folder.join("dummy.sf3"), DUMMY_SF3_TEST).expect("write sf3");
+        let manifest = serde_json::json!({
+            "manifest_version": "1.0",
+            "id": "sf3_src",
+            "name": "Dummy SF3",
+            "version": "1.0.0",
+            "type": "sf2",
+            "license": { "name": "Unknown" },
+            "commercial_use": "unknown",
+            "path": "Dummy/dummy.sf3",
+            "presets": [{ "id": "dummy", "name": "Dummy", "program": 0, "bank": 0 }],
+            "default_preset": "dummy",
+            "capabilities": { "polyphony": 64, "channels": 2 }
+        });
+        fs::write(
+            library.join("Dummy.source.json"),
+            serde_json::to_string_pretty(&manifest).expect("serialize manifest"),
+        )
+        .expect("write manifest");
+
+        let preview = preview_sound_source("sf3_src", "dummy", Some(&library));
+        assert!(preview.ok, "preview issues: {:?}", preview.issues);
+        assert_eq!(parse_count(), 1);
+
+        let project = serde_json::json!({
+            "ppq": 480,
+            "tempo": 120.0,
+            "length_ticks": 480,
+            "tracks": [
+                {
+                    "id": "t1",
+                    "instrument_ref": { "source_id": "sf3_src", "preset": "dummy" },
+                    "notes": [{ "pitch": 60, "start_tick": 0, "duration_ticks": 240, "velocity": 100 }]
+                },
+                {
+                    "id": "t2",
+                    "instrument_ref": { "source_id": "sf3_src", "preset": "dummy" },
+                    "notes": [{ "pitch": 64, "start_tick": 0, "duration_ticks": 240, "velocity": 100 }]
+                }
+            ]
+        });
+        let outcome =
+            crate::project_render::render_project_tracks(&project.to_string(), Some(&library));
+        assert!(outcome.ok, "render issues: {:?}", outcome.issues);
+        assert_eq!(outcome.tracks.len(), 2);
+        for track in &outcome.tracks {
+            assert!(track.ok, "track issues: {:?}", track.issues);
+            assert!(track
+                .pcm
+                .as_ref()
+                .is_some_and(|pcm| pcm.iter().any(|sample| *sample != 0)));
+        }
+        assert_eq!(
+            parse_count(),
+            1,
+            "project render must reuse the preview cache"
+        );
     }
 }
