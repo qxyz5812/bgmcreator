@@ -58,7 +58,7 @@
 - 任务单、实现报告、审查报告的格式见 `docs/contracts/agent-handoff.md`。
 - 小改动可跳过任务单和 architect，但 reviewer 审查与验证不可省。
 - 契约先行：接口或数据形状变化，先改契约，再改实现。
-- 一个任务一个分支；reviewer 通过后 PM 提交；push 前必须得到用户同意。
+- 直接在 `main` 上开发；reviewer 通过后 PM 提交；push 前必须得到用户同意。
 
 ## 硬性要求
 
