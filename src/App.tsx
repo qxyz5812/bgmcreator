@@ -72,6 +72,13 @@ const TABS: Array<{ id: Tab; label: TranslationKey }> = [
   { id: "project", label: "tabProject" },
 ];
 
+const LANGUAGE_OPTIONS = [
+  { value: "en", label: "English" },
+  { value: "zh-Hans", label: "简体中文" },
+  { value: "zh-Hant", label: "繁體中文" },
+  { value: "ja", label: "日本語" },
+] as const;
+
 const TAB_ICONS: Record<Tab, ReactNode> = {
   edit: (
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -623,6 +630,9 @@ export function App() {
     fmodFiles !== null ||
     !desktop;
   const projectTitle = parsed.project?.title ?? t("projectHeading");
+  const languageName =
+    LANGUAGE_OPTIONS.find((option) => option.value === language)?.label ?? "English";
+  const themeName = theme === "dark" ? t("themeDark") : t("themeLight");
 
   return (
     <main className="app" onContextMenu={handleContextMenu}>
@@ -661,24 +671,25 @@ export function App() {
           ))}
         </div>
         <div className="sidebar-tools">
-          <div className="theme-toggle" role="group" aria-label={t("theme")}>
-            <button
-              type="button"
-              aria-pressed={theme === "dark"}
-              onClick={() => chooseTheme("dark")}
+          <label
+            className="icon-utility language-picker"
+            title={`${t("language")}: ${languageName}`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
             >
-              {t("themeDark")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={theme === "light"}
-              onClick={() => chooseTheme("light")}
-            >
-              {t("themeLight")}
-            </button>
-          </div>
-          <label className="language-select">
-            <span>{t("language")}</span>
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18" />
+              <ellipse cx="12" cy="12" rx="4" ry="9" />
+            </svg>
             <select
               aria-label={t("language")}
               value={language}
@@ -687,12 +698,35 @@ export function App() {
                 if (isLanguage(next)) setLanguage(next);
               }}
             >
-              <option value="en">English</option>
-              <option value="zh-Hans">简体中文</option>
-              <option value="zh-Hant">繁體中文</option>
-              <option value="ja">日本語</option>
+              {LANGUAGE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
           </label>
+          <button
+            type="button"
+            className="icon-utility theme-toggle-button"
+            aria-label={`${t("theme")}: ${themeName}`}
+            title={`${t("theme")}: ${themeName}`}
+            onClick={() => chooseTheme(theme === "dark" ? "light" : "dark")}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
         </div>
       </aside>
 
