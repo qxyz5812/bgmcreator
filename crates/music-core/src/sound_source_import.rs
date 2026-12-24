@@ -119,7 +119,7 @@ pub fn import_sound_source(
                         "failed to inspect sound source library target '{}': {error}",
                         info.folder
                     ),
-                    "确认音源库目录可读且可写后重试；未导入任何文件。",
+                    "Check that the sound source library directory is readable and writable, then retry; no files were imported.",
                 ));
                 continue;
             }
@@ -133,7 +133,7 @@ pub fn import_sound_source(
                     format!(
                         "failed to inspect sound source library target '{manifest_file}': {error}"
                     ),
-                    "确认音源库目录可读且可写后重试；未导入任何文件。",
+                    "Check that the sound source library directory is readable and writable, then retry; no files were imported.",
                 ));
                 continue;
             }
@@ -230,7 +230,7 @@ pub fn import_sound_source(
                     "generated manifest for sound source '{}' is invalid: {detail}",
                     info.display_name
                 ),
-                "该输入的文件名或目录结构无法生成有效 manifest；重命名或整理后重试。",
+                "This input's name or folder structure cannot produce a valid manifest; rename or reorganize it and retry.",
             ));
             continue;
         }
@@ -313,7 +313,7 @@ pub fn delete_sound_source(source_id: &str, library_dir: &Path) -> SoundSourceDe
             "E_FORMAT_UNSUPPORTED",
             "",
             format!("built-in sound source '{BUILTIN_SOURCE_ID}' cannot be deleted"),
-            "内置音源不可删除；只能删除从音源库导入的音源。",
+            "The built-in sound source cannot be deleted; only sources imported into the library can be deleted.",
         )]);
     }
 
@@ -334,7 +334,7 @@ pub fn delete_sound_source(source_id: &str, library_dir: &Path) -> SoundSourceDe
             "E_SOURCE_NOT_FOUND",
             "",
             format!("sound source '{source_id}' is not installed in the sound source library"),
-            "确认 source_id 或刷新音源列表后重试。",
+            "Check the source_id or refresh the sound source list and retry.",
         )]);
     };
 
@@ -381,7 +381,7 @@ pub fn delete_sound_source(source_id: &str, library_dir: &Path) -> SoundSourceDe
                 "E_LOAD_FAILED",
                 file_name.clone(),
                 format!("failed to inspect sound source manifest '{file_name}': {error}"),
-                "确认音源库目录可读后重试；未删除任何文件。",
+                "Check that the sound source library directory is readable, then retry; no files were deleted.",
             )]);
         }
     }
@@ -403,7 +403,7 @@ pub fn delete_sound_source(source_id: &str, library_dir: &Path) -> SoundSourceDe
                 "E_LOAD_FAILED",
                 folder.to_owned(),
                 format!("failed to inspect sound source directory '{folder}': {error}"),
-                "确认音源库目录可读后重试；未删除任何文件。",
+                "Check that the sound source library directory is readable, then retry; no files were deleted.",
             )]);
         }
     };
@@ -417,7 +417,7 @@ pub fn delete_sound_source(source_id: &str, library_dir: &Path) -> SoundSourceDe
                     "E_LOAD_FAILED",
                     folder.to_owned(),
                     format!("failed to delete sound source directory '{folder}': {error}"),
-                    "确认音源目录可写后重试；manifest 已保留，可在重试时继续删除。",
+                    "Check that the sound source directory is writable and retry; the manifest was kept so deletion can continue on retry.",
                 )]);
             }
         }
@@ -430,7 +430,7 @@ pub fn delete_sound_source(source_id: &str, library_dir: &Path) -> SoundSourceDe
                 "E_LOAD_FAILED",
                 file_name.clone(),
                 format!("failed to delete sound source manifest '{file_name}': {error}"),
-                "确认音源库目录可写后重试；目录已删除时仍可继续删除 manifest。",
+                "Check that the sound source library directory is writable and retry; the manifest can still be deleted after the folder is removed.",
             )]);
         }
     }
@@ -987,7 +987,7 @@ fn unsupported_layout(path: &str, reason: impl Into<String>) -> ValidationIssue 
         "E_FORMAT_UNSUPPORTED",
         path.to_owned(),
         format!("cannot delete sound source: {}", reason.into()),
-        "该 manifest 不是受管布局（<folder>/ 与库根 <folder>.source.json 成对）；请手动清理。",
+        "This manifest is not in the managed layout (<folder>/ paired with <folder>.source.json at the library root); clean it up manually.",
     )
 }
 
@@ -1061,7 +1061,7 @@ fn count_regular_files(path: &Path, rel: &str) -> Result<(u64, u64), ValidationI
                 "E_LOAD_FAILED",
                 rel.to_owned(),
                 format!("failed to inspect existing sound source '{rel}': {error}"),
-                "确认音源库目录可读后重试；未导入任何文件。",
+                "Check that the sound source library directory is readable, then retry; no files were imported.",
             ));
         }
     };
@@ -1085,7 +1085,7 @@ fn walk_count(
             "E_LOAD_FAILED",
             rel_dir.to_owned(),
             format!("failed to read existing sound source directory '{rel_dir}': {error}"),
-            "确认音源库目录可读后重试；未导入任何文件。",
+            "Check that the sound source library directory is readable, then retry; no files were imported.",
         )
     })?;
     for entry in entries {
@@ -1094,7 +1094,7 @@ fn walk_count(
                 "E_LOAD_FAILED",
                 rel_dir.to_owned(),
                 format!("failed to read existing sound source directory '{rel_dir}': {error}"),
-                "确认音源库目录可读后重试；未导入任何文件。",
+                "Check that the sound source library directory is readable, then retry; no files were imported.",
             )
         })?;
         let file_type = entry.file_type().map_err(|error| {
@@ -1102,7 +1102,7 @@ fn walk_count(
                 "E_LOAD_FAILED",
                 rel_dir.to_owned(),
                 format!("failed to inspect existing sound source entry: {error}"),
-                "确认音源库目录可读后重试；未导入任何文件。",
+                "Check that the sound source library directory is readable, then retry; no files were imported.",
             )
         })?;
         if file_type.is_symlink() {
@@ -1122,7 +1122,7 @@ fn walk_count(
                     "E_LOAD_FAILED",
                     rel.clone(),
                     format!("failed to inspect existing sound source file '{rel}': {error}"),
-                    "确认音源库目录可读后重试；未导入任何文件。",
+                    "Check that the sound source library directory is readable, then retry; no files were imported.",
                 )
             })?;
             *count += 1;
@@ -1166,7 +1166,7 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
             "E_LOAD_FAILED",
             "",
             "sound source path is empty",
-            "选择一个音源文件夹、.zip 压缩包或 .sf2/.sf3 文件后重试。",
+            "Choose a sound source folder, a .zip archive or a .sf2/.sf3 file and retry.",
         )]);
     }
     let metadata = match fs::symlink_metadata(source_path) {
@@ -1176,7 +1176,7 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
                 "E_LOAD_FAILED",
                 "",
                 "selected sound source path does not exist",
-                "确认所选文件夹或文件存在且可读后重试。",
+                "Check that the selected folder or file exists and is readable, then retry.",
             )]);
         }
         Err(error) => {
@@ -1184,7 +1184,7 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
                 "E_LOAD_FAILED",
                 "",
                 format!("failed to inspect the selected sound source path: {error}"),
-                "确认所选文件夹或文件存在且可读后重试。",
+                "Check that the selected folder or file exists and is readable, then retry.",
             )]);
         }
     };
@@ -1194,7 +1194,7 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
             "E_FORMAT_UNSUPPORTED",
             "",
             "selected sound source path is a symbolic link",
-            "选择真实文件夹或文件，而不是符号链接。",
+            "Choose a real folder or file, not a symbolic link.",
         )]);
     }
     if file_type.is_dir() {
@@ -1215,7 +1215,7 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
                 "E_FORMAT_UNSUPPORTED",
                 "",
                 "selected file name is not valid UTF-8",
-                "把文件名改成有效 UTF-8 后重试。",
+                "Rename the file to valid UTF-8 and retry.",
             )]);
         };
         let file_name = file_name.to_owned();
@@ -1258,14 +1258,14 @@ fn load_input(source_path: &Path) -> Result<InputData, Issues> {
             format!(
                 "unsupported sound source file type '{file_name}'; expected .zip, .sf2 or .sf3"
             ),
-            "选择 .zip 压缩包、单个 .sf2/.sf3 文件，或包含 .sf2/.sf3/.sfz/.wav 的文件夹。",
+            "Choose a .zip archive, a single .sf2/.sf3 file, or a folder containing .sf2/.sf3/.sfz/.wav files.",
         )]);
     }
     Err(vec![issue(
         "E_FORMAT_UNSUPPORTED",
         "",
         "selected sound source path is not a regular file or directory",
-        "选择真实文件夹或普通文件，而不是特殊文件。",
+        "Choose a real folder or regular file, not a special file.",
     )])
 }
 
@@ -1323,7 +1323,7 @@ fn walk_folder(
                 } else {
                     format!("failed to read sound source folder '{rel_dir}': {error}")
                 },
-                "确认所选文件夹存在、为目录且可读后重试。",
+                "Check that the selected folder exists, is a directory and is readable, then retry.",
             ));
             return;
         }
@@ -1336,7 +1336,7 @@ fn walk_folder(
                 "E_LOAD_FAILED",
                 rel_dir.to_owned(),
                 format!("failed to read a sound source folder entry: {error}"),
-                "确认所选文件夹可读后重试。",
+                "Check that the selected folder is readable and retry.",
             )),
         }
     }
@@ -1349,7 +1349,7 @@ fn walk_folder(
                 "E_FORMAT_UNSUPPORTED",
                 join_rel(rel_dir, &lossy),
                 "sound source entry name is not valid UTF-8",
-                "把该条目改成有效 UTF-8 的文件名或目录名后重试。",
+                "Rename the entry to a valid UTF-8 file or directory name and retry.",
             ));
             continue;
         };
@@ -1364,7 +1364,7 @@ fn walk_folder(
                     "E_LOAD_FAILED",
                     rel.clone(),
                     format!("failed to inspect sound source entry '{rel}': {error}"),
-                    "确认所选文件夹可读后重试。",
+                    "Check that the selected folder is readable and retry.",
                 ));
                 continue;
             }
@@ -1374,7 +1374,7 @@ fn walk_folder(
                 "E_FORMAT_UNSUPPORTED",
                 rel.clone(),
                 format!("sound source entry '{rel}' is a symbolic link"),
-                "移除符号链接，改为放入真实文件或目录后重试。",
+                "Remove the symbolic link, add a real file or directory, and retry.",
             ));
             continue;
         }
@@ -1389,7 +1389,7 @@ fn walk_folder(
                         "E_LOAD_FAILED",
                         rel.clone(),
                         format!("failed to inspect sound source file '{rel}': {error}"),
-                        "确认所选文件夹可读后重试。",
+                        "Check that the selected folder is readable and retry.",
                     ));
                     continue;
                 }
@@ -1406,7 +1406,7 @@ fn walk_folder(
                 "E_FORMAT_UNSUPPORTED",
                 rel.clone(),
                 format!("sound source entry '{rel}' is not a regular file or directory"),
-                "只保留普通文件和目录后重试。",
+                "Keep only regular files and directories and retry.",
             ));
         }
     }
@@ -1429,7 +1429,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
             "E_LOAD_FAILED",
             "",
             format!("failed to open zip archive '{file_name}': {error}"),
-            "确认压缩包存在且可读后重试。",
+            "Check that the archive exists and is readable, then retry.",
         )]
     })?;
     let mut archive = ZipArchive::new(file).map_err(|error| match error {
@@ -1437,13 +1437,13 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
             "E_LOAD_FAILED",
             "",
             format!("failed to read zip archive '{file_name}': {error}"),
-            "确认压缩包可读后重试。",
+            "Check that the archive is readable and retry.",
         )],
         _ => vec![issue(
             "E_FORMAT_UNSUPPORTED",
             "",
             format!("'{file_name}' is not a valid zip archive"),
-            "确认所选文件是标准 .zip 压缩包；不支持损坏或不完整的压缩包。",
+            "Make sure the selected file is a standard .zip archive; damaged or incomplete archives are not supported.",
         )],
     })?;
     if archive.has_duplicate_names() {
@@ -1451,7 +1451,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
             "E_FORMAT_UNSUPPORTED",
             "",
             "zip archive contains duplicate entry names",
-            "重新打包压缩包，确保每个条目名唯一。",
+            "Repack the archive with a unique name for every entry.",
         )]);
     }
     let temp_dir = tempfile::tempdir().map_err(|error| {
@@ -1459,7 +1459,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
             "E_LOAD_FAILED",
             "",
             format!("failed to create a temporary directory: {error}"),
-            "确认系统临时目录可写后重试。",
+            "Check that the system temporary directory is writable and retry.",
         )]
     })?;
 
@@ -1474,7 +1474,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                     "E_LOAD_FAILED",
                     "",
                     format!("failed to read zip entry: {error}"),
-                    "确认压缩包可读且完整后重试。",
+                    "Check that the archive is readable and complete, then retry.",
                 ));
                 continue;
             }
@@ -1483,7 +1483,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                     "E_FORMAT_UNSUPPORTED",
                     "",
                     "zip archive has an invalid entry",
-                    "重新创建压缩包后重试。",
+                    "Recreate the archive and retry.",
                 ));
                 continue;
             }
@@ -1495,7 +1495,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                 "E_FORMAT_UNSUPPORTED",
                 issue_path_from_entry(&lossy),
                 "zip entry name is not valid UTF-8",
-                "用 UTF-8 文件名重新打包压缩包后重试。",
+                "Repack the archive with UTF-8 file names and retry.",
             ));
             continue;
         };
@@ -1512,7 +1512,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                         "unsafe zip entry name '{}': {reason}",
                         issue_path_from_entry(raw_str)
                     ),
-                    "重新打包压缩包，确保条目名是安全的相对路径（无绝对路径、盘符、.. 段）。",
+                    "Repack the archive so every entry name is a safe relative path (no absolute paths, drive letters or '..' segments).",
                 ));
                 continue;
             }
@@ -1523,7 +1523,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                 "E_FORMAT_UNSUPPORTED",
                 issue_path,
                 "encrypted zip entries are not supported",
-                "解密后重新打包为无密码的 .zip 压缩包再导入。",
+                "Decrypt the archive, repack it as a password-free .zip, and import it again.",
             ));
             continue;
         }
@@ -1532,7 +1532,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                 "E_FORMAT_UNSUPPORTED",
                 issue_path,
                 "zip archive contains a symbolic link entry",
-                "移除压缩包内的符号链接后重新打包。",
+                "Remove symbolic links from the archive and repack it.",
             ));
             continue;
         }
@@ -1544,7 +1544,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                     "E_FORMAT_UNSUPPORTED",
                     issue_path,
                     "zip archive contains a special file entry",
-                    "移除压缩包内的设备、FIFO 或套接字等特殊文件后重新打包。",
+                    "Remove special files such as devices, FIFOs or sockets from the archive and repack it.",
                 ));
                 continue;
             }
@@ -1559,7 +1559,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                     "E_FORMAT_UNSUPPORTED",
                     issue_path,
                     "zip entry uses an unsupported compression method",
-                    "用标准 deflate 或 stored 压缩方式重新打包后重试。",
+                    "Repack the archive using standard deflate or stored compression and retry.",
                 ));
                 continue;
             }
@@ -1569,7 +1569,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                 "E_FORMAT_UNSUPPORTED",
                 issue_path,
                 "zip archive contains duplicate entries after path normalization",
-                "重新打包压缩包，确保规范化后条目名唯一（大小写不敏感）。",
+                "Repack the archive so entry names stay unique after normalization (case-insensitive).",
             ));
             continue;
         }
@@ -1599,7 +1599,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                         format!(
                             "zip archive contains both a file and a nested path named '{ancestor}'"
                         ),
-                        "重新打包压缩包，确保文件和目录不重名。",
+                        "Repack the archive so no file and directory share a name.",
                     ));
                     break;
                 }
@@ -1627,7 +1627,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                     "E_LOAD_FAILED",
                     plan.rel.clone(),
                     format!("failed to extract zip directory '{}': {error}", plan.rel),
-                    "确认系统临时目录可写且磁盘空间充足后重试。",
+                    "Check that the system temporary directory is writable and has free space, then retry.",
                 ));
             }
             continue;
@@ -1641,7 +1641,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                         "failed to create directory for zip entry '{}': {error}",
                         plan.rel
                     ),
-                    "确认系统临时目录可写且磁盘空间充足后重试。",
+                    "Check that the system temporary directory is writable and has free space, then retry.",
                 ));
                 continue;
             }
@@ -1653,7 +1653,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                     "E_LOAD_FAILED",
                     plan.rel.clone(),
                     format!("failed to extract zip entry '{}': {error}", plan.rel),
-                    "确认系统临时目录可写且磁盘空间充足后重试。",
+                    "Check that the system temporary directory is writable and has free space, then retry.",
                 ));
                 continue;
             }
@@ -1665,7 +1665,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                     "E_LOAD_FAILED",
                     plan.rel.clone(),
                     format!("failed to read zip entry '{}': {error}", plan.rel),
-                    "确认压缩包可读且完整后重试。",
+                    "Check that the archive is readable and complete, then retry.",
                 ));
                 continue;
             }
@@ -1674,7 +1674,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                     "E_FORMAT_UNSUPPORTED",
                     plan.rel.clone(),
                     format!("zip entry '{}' is invalid or corrupted", plan.rel),
-                    "重新创建压缩包后重试。",
+                    "Recreate the archive and retry.",
                 ));
                 continue;
             }
@@ -1722,7 +1722,7 @@ fn extract_zip(source_path: &Path, file_name: &str) -> Result<(tempfile::TempDir
                 code,
                 plan.rel.clone(),
                 message,
-                "确认压缩包完整且系统临时目录可写后重试。",
+                "Check that the archive is complete and the system temporary directory is writable, then retry.",
             ));
             continue;
         }
@@ -2055,7 +2055,7 @@ fn detect_sources(
                         "E_LOAD_FAILED",
                         entry.file.rel.clone(),
                         format!("failed to read SoundFont '{}': {error}", entry.file.rel),
-                        "确认 .sf2/.sf3 文件可读后重试。",
+                        "Check that the .sf2/.sf3 file is readable and retry.",
                     ));
                     continue;
                 }
@@ -2066,7 +2066,7 @@ fn detect_sources(
                     "E_FORMAT_UNSUPPORTED",
                     entry.file.rel.clone(),
                     format!("failed to parse SoundFont '{}': {reason}", entry.file.rel),
-                    "确认是标准 SF2/SF3（RIFF SoundFont 2/3）；损坏或不支持的文件会导入失败。",
+                    "Make sure it is a standard SF2/SF3 (RIFF SoundFont 2/3); damaged or unsupported files fail to import.",
                 )),
             }
         }
@@ -2134,7 +2134,7 @@ fn detect_sources(
         "E_FORMAT_UNSUPPORTED",
         "",
         "no supported sound source files found (.sf2, .sf3, .sfz or .wav)",
-        "导入包含 .sf2、.sf3、.sfz 或 .wav 文件的 .zip 压缩包或文件夹。",
+        "Import a .zip archive or folder containing .sf2, .sf3, .sfz or .wav files.",
     )])
 }
 
@@ -2645,7 +2645,7 @@ fn commit_sources(
                 "E_LOAD_FAILED",
                 "",
                 format!("failed to create the sound source library directory: {error}"),
-                "确认音源库目录可写（例如不要把应用安装在只读目录），然后重试导入。",
+                "Check that the sound source library directory is writable (for example, do not install the app in a read-only directory), then retry the import.",
             )]);
         }
     }
@@ -2700,7 +2700,7 @@ fn commit_one(
                     "sound source target '{}' appeared in the library during import",
                     source.folder
                 ),
-                "刷新音源列表后重试；未覆盖已有音源。",
+                "Refresh the sound source list and retry; no existing source was overwritten.",
             ));
         }
         if let Some(metadata) = &folder_meta {
@@ -2712,7 +2712,7 @@ fn commit_one(
                         "cannot overwrite '{}': existing target is not a regular directory (or is a symbolic link)",
                         source.folder
                     ),
-                    "移除或重命名音源库中该目标后重试；不会跟随或替换符号链接。",
+                    "Remove or rename this target in the sound source library and retry; symbolic links are not followed or replaced.",
                 ));
             }
         }
@@ -2724,7 +2724,7 @@ fn commit_one(
                     format!(
                         "cannot overwrite '{manifest_file}': existing manifest is not a regular file (or is a symbolic link)"
                     ),
-                    "移除或重命名音源库中该 manifest 后重试；不会跟随或替换符号链接。",
+                    "Remove or rename this manifest in the sound source library and retry; symbolic links are not followed or replaced.",
                 ));
             }
         }
@@ -2738,7 +2738,7 @@ fn commit_one(
                 "E_LOAD_FAILED",
                 "",
                 format!("failed to create an import staging directory: {error}"),
-                "确认音源库目录可写且磁盘空间充足后重试；不会留下半成品。",
+                "Check that the sound source library directory is writable and has free space, then retry; no partial files are left behind.",
             )
         })?;
     stage_source(staging.path(), source)?;
@@ -2754,7 +2754,7 @@ fn commit_one(
                     "failed to write sound source directory '{}' into the library: {error}",
                     source.folder
                 ),
-                "确认音源库目录可写且磁盘空间充足后重试；本次导入已创建的内容会被清理。",
+                "Check that the sound source library directory is writable and has free space, then retry; content created by this import will be cleaned up.",
             ));
         }
         if let Err(error) = fs::rename(&staged_manifest, &target_manifest) {
@@ -2765,7 +2765,7 @@ fn commit_one(
                 "E_LOAD_FAILED",
                 manifest_file,
                 message,
-                "确认音源库目录可写且磁盘空间充足后重试；本次导入已创建的内容会被清理。",
+                "Check that the sound source library directory is writable and has free space, then retry; content created by this import will be cleaned up.",
             ));
         }
         return Ok(());
@@ -2786,7 +2786,7 @@ fn commit_one(
                     "failed to back up existing sound source directory '{}': {error}",
                     source.folder
                 ),
-                "确认音源库目录可写后重试；旧的音源未被改动。",
+                "Check that the sound source library directory is writable and retry; the existing sound source was left unchanged.",
             ));
         }
         moved_folder = true;
@@ -2814,7 +2814,7 @@ fn commit_one(
                 "E_LOAD_FAILED",
                 manifest_file,
                 format!("{message}; the existing sound source was left unchanged"),
-                "确认音源库目录可写后重试；旧的音源未被改动。",
+                "Check that the sound source library directory is writable and retry; the existing sound source was left unchanged.",
             ));
         }
         moved_manifest = true;
@@ -2901,7 +2901,7 @@ impl BackupGuard {
                     "E_LOAD_FAILED",
                     "",
                     format!("failed to create a backup directory for overwrite: {error}"),
-                    "确认音源库目录可写后重试；旧的音源未被改动。",
+                    "Check that the sound source library directory is writable and retry; the existing sound source was left unchanged.",
                 )
             })?;
         let path = temp.path().to_path_buf();
@@ -2954,7 +2954,7 @@ fn commit_error_restored(code: &str, path: String, message: String) -> Validatio
         code,
         path,
         format!("{message}; the previous sound source state was restored"),
-        "确认音源库目录可写且磁盘空间充足后重试；旧的音源已恢复。",
+        "Check that the sound source library directory is writable and has free space, then retry; the previous sound source was restored.",
     )
 }
 
@@ -2971,7 +2971,7 @@ fn commit_error_kept(
             "{message}; the previous sound source state could not be fully restored and its remaining files are kept in library backup directory '{backup_name}/'"
         ),
         format!(
-            "确认音源库目录可写且磁盘空间充足后重试；旧音源备份保留在音源库内 '{backup_name}/'，请手动恢复。"
+            "Check that the sound source library directory is writable and has free space, then retry; the backup of the old source was kept in the library at '{backup_name}/' for manual recovery."
         ),
     )
 }
@@ -3021,7 +3021,7 @@ fn inspect_target(path: &Path, rel: &str) -> Result<Option<fs::Metadata>, Valida
             "E_LOAD_FAILED",
             rel.to_owned(),
             format!("failed to inspect sound source library target '{rel}': {error}"),
-            "确认音源库目录可读且可写后重试；未修改任何文件。",
+            "Check that the sound source library directory is readable and writable, then retry; no files were modified.",
         )),
     }
 }
@@ -3036,7 +3036,7 @@ fn stage_source(staging_root: &Path, source: &PreparedSource) -> Result<(), Vali
                 "failed to create staging directory for '{}': {error}",
                 source.folder
             ),
-            "确认音源库目录可写且磁盘空间充足后重试。",
+            "Check that the sound source library directory is writable and has free space, then retry.",
         ));
     }
     for dir in &source.payload.dirs {
@@ -3046,7 +3046,7 @@ fn stage_source(staging_root: &Path, source: &PreparedSource) -> Result<(), Vali
                 "E_LOAD_FAILED",
                 format!("{}/{}", source.folder, dir),
                 format!("failed to create directory '{dir}' while importing: {error}"),
-                "确认音源库目录可写且磁盘空间充足后重试。",
+                "Check that the sound source library directory is writable and has free space, then retry.",
             ));
         }
     }
@@ -3061,7 +3061,7 @@ fn stage_source(staging_root: &Path, source: &PreparedSource) -> Result<(), Vali
                         "failed to create parent directory for '{}': {error}",
                         file.rel
                     ),
-                    "确认音源库目录可写且磁盘空间充足后重试。",
+                    "Check that the sound source library directory is writable and has free space, then retry.",
                 ));
             }
         }
@@ -3073,7 +3073,7 @@ fn stage_source(staging_root: &Path, source: &PreparedSource) -> Result<(), Vali
                     "failed to copy '{}' into the sound source library: {error}",
                     file.rel
                 ),
-                "确认音源库目录可写且磁盘空间充足后重试；本次导入已创建的内容会被清理。",
+                "Check that the sound source library directory is writable and has free space, then retry; content created by this import will be cleaned up.",
             ));
         }
     }
@@ -3083,7 +3083,7 @@ fn stage_source(staging_root: &Path, source: &PreparedSource) -> Result<(), Vali
             "E_LOAD_FAILED",
             manifest_file.clone(),
             format!("failed to serialize sound source manifest '{manifest_file}': {error}"),
-            "重试导入；若问题持续请报告。",
+            "Retry the import; report the issue if it persists.",
         )
     })?;
     let manifest_path = staging_root.join(&manifest_file);
@@ -3092,7 +3092,7 @@ fn stage_source(staging_root: &Path, source: &PreparedSource) -> Result<(), Vali
             "E_LOAD_FAILED",
             manifest_file.clone(),
             format!("failed to write sound source manifest '{manifest_file}': {error}"),
-            "确认音源库目录可写且磁盘空间充足后重试。",
+            "Check that the sound source library directory is writable and has free space, then retry.",
         ));
     }
     Ok(())
@@ -3111,7 +3111,7 @@ mod tests {
             ("1.2", Some("1.2")),
             ("Piano (1.2)", Some("1.2")),
             ("Piano-1.2", Some("1.2")),
-            ("钢琴v2.1", Some("2.1")),
+            ("Piano v2.1", Some("2.1")),
             ("1.2.3.4", Some("1.2.3.4")),
             ("1.2-beta 3.4", Some("1.2")),
             ("foo12.3", None),
@@ -3424,7 +3424,7 @@ mod tests {
             .expect("issue");
         assert!(issue.message.contains("restored"), "{}", issue.message);
         assert!(
-            issue.hint.as_deref().unwrap_or("").contains("已恢复"),
+            issue.hint.as_deref().unwrap_or("").contains("restored"),
             "{:?}",
             issue.hint
         );

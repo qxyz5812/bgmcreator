@@ -138,7 +138,7 @@ fn apply_project_patch(json: String, patch: String, app: tauri::AppHandle) -> Pa
                         code: "E_SHAPE".to_owned(),
                         path: String::new(),
                         message: format!("patch: invalid JSON: {error}"),
-                        hint: Some("传入 {\"op\":\"replace_range\", ...} 对象。".to_owned()),
+                        hint: Some("Pass a {\"op\":\"replace_range\", ...} object.".to_owned()),
                     }],
                     warnings: Vec::new(),
                 },
@@ -200,7 +200,7 @@ fn list_sound_sources(app: tauri::AppHandle) -> SoundSourceList {
                     path: String::new(),
                     message: error,
                     hint: Some(
-                        "无法定位音源库目录（可执行文件所在目录或应用数据目录）；内置音源仍可用，目录音源未加载。"
+                        "Could not locate the sound source library directory (the executable directory or the app data directory); built-in sources remain available, but library sources were not loaded."
                             .to_owned(),
                     ),
                 }],
@@ -250,7 +250,7 @@ fn import_failure(directory: &str, message: String) -> SoundSourceImport {
         conflicts: Vec::new(),
         issues: vec![load_failure_issue(
             message,
-            "无法定位音源库目录（可执行文件所在目录或应用数据目录）；未导入任何文件。",
+            "Could not locate the sound source library directory (the executable directory or the app data directory); no files were imported.",
         )],
     }
 }
@@ -261,7 +261,7 @@ fn delete_failure(directory: &str, message: String) -> SoundSourceDelete {
         directory: directory.to_owned(),
         issues: vec![load_failure_issue(
             message,
-            "无法定位音源库目录（可执行文件所在目录或应用数据目录）；未删除任何文件。",
+            "Could not locate the sound source library directory (the executable directory or the app data directory); no files were deleted.",
         )],
     }
 }

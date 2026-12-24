@@ -193,7 +193,7 @@ impl SoundSourceIndex {
                     "E_FORMAT_UNSUPPORTED",
                     "/id",
                     format!("duplicate sound source id '{id}'"),
-                    "source_id 必须全局唯一；保留第一个 manifest，重命名或移除重复项。",
+                    "source_id must be globally unique; keep the first manifest and rename or remove the duplicate.",
                 ));
                 continue;
             }
@@ -239,7 +239,7 @@ impl SoundSourceIndex {
                 "E_FORMAT_UNSUPPORTED",
                 "/id",
                 format!("duplicate sound source id '{id}' (in '{name}')"),
-                "source_id 必须全局唯一；保留第一个 manifest，重命名或移除重复项。",
+                "source_id must be globally unique; keep the first manifest and rename or remove the duplicate.",
             ));
             return;
         }
@@ -262,7 +262,7 @@ impl SoundSourceIndex {
                 format!(
                     "source '{source_id}' not found in the sound source index (preset '{preset}')"
                 ),
-                "安装该音源，或把 instrument_ref.source_id 改成已安装的音源。",
+                "Install the sound source, or set instrument_ref.source_id to an installed source.",
             ));
         };
         let Some(entry) = source.presets.get(preset) else {
@@ -270,7 +270,7 @@ impl SoundSourceIndex {
                 "E_PRESET_NOT_FOUND",
                 "",
                 format!("preset '{preset}' not found in sound source '{source_id}'"),
-                "换一个该音源包含的音色，或安装包含该音色的音源。",
+                "Choose a preset that this source contains, or install a source that contains it.",
             ));
         };
         Ok(ResolvedInstrument {
@@ -308,7 +308,7 @@ impl SoundSourceIndex {
                 format!(
                     "sound source '{source_id}' (type '{source_type}') has no available provider for preset '{preset}'"
                 ),
-                "该音源类型暂不可用；安装或启用对应 provider，或改用其他类型的音源。",
+                "This source type is not available yet; install or enable the matching provider, or use a source of another type.",
             ));
         }
         Ok(resolved)
@@ -371,7 +371,7 @@ pub(crate) fn read_directory_manifests(dir: &Path) -> (Vec<(String, Value)>, Vec
                 "E_LOAD_FAILED",
                 "",
                 format!("failed to read sound source directory: {error}"),
-                "确认音源目录存在且可读；目录不可读时其下的音源全部不可用。",
+                "Check that the sound source directory exists and is readable; if it is not, no sources under it are available.",
             ));
             return (manifests, issues);
         }
@@ -386,7 +386,7 @@ pub(crate) fn read_directory_manifests(dir: &Path) -> (Vec<(String, Value)>, Vec
                     "E_LOAD_FAILED",
                     "",
                     format!("failed to read a directory entry: {error}"),
-                    "确认音源目录可读；读取失败的条目会被跳过。",
+                    "Check that the sound source directory is readable; entries that fail to read are skipped.",
                 ));
                 continue;
             }
@@ -415,7 +415,7 @@ pub(crate) fn read_directory_manifests(dir: &Path) -> (Vec<(String, Value)>, Vec
                     "E_LOAD_FAILED",
                     "",
                     format!("failed to read sound source '{name}': {error}"),
-                    "确认文件存在且为 UTF-8 文本；读失败的音源不会进入索引。",
+                    "Check that the file exists and is UTF-8 text; sources that fail to read are not indexed.",
                 ));
                 continue;
             }
@@ -427,7 +427,7 @@ pub(crate) fn read_directory_manifests(dir: &Path) -> (Vec<(String, Value)>, Vec
                     "E_FORMAT_UNSUPPORTED",
                     "",
                     format!("sound source '{name}' is not valid JSON: {error}"),
-                    "修复 JSON 语法；损坏的 manifest 不会进入索引。",
+                    "Fix the JSON syntax; a broken manifest is not indexed.",
                 ));
                 continue;
             }
@@ -446,7 +446,7 @@ pub(crate) fn read_directory_manifests(dir: &Path) -> (Vec<(String, Value)>, Vec
                 code,
                 "",
                 format!("sound source '{name}' is invalid: {detail}"),
-                "按 docs/contracts/sound-source.md §3 修复该 manifest；无效的音源不会进入索引。",
+                "Fix the manifest per docs/contracts/sound-source.md §3; invalid sources are not indexed.",
             ));
             continue;
         }
@@ -640,7 +640,7 @@ fn instrument_warnings(
                 "instrument '{}:{}' unresolved: {}",
                 instrument_ref.source_id, instrument_ref.preset, error.message
             ),
-            "安装该音源，或把 instrument_ref 改成已安装音源中的 preset；该轨会静音，工程仍可载入。",
+            "Install the sound source, or set instrument_ref to a preset of an installed source; the track will be muted and the project will still load.",
         ));
     }
     warnings
@@ -752,33 +752,33 @@ fn schema_issues(error: &ValidationError) -> Vec<ValidationIssue> {
                     "E_LICENSE_MISSING",
                     field_path,
                     format!("sound source has no '{name}'"),
-                    "补上 license（name 必填，url/attribution 可选）与 commercial_use（allowed/not_allowed/unknown）；缺许可证的音源不可用。",
+                    "Add license (name required; url/attribution optional) and commercial_use (allowed/not_allowed/unknown); a source without a license is unavailable.",
                 )];
             }
             vec![issue(
                 "E_FORMAT_UNSUPPORTED",
                 field_path,
                 format!("missing required field '{name}'"),
-                "按 docs/contracts/sound-source.md §3 补上该必填字段。",
+                "Add the required field per docs/contracts/sound-source.md §3.",
             )]
         }
         ValidationErrorKind::Enum { .. } if path == "/type" => vec![issue(
             "E_FORMAT_UNSUPPORTED",
             path,
             format!("unknown sound source type {value}"),
-            "type 只接受 sf2、sfz、wav-folder、synth；其他格式需要对应 provider。",
+            "type accepts only sf2, sfz, wav-folder or synth; other formats need a matching provider.",
         )],
         ValidationErrorKind::Enum { .. } => vec![issue(
             "E_FORMAT_UNSUPPORTED",
             path,
             format!("{value} is not an allowed value"),
-            "检查该字段的取值范围（见 docs/contracts/sound-source.md §3）。",
+            "Check the field's allowed values (see docs/contracts/sound-source.md §3).",
         )],
         ValidationErrorKind::Not { .. } if path == "/path" => vec![issue(
             "E_FORMAT_UNSUPPORTED",
             path,
             "path must be relative and must not contain '..' segments, backslashes or a drive letter",
-            "使用相对于 manifest 目录的路径，例如 \"GM_Basic.sf2\" 或 \"samples/piano/\"。",
+            "Use a path relative to the manifest directory, such as \"GM_Basic.sf2\" or \"samples/piano/\".",
         )],
         ValidationErrorKind::AdditionalProperties { unexpected } => unexpected
             .iter()
@@ -787,7 +787,7 @@ fn schema_issues(error: &ValidationError) -> Vec<ValidationIssue> {
                     "E_FORMAT_UNSUPPORTED",
                     child_path(&path, name),
                     format!("unknown field '{name}'"),
-                    "删除该字段，或确认 manifest_version 是否支持它。",
+                    "Remove the field, or check whether this manifest_version supports it.",
                 )
             })
             .collect(),
@@ -795,7 +795,7 @@ fn schema_issues(error: &ValidationError) -> Vec<ValidationIssue> {
             "E_FORMAT_UNSUPPORTED",
             path,
             format!("{error}"),
-            "按 docs/contracts/sound-source.md §3 检查字段名、类型、取值范围与必填项。",
+            "Check field names, types, allowed values and required fields per docs/contracts/sound-source.md §3.",
         )],
     }
 }
@@ -840,7 +840,7 @@ impl<'a> Context<'a> {
                         "E_FORMAT_UNSUPPORTED",
                         path,
                         format!("duplicate preset id '{id}'"),
-                        "preset id 必须在 manifest 内唯一，工程通过它引用音色。",
+                        "Preset ids must be unique within the manifest; projects reference presets by them.",
                     ));
                 }
             }
@@ -853,7 +853,7 @@ impl<'a> Context<'a> {
                     "E_FORMAT_UNSUPPORTED",
                     "/default_preset",
                     format!("preset '{id}' not found in presets"),
-                    "把 default_preset 改成 presets 中的某个 id，或删掉该字段。",
+                    "Set default_preset to an id from presets, or remove the field.",
                 ));
             }
         }
@@ -869,7 +869,7 @@ impl<'a> Context<'a> {
                         "E_FORMAT_UNSUPPORTED",
                         path,
                         format!("preset '{id}' not found in presets"),
-                        "把该声部的默认值改成 presets 中的某个 id，或删掉该条目。",
+                        "Set this role's default to an id from presets, or remove the entry.",
                     ));
                 }
             }
@@ -896,7 +896,7 @@ impl<'a> Context<'a> {
                     "E_FORMAT_UNSUPPORTED",
                     path,
                     format!("tag at index {index} has leading or trailing whitespace"),
-                    "tags 必须是规范形式：去掉首尾空白后再写入 manifest。",
+                    "tags must be canonical: trim leading and trailing whitespace before writing the manifest.",
                 ));
                 continue;
             }
@@ -905,7 +905,7 @@ impl<'a> Context<'a> {
                     "E_FORMAT_UNSUPPORTED",
                     path,
                     format!("duplicate tag at index {index} (case-insensitive): '{tag}'"),
-                    "tags 按 Unicode 小写折叠大小写不敏感去重，只保留首次出现的拼写。",
+                    "tags are deduplicated case-insensitively via Unicode lowercase; keep only the first spelling.",
                 ));
             }
         }
@@ -926,7 +926,7 @@ impl<'a> Context<'a> {
                 "E_FORMAT_UNSUPPORTED",
                 "/import_group",
                 "import_group has leading or trailing whitespace",
-                "import_group 必须是规范形式：去掉首尾空白后再写入 manifest。",
+                "import_group must be canonical: trim leading and trailing whitespace before writing the manifest.",
             ));
         }
     }

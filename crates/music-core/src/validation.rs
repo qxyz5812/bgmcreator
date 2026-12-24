@@ -58,7 +58,7 @@ impl ValidationReport {
         Self {
             valid: false,
             errors: vec![ValidationIssue::new("E_PARSE", "", message)
-                .hint("修复 JSON 语法错误，或重新生成该文件。")],
+                .hint("Fix the JSON syntax error, or regenerate the file.")],
             warnings: Vec::new(),
         }
     }
@@ -131,7 +131,7 @@ impl<'a> Context<'a> {
                     "/time_signature",
                     "time signature does not yield a whole number of ticks per bar",
                 )
-                .hint("使用 ppq=480 与 1/2/4/8/16/32 分母。"),
+                .hint("Use ppq=480 and a 1/2/4/8/16/32 denominator."),
             );
         }
         ctx
@@ -210,7 +210,7 @@ impl<'a> Context<'a> {
                         path,
                         format!("duplicate id '{id}' (already used at {first})"),
                     )
-                    .hint("为每个对象设置唯一 id，或删掉重复项。"),
+                    .hint("Give each object a unique id, or remove the duplicate."),
                 );
             }
         }
@@ -236,7 +236,7 @@ impl<'a> Context<'a> {
                         path,
                         format!("section '{section_id}' not found"),
                     )
-                    .hint("补上 sections 中的该段落，或清空该字段。"),
+                    .hint("Add this section to sections, or clear the field."),
                 );
             }
         }
@@ -254,7 +254,9 @@ impl<'a> Context<'a> {
                             path,
                             format!("chord '{chord_id}' not found"),
                         )
-                        .hint("补上 harmony.chords 中的该和弦，或从进行中移除。"),
+                        .hint(
+                            "Add this chord to harmony.chords, or remove it from the progression.",
+                        ),
                     );
                 }
             }
@@ -279,7 +281,7 @@ impl<'a> Context<'a> {
                     };
                     self.errors.push(
                         ValidationIssue::new("E_REF", path, format!("{block} '{id}' not found"))
-                            .hint("补上 adaptive 中对应的条目，或清空该字段。"),
+                            .hint("Add the matching entry in adaptive, or clear the field."),
                     );
                 }
             }
@@ -297,7 +299,7 @@ impl<'a> Context<'a> {
                         path,
                         format!("section '{section_id}' not found"),
                     )
-                    .hint("补上 sections 中的该段落，或清空该字段。"),
+                    .hint("Add this section to sections, or clear the field."),
                 );
             }
         }
@@ -311,7 +313,7 @@ impl<'a> Context<'a> {
                 if !segment_ids.contains(id) && !self.schema_failed(&path) {
                     self.errors.push(
                         ValidationIssue::new("E_REF", path, format!("segment '{id}' not found"))
-                            .hint("补上 adaptive.segments 中的该段落，或修改过渡引用。"),
+                            .hint("Add this segment to adaptive.segments, or update the transition reference."),
                     );
                 }
             }
@@ -335,7 +337,7 @@ impl<'a> Context<'a> {
                         "/length_ticks",
                         format!("length_ticks {length} is not aligned to {bar} ticks per bar"),
                     )
-                    .hint("把工程长度取整到整小节。"),
+                    .hint("Round the project length to whole bars."),
                 );
             }
         }
@@ -353,7 +355,7 @@ impl<'a> Context<'a> {
                             path,
                             format!("{field} {tick} is not aligned to {bar} ticks per bar"),
                         )
-                        .hint("把段落边界对齐到整小节。"),
+                        .hint("Align section boundaries to whole bars."),
                     );
                 }
             }
@@ -372,7 +374,7 @@ impl<'a> Context<'a> {
                             path,
                             format!("{field} {tick} is not aligned to {bar} ticks per bar"),
                         )
-                        .hint("把循环边界对齐到整小节。"),
+                        .hint("Align loop boundaries to whole bars."),
                     );
                 }
             }
@@ -394,7 +396,7 @@ impl<'a> Context<'a> {
                         format!("/sections/{i}/end_tick"),
                         format!("section end_tick {end} must be greater than start_tick {start}"),
                     )
-                    .hint("让段落结束晚于开始。"),
+                    .hint("Make the section end later than its start."),
                 );
             }
             if let Some(previous) = previous_end {
@@ -405,7 +407,7 @@ impl<'a> Context<'a> {
                             format!("/sections/{i}/start_tick"),
                             format!("section starts at {start}, before previous section ends at {previous}"),
                         )
-                        .hint("按时间顺序排列段落，且不要让段落重叠。"),
+                        .hint("Order sections chronologically and do not let them overlap."),
                     );
                 }
             }
@@ -417,7 +419,7 @@ impl<'a> Context<'a> {
                             format!("/sections/{i}/end_tick"),
                             format!("section end_tick {end} is beyond length_ticks {length}"),
                         )
-                        .hint("把段落边界收进工程长度内。"),
+                        .hint("Keep section boundaries within the project length."),
                     );
                 }
             }
@@ -448,7 +450,7 @@ impl<'a> Context<'a> {
                                     start.saturating_add(duration)
                                 ),
                             )
-                            .hint("裁短音符，或延长工程长度。"),
+                            .hint("Shorten the note, or extend the project length."),
                         );
                     }
                 }
@@ -469,7 +471,7 @@ impl<'a> Context<'a> {
                                         start.saturating_add(duration)
                                     ),
                                 )
-                                .hint("裁短滑音，或延长工程长度。"),
+                                .hint("Shorten the slide, or extend the project length."),
                             );
                         }
                     }
@@ -492,7 +494,7 @@ impl<'a> Context<'a> {
                                 start.saturating_add(duration)
                             ),
                         )
-                        .hint("裁短和弦时值，或延长工程长度。"),
+                        .hint("Shorten the chord, or extend the project length."),
                     );
                 }
             }
@@ -517,7 +519,7 @@ impl<'a> Context<'a> {
                     "/loop",
                     format!("loop start_tick {start} must be less than end_tick {end}"),
                 )
-                .hint("让循环起点早于终点。"),
+                .hint("Make the loop start earlier than its end."),
             );
         } else if let Some(length) = self.length {
             if end > length {
@@ -527,7 +529,7 @@ impl<'a> Context<'a> {
                         "/loop/end_tick",
                         format!("loop end_tick {end} is beyond length_ticks {length}"),
                     )
-                    .hint("把循环终点收进工程长度内。"),
+                    .hint("Keep the loop end within the project length."),
                 );
             }
         }
@@ -550,7 +552,7 @@ impl<'a> Context<'a> {
                         format!("/tracks/{i}/range"),
                         format!("range min_pitch {min} is greater than max_pitch {max}"),
                     )
-                    .hint("交换 min_pitch 与 max_pitch。"),
+                    .hint("Swap min_pitch and max_pitch."),
                 );
                 continue;
             }
@@ -565,7 +567,7 @@ impl<'a> Context<'a> {
                             format!("/tracks/{i}/notes/{n}/pitch"),
                             format!("pitch {pitch} is outside the track range {min}..{max}"),
                         )
-                        .hint("检查音域设置，或移调该音符。"),
+                        .hint("Check the track range, or transpose the note."),
                     );
                 }
             }
@@ -592,7 +594,7 @@ impl<'a> Context<'a> {
                                 format!("/sections/{i}/intensity/points/{j}/tick"),
                                 format!("intensity tick {tick} does not increase after {previous}"),
                             )
-                            .hint("让 intensity 点按 tick 严格升序。"),
+                            .hint("Keep intensity points in strictly ascending tick order."),
                         );
                     }
                 }
@@ -610,7 +612,7 @@ impl<'a> Context<'a> {
                             format!("/sections/{i}/intensity/points/0/tick"),
                             format!("first intensity tick {first} is before section start {start}"),
                         )
-                        .hint("把首个强度点移到段落起点或之后。"),
+                        .hint("Move the first intensity point to or after the section start."),
                     );
                 }
             }
@@ -625,7 +627,7 @@ impl<'a> Context<'a> {
                             ),
                             format!("last intensity tick {last} is after section end {end}"),
                         )
-                        .hint("把末个强度点移到段落终点或之前。"),
+                        .hint("Move the last intensity point to or before the section end."),
                     );
                 }
             }
@@ -648,7 +650,7 @@ impl<'a> Context<'a> {
                         format!("/adaptive/parameters/{i}"),
                         format!("parameter min {min} is greater than max {max}"),
                     )
-                    .hint("交换参数的最小值与最大值。"),
+                    .hint("Swap the parameter's min and max."),
                 );
             } else if default < min || default > max {
                 self.errors.push(
@@ -657,7 +659,7 @@ impl<'a> Context<'a> {
                         format!("/adaptive/parameters/{i}/default"),
                         format!("parameter default {default} is outside [{min}, {max}]"),
                     )
-                    .hint("把参数默认值放进最小值和最大值之间。"),
+                    .hint("Set the parameter default between min and max."),
                 );
             }
         }
@@ -675,7 +677,7 @@ impl<'a> Context<'a> {
                             format!("/tracks/{i}/notes"),
                             "track has no notes",
                         )
-                        .hint("空轨道合法；不需要时删掉该轨道。"),
+                        .hint("An empty track is valid; remove the track if you do not need it."),
                     );
                 }
             }
@@ -701,7 +703,7 @@ impl<'a> Context<'a> {
                             format!("/harmony/chords/{i}"),
                             format!("chord overlaps the one at /harmony/chords/{previous}"),
                         )
-                        .hint("和弦时间区间允许重叠；确认这是有意为之。"),
+                        .hint("Chord spans may overlap; confirm this is intentional."),
                     );
                 }
             }

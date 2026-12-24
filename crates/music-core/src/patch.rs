@@ -34,7 +34,7 @@ pub fn apply_patch(document: &Value, patch: &Value) -> Result<Value, ValidationR
                 "E_REF",
                 "/tracks",
                 format!("track '{id}' not found"),
-                format!("先创建轨道 '{id}'，或从 track_ids 中移除。"),
+                format!("Create track '{id}' first, or remove it from track_ids."),
             ));
         }
     }
@@ -44,7 +44,7 @@ pub fn apply_patch(document: &Value, patch: &Value) -> Result<Value, ValidationR
             "E_TIME_SIGNATURE",
             "/time_signature",
             "time signature does not yield a positive whole number of ticks per bar",
-            "使用 ppq=480 与 1/2/4/8/16/32 分母。",
+            "Use ppq=480 and a 1/2/4/8/16/32 denominator.",
         ));
         return Err(failure(errors));
     };
@@ -53,7 +53,7 @@ pub fn apply_patch(document: &Value, patch: &Value) -> Result<Value, ValidationR
             "E_SHAPE",
             "/length_ticks",
             "project length_ticks is missing or not a non-negative integer",
-            "补上合法且小节对齐的 length_ticks。",
+            "Provide a valid, bar-aligned length_ticks.",
         ));
         return Err(failure(errors));
     };
@@ -62,7 +62,7 @@ pub fn apply_patch(document: &Value, patch: &Value) -> Result<Value, ValidationR
             "E_LENGTH",
             "/length_ticks",
             format!("length_ticks {length} is not aligned to {bar_ticks} ticks per bar"),
-            "把工程长度取整到整小节。",
+            "Round the project length to whole bars.",
         ));
         return Err(failure(errors));
     }
@@ -77,7 +77,7 @@ pub fn apply_patch(document: &Value, patch: &Value) -> Result<Value, ValidationR
                 target.to_bar,
                 bars.saturating_add(1)
             ),
-            "把 to_bar 收进工程小节数 + 1 内，或延长工程。",
+            "Keep to_bar within the project's bar count + 1, or extend the project.",
         ));
         return Err(failure(errors));
     }
@@ -141,7 +141,7 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
             "E_SHAPE",
             "",
             "patch: patch must be a JSON object",
-            "传入 {\"op\":\"replace_range\", ...} 对象。",
+            "Pass a {\"op\":\"replace_range\", ...} object.",
         )]);
     };
 
@@ -151,7 +151,7 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
             "E_SHAPE",
             "/op",
             "patch: op must be \"replace_range\"",
-            "v1 只支持 replace_range。",
+            "v1 supports replace_range only.",
         ));
     }
 
@@ -163,7 +163,7 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
             "E_SHAPE",
             "/target",
             "patch: target must be an object",
-            "补上 { track_ids, from_bar, to_bar }。",
+            "Provide { track_ids, from_bar, to_bar }.",
         )),
         Some(target) => {
             match target.get("track_ids").and_then(Value::as_array) {
@@ -171,7 +171,7 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
                     "E_SHAPE",
                     "/target/track_ids",
                     "patch: target.track_ids must be an array",
-                    "写成 \"t_lead\" 这样的字符串数组。",
+                    "Use an array of strings such as \"t_lead\".",
                 )),
                 Some(ids) => collect_track_ids(ids, &mut track_ids, &mut errors),
             }
@@ -182,14 +182,14 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
                     "E_SHAPE",
                     "/target/from_bar",
                     "patch: from_bar must be an integer",
-                    "把 from_bar 写成 ≥ 1 的小节号。",
+                    "Set from_bar to a bar number ≥ 1.",
                 ));
             } else if from_bar == Some(0) {
                 errors.push(issue(
                     "E_SHAPE",
                     "/target/from_bar",
                     "patch: from_bar must be at least 1",
-                    "小节从 1 开始编号。",
+                    "Bars are numbered from 1.",
                 ));
             }
             if to_bar.is_none() {
@@ -197,7 +197,7 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
                     "E_SHAPE",
                     "/target/to_bar",
                     "patch: to_bar must be an integer",
-                    "把 to_bar 写成大于 from_bar 的小节号。",
+                    "Set to_bar to a bar number greater than from_bar.",
                 ));
             }
             if let (Some(from), Some(to)) = (from_bar, to_bar) {
@@ -206,7 +206,7 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
                         "E_SHAPE",
                         "/target/to_bar",
                         format!("patch: to_bar {to} must be greater than from_bar {from}"),
-                        "to_bar 是排他边界，要大于 from_bar。",
+                        "to_bar is an exclusive bound and must be greater than from_bar.",
                     ));
                 }
             }
@@ -219,7 +219,7 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
                 "E_SHAPE",
                 "/payload",
                 "patch: payload must be an object",
-                "补上 { \"notes\": [] }。",
+                "Provide { \"notes\": [] }.",
             ));
             None
         }
@@ -229,7 +229,7 @@ fn parse_patch(patch: &Value) -> Result<Target<'_>, Vec<ValidationIssue>> {
                     "E_SHAPE",
                     "/payload/notes",
                     "patch: payload.notes must be an array",
-                    "写成 Note 数组，可为空。",
+                    "Use a Note array, which may be empty.",
                 ));
                 None
             }
@@ -261,7 +261,7 @@ fn collect_track_ids<'a>(
             "E_SHAPE",
             "/target/track_ids",
             "patch: target.track_ids must not be empty",
-            "至少列出一条轨道 id。",
+            "List at least one track id.",
         ));
     }
     let mut seen = HashSet::new();
@@ -271,13 +271,13 @@ fn collect_track_ids<'a>(
                 "E_SHAPE",
                 format!("/target/track_ids/{index}"),
                 "patch: track id must be a string",
-                "把轨道 id 改成字符串。",
+                "Use a string for each track id.",
             )),
             Some(id) if !seen.insert(id) => errors.push(issue(
                 "E_SHAPE",
                 format!("/target/track_ids/{index}"),
                 format!("patch: duplicate track id '{id}'"),
-                "每条轨道只列一次。",
+                "List each track only once.",
             )),
             Some(id) => track_ids.push(id),
         }
@@ -300,7 +300,7 @@ fn check_payload_note(
                 "E_RANGE",
                 &path,
                 format!("patch: pitch {pitch} is outside 0..=127"),
-                "把音高改成 0–127。",
+                "Set pitch to 0–127.",
             ));
         }
     }
@@ -310,7 +310,7 @@ fn check_payload_note(
                 "E_RANGE",
                 &path,
                 format!("patch: velocity {velocity} is outside 1..=127"),
-                "把力度改成 1–127。",
+                "Set velocity to 1–127.",
             ));
         }
     }
@@ -322,7 +322,7 @@ fn check_payload_note(
                 "E_RANGE",
                 &path,
                 "patch: duration_ticks must be at least 1",
-                "把时值改成至少 1 tick。",
+                "Set duration_ticks to at least 1 tick.",
             ));
         }
     }
@@ -334,7 +334,7 @@ fn check_payload_note(
             "E_RANGE",
             &path,
             format!("patch: start_tick {start} must not be negative"),
-            "把起点改成 ≥ 0。",
+            "Set start_tick to ≥ 0.",
         ));
         return;
     }
@@ -346,7 +346,7 @@ fn check_payload_note(
             format!(
                 "patch: start_tick {start} is outside [{from_tick}, {to_tick}) for bars {from_bar}..{to_bar}"
             ),
-            "把音符放进目标小节区间内。",
+            "Place the note inside the target bar range.",
         ));
     } else if let Some(duration) = duration.filter(|duration| *duration >= 1) {
         let end = start.saturating_add(duration as u64);
@@ -355,7 +355,7 @@ fn check_payload_note(
                 "E_LENGTH",
                 &path,
                 format!("patch: note ends at {end}, beyond the {to_tick} end of bar {to_bar}"),
-                "裁短音符，别越过 to_bar 边界。",
+                "Shorten the note so it stays within to_bar.",
             ));
         }
     }

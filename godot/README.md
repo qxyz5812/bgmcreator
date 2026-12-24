@@ -1,71 +1,67 @@
-# Godot 4.3+ adaptive 包播放插件
+# Godot 4.3+ adaptive package playback plugin
 
-把 BGM Tools 的 **Export Stems** 产物放进 Godot 同步播放，并按 stem 调音量。
+Load **Export Stems** output from Okameinko into Godot for synchronized playback, with per-stem volume control.
 
-## 安装
+## Installation
 
-1. 把 `addons/bgm_adaptive/` 复制进你的 Godot 项目（保持 `res://addons/bgm_adaptive/`）。
-2. 在 **Project → Project Settings → Plugins** 启用 **BGM Adaptive**。
-3. 也可以不启用插件，直接在场景里添加一个挂了 `bgm_adaptive.gd` 的 `Node`，
-   或用代码 `BgmAdaptive.new()`。
+1. Copy `addons/bgm_adaptive/` into your Godot project (keep it at `res://addons/bgm_adaptive/`).
+2. Enable **BGM Adaptive** under **Project → Project Settings → Plugins**.
+3. Alternatively, skip enabling the plugin and add a `Node` with `bgm_adaptive.gd` attached directly in the scene, or create one in code with `BgmAdaptive.new()`.
 
-## 使用
+## Usage
 
-1. BGM Tools → **Export Stems**，得到 `<id>.adaptive.json` + `<id>.stem.*.wav`。
-2. 把这些文件放进项目的任意 `res://` 目录（本 demo 是 `demo/package/`）。
-3. 添加 `BgmAdaptive` 节点，把 `manifest_path` 指向 manifest，勾选 `autoplay`。
-4. 运行时通过代码或滑杆调音量：
-   - `set_stem_volume(stem_id, 0.0..1.0)`；0 等价于 **-80 dB**（近似静音，不是硬 mute）；
-   - `set_stem_volume_db(stem_id, db)`；
-   - `play()` / `stop()`；
-   - `get_stem_ids()` / `get_manifest()`（返回深拷贝，改它不影响内部状态）。
-5. 信号：`loaded()`、`load_failed(reason)`。
+1. In Okameinko, use **Export Stems** to get `<id>.adaptive.json` + `<id>.stem.*.wav`.
+2. Put these files in any `res://` folder in your project (this demo uses `demo/package/`).
+3. Add a `BgmAdaptive` node, point `manifest_path` at the manifest, and enable `autoplay`.
+4. Adjust volume at runtime from code or sliders:
+   - `set_stem_volume(stem_id, 0.0..1.0)`; 0 is equivalent to **-80 dB** (near-silent, not a hard mute);
+   - `set_stem_volume_db(stem_id, db)`;
+   - `play()` / `stop()`;
+   - `get_stem_ids()` / `get_manifest()` (returns a deep copy; changing it does not affect internal state).
+5. Signals: `loaded()`, `load_failed(reason)`.
 
-本 demo：用 Godot 打开本目录，运行 `demo/main.tscn`。默认读取
-`res://demo/package/prj_demo_001.adaptive.json`。
+This demo: open this directory in Godot and run `demo/main.tscn`. By default it reads
+`res://demo/package/prj_demo_001.adaptive.json`.
 
-## 缺文件与坏文件
+## Missing or broken files
 
-- **整个包失败**（`load_failed`）：manifest 缺失/无法解析、`format` 不对、`format_version`
-  major 不是 1、`stems` 为空或超过 32、stem `id` 重复、`frames`/`sample_rate`/`channels`/
-  `bit_depth` 缺失或非法。失败时**保留当前正在播放的旧包**。
-- **单个 stem 失败只静音该层**：文件缺失、WAV 截断、非 16-bit PCM 等，用与 manifest
-  等长的静音 `AudioStreamWAV` 顶替，`push_warning`，其余层照常同步播放。
-- stem 的 WAV 头与 manifest 不一致（采样率/声道/位深/帧数）只 `push_warning`，不失败。
-- demo 没放包时输出 `Manifest not found: res://demo/package/prj_demo_001.adaptive.json`
-  是预期提示，界面会显示导出说明。
+- **Whole-package failure** (`load_failed`): manifest missing/unparseable, wrong `format`, `format_version`
+  major not 1, `stems` empty or more than 32, duplicate stem `id`, or missing/invalid `frames`/`sample_rate`/`channels`/
+  `bit_depth`. On failure, **the old package currently playing is kept**.
+- **Single-stem failure mutes only that layer**: missing file, truncated WAV, non-16-bit PCM, etc. are replaced by a silent `AudioStreamWAV` of the same length as the manifest, with `push_warning`; the remaining layers keep playing in sync.
+- A stem WAV header that disagrees with the manifest (sample rate/channels/bit depth/frame count) only emits `push_warning` and does not fail.
+- When the demo has no package, the output `Manifest not found: res://demo/package/prj_demo_001.adaptive.json`
+  is expected; the UI shows export instructions.
 
-## 资源导入与发行（PCK）
+## Asset import and distribution (PCK)
 
-- 在编辑器里，`.wav` 会被 Godot 导入为 `AudioStreamWAV`；插件优先用
-  `ResourceLoader.load()` 读取，再按 manifest 覆写 loop。**推荐这种用法**。
-- 没有被导入的散装文件（例如运行时复制进来的），回退到内置 RIFF 解析
-  （仅 PCM 16-bit、1–2 声道）。Godot 4.3 没有 `AudioStreamWAV.load_from_file`。
-- 导出游戏时：
-  - 让 `.wav` 作为资源被导入（默认行为）；
-  - manifest 是普通文件，需在 **Project → Export → Resources → Filters to export
-    non-resource files/folders** 里加上 `*.adaptive.json`，否则 PCK 里没有 manifest；
-  - 若依赖散装文件回退，也把 `*.wav` 加进该过滤器。
-- 具体导出过滤行为未在导出的 PCK 中实测（见下方“未验证”）。
+- In the editor, `.wav` files are imported by Godot as `AudioStreamWAV`; the plugin prefers loading them with
+  `ResourceLoader.load()`, then overrides the loop from the manifest. **This is the recommended setup**.
+- Loose files that were not imported (for example, copied in at runtime) fall back to the built-in RIFF parser
+  (PCM 16-bit, 1–2 channels only). Godot 4.3 has no `AudioStreamWAV.load_from_file`.
+- When exporting the game:
+  - have `.wav` imported as resources (the default);
+  - the manifest is a plain file, so add `*.adaptive.json` under **Project → Export → Resources → Filters to export
+    non-resource files/folders**, otherwise the manifest is missing from the PCK;
+  - if you rely on the loose-file fallback, add `*.wav` to that filter as well.
+- The exact export filter behavior has not been tested in an exported PCK (see "Not verified" below).
 
-## 加载是同步的
+## Loading is synchronous
 
-`load_package()` 在调用线程上同步读 manifest 和全部 WAV。大包（多 stem × 数十 MB）
-请放到加载画面或 `Thread` 中执行，不要在每帧逻辑里调用，避免卡住主线程。
+`load_package()` synchronously reads the manifest and all WAVs on the calling thread. For large packages (many stems × tens of MB),
+call it on a loading screen or in a `Thread`, not in per-frame logic, to avoid blocking the main thread.
 
-## 版本与限制
+## Versions and limits
 
-- Godot **4.3+**（`AudioStreamSynchronized` + 运行时 WAV 读取）。
-- 最多 **32 个 stem**（`AudioStreamSynchronized` 上限），超过会加载失败。
-- 循环点来自 manifest 的 `loop` 采样索引（半开）。Godot `loop_end` 与 `smpl.end`
-  同值，所以写入 `end_sample - 1`；越界会夹到 WAV 帧范围；没有 `loop` 时线性播放。
-- WAV 是单位增益内容；`default_volume` 是首播电平，只施加一次，不要重复乘。
-- v1 已知限制：没有 `parameters` / `transitions`；一轨一 stem；`default_volume` 是
-  初始音量，游戏可以在播放中覆盖。
+- Godot **4.3+** (`AudioStreamSynchronized` + runtime WAV reading).
+- At most **32 stems** (`AudioStreamSynchronized` limit); exceeding it fails to load.
+- Loop points come from the manifest's `loop` sample indices (half-open). Godot's `loop_end` and `smpl.end` use the same value, so it is written as `end_sample - 1`; out-of-range values are clamped to the WAV frame range; without `loop`, playback is linear.
+- WAV content is at unity gain; `default_volume` is the initial playback level and is applied only once — do not multiply it again.
+- Known v1 limitations: no `parameters` / `transitions`; one track per stem; `default_volume` is the initial volume, and the game can override it during playback.
 
-## 验证命令
+## Verification commands
 
-在仓库根目录执行（`--path godot` 指向本工程）：
+Run from the repository root (`--path godot` points at this project):
 
 ```sh
 /tmp/godot/Godot_v4.3-stable_linux.x86_64 --headless --path godot --editor --quit
@@ -74,8 +70,8 @@
 /tmp/godot/Godot_v4.3-stable_linux.x86_64 --headless --path godot --script res://tests/run_tests.gd
 ```
 
-测试预期最后一行 `TESTS: 66 passed, 0 failed`；失败时打印 `FAIL <case>` 并以 exit 1 退出。
-运行 demo（缺包时只应出现 `Manifest not found: ...`）：
+The last line of test output is expected to be `TESTS: 66 passed, 0 failed`; on failure the tests print `FAIL <case>` and exit with status 1.
+Run the demo (with no package present, only `Manifest not found: ...` should appear):
 
 ```sh
 /tmp/godot/Godot_v4.3-stable_linux.x86_64 --headless --path godot --quit-after 120

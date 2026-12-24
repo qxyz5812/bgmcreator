@@ -1,4 +1,4 @@
-# OS / 编辑器
+# OS / editors
 .DS_Store
 Thumbs.db
 *:Zone.Identifier
@@ -7,7 +7,7 @@ Thumbs.db
 *.swp
 *~
 
-# 密钥与本地环境
+# Secrets and local environment
 .env
 .env.*
 !.env.example
@@ -27,7 +27,7 @@ target/
 src-tauri/target/
 *.pdb
 
-# 构建与安装包
+# Builds and installers
 build/
 out/
 release/
@@ -40,7 +40,7 @@ release/
 *.pck
 *.snap
 
-# 测试 / 临时产物
+# Tests / temporary outputs
 *.tmp
 *.log
 test-results/
@@ -51,19 +51,19 @@ tmp-fixtures/
 screenshots/
 exports/
 
-# Godot 导入与导出包
+# Godot imports and exports
 godot/.godot/
 godot/demo/package/*
 !godot/demo/package/README.md
 
-# 本地文档 / agent 配置（远程只保留 AGENTS.md）
+# Local docs / agent config (remote keeps only AGENTS.md)
 docs/
 rules/
 opencode.jsonc
 .opencode/
 
-# 本地测试音源（仅本地测试用，不提交）
+# Local test sound sources (not committed)
 test-sound-sources/
 
-# 根目录旧计划书（本地副本在 docs/product-plan.md）
+# Legacy root plan file (local copy in docs/product-plan.md)
 AI游戏BGM制作软件_项目计划与技术框架.md

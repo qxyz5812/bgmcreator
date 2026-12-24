@@ -1,4 +1,4 @@
-# Godot 本地状态与用户导出的素材
+# Godot local state and user-exported assets
 .godot/
 demo/package/*
 !demo/package/README.md
