@@ -33,11 +33,11 @@ jobs:
       - run: npm run tauri build -- --target universal-apple-darwin --bundles app
 
       # Zip so executable bits and symlinks survive artifact upload.
-      - run: cd target/universal-apple-darwin/release/bundle/macos && ditto -c -k --keepParent *.app "$GITHUB_WORKSPACE/bgm-tools-macos-app.zip"
+      - run: cd target/universal-apple-darwin/release/bundle/macos && ditto -c -k --keepParent *.app "$GITHUB_WORKSPACE/okameinko-macos-app.zip"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: bgm-tools-macos-app
+          name: okameinko-macos-app
           if-no-files-found: error
           retention-days: 1
-          path: bgm-tools-macos-app.zip
+          path: okameinko-macos-app.zip

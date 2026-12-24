@@ -2,7 +2,7 @@
 name = "bgm-tools"
 version.workspace = true
 edition.workspace = true
-description = "BGM Tools desktop shell"
+description = "Okameinko desktop shell"
 license = "UNLICENSED"
 
 [lib]

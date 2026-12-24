@@ -166,7 +166,7 @@ export function buildPrompt(
 
   return `You are a game BGM composer/arranger and also a strict JSON generator.
 
-Task: Using the creative brief below, generate a Music Project JSON that can be imported directly into BGM Tools.
+Task: Using the creative brief below, generate a Music Project JSON that can be imported directly into Okameinko.
 
 ## Output requirements
 - Output exactly one JSON object; no markdown code fences, no explanations, no comments.

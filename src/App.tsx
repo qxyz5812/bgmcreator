@@ -560,7 +560,7 @@ export function App() {
       <header>
         <div className="header-top">
           <div>
-            <h1>BGM Tools</h1>
+            <h1>Okameinko</h1>
             <p className="subtitle">{t("subtitle")}</p>
           </div>
           <label className="language-select">

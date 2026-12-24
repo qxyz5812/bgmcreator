@@ -32,7 +32,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: bgm-tools-windows-portable
+          name: okameinko-windows-portable
           if-no-files-found: error
           retention-days: 1
-          path: target/release/bgm-tools.exe
+          path: target/release/Okameinko.exe

@@ -1,6 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "BGM Tools",
+  "productName": "Okameinko",
+  "mainBinaryName": "Okameinko",
   "version": "0.1.0",
   "identifier": "com.bgmtools.app",
   "build": {
@@ -12,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "BGM Tools",
+        "title": "Okameinko",
         "width": 1280,
         "height": 800,
         "resizable": true,
