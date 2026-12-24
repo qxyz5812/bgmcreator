@@ -1,12 +1,12 @@
 import type { Track } from "../project";
 
 export const TRACK_COLORS = [
-  "#4d8bff",
-  "#5fd18a",
-  "#e2b95a",
-  "#f2777a",
-  "#b48cf2",
-  "#4dc9d1",
+  "var(--track-1)",
+  "var(--track-2)",
+  "var(--track-3)",
+  "var(--track-4)",
+  "var(--track-5)",
+  "var(--track-6)",
 ];
 
 export function trackColor(index: number): string {

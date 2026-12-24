@@ -14,6 +14,9 @@ export const LANGUAGE_STORAGE_KEY = "bgm-tools.ui.language";
 
 const en = {
   language: "Language",
+  theme: "Theme",
+  themeDark: "Dark",
+  themeLight: "Light",
   subtitle: "AI-assisted BGM workspace",
   loadDemo: "Load demo",
   openJson: "Open JSON",
@@ -373,6 +376,9 @@ type Dictionary = Record<TranslationKey, string>;
 
 const zhHans: Dictionary = {
   language: "语言",
+  theme: "主题",
+  themeDark: "深色",
+  themeLight: "浅色",
   subtitle: "AI 辅助 BGM 工作台",
   loadDemo: "加载示例",
   openJson: "打开 JSON",
@@ -721,6 +727,9 @@ const zhHans: Dictionary = {
 
 const zhHant: Dictionary = {
   language: "語言",
+  theme: "主題",
+  themeDark: "深色",
+  themeLight: "淺色",
   subtitle: "AI 輔助 BGM 工作台",
   loadDemo: "載入範例",
   openJson: "開啟 JSON",

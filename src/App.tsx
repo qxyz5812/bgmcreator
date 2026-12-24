@@ -5,6 +5,7 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
@@ -33,6 +34,7 @@ import {
 } from "./i18n";
 import { VersionsPanel } from "./VersionsPanel";
 import { SoundSourcesPanel } from "./SoundSourcesPanel";
+import { applyTheme, isTheme, loadTheme, saveTheme, type Theme } from "./theme";
 import {
   applyProjectToJson,
   barTicks,
@@ -70,6 +72,54 @@ const TABS: Array<{ id: Tab; label: TranslationKey }> = [
   { id: "project", label: "tabProject" },
 ];
 
+const TAB_ICONS: Record<Tab, ReactNode> = {
+  edit: (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 6h16M4 12h16M4 18h16" />
+      <circle cx="9" cy="6" r="2" />
+      <circle cx="15" cy="12" r="2" />
+      <circle cx="7" cy="18" r="2" />
+    </svg>
+  ),
+  "ai-create": (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
+      <path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z" />
+    </svg>
+  ),
+  "ai-modify": (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 20l4.5-1 9.5-9.5-3.5-3.5L5 15.5z" />
+      <path d="M13.5 6.5l3.5 3.5" />
+    </svg>
+  ),
+  sounds: (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 18V6l10-2v12" />
+      <circle cx="6.5" cy="18" r="2.5" />
+      <circle cx="16.5" cy="16" r="2.5" />
+    </svg>
+  ),
+  versions: (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v4l3 2" />
+    </svg>
+  ),
+  settings: (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+    </svg>
+  ),
+  project: (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M14 3v4h4M9 12h6M9 16h6" />
+    </svg>
+  ),
+};
+
 function exportFile(name: string, text: string): ExportFile {
   return { name, data: textEncoder.encode(text) };
 }
@@ -86,6 +136,7 @@ function downloadBlob(blob: Blob, filename: string): void {
 
 export function App() {
   const { language, setLanguage, t } = useI18n();
+  const [theme, setTheme] = useState<Theme>(() => loadTheme());
   const [history, setHistory] = useState(() => createHistory(demoJson));
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [status, setStatus] = useState<UiMessage>({ key: "statusDemoLoaded" });
@@ -115,6 +166,13 @@ export function App() {
     [jsonText, parsed],
   );
   const desktop = isTauri();
+
+  function chooseTheme(next: Theme) {
+    if (!isTheme(next)) return;
+    setTheme(next);
+    saveTheme(next);
+    applyTheme(next);
+  }
 
   // Keep native menus only where users paste keys/JSON; suppress them everywhere else.
   function handleContextMenu(event: ReactMouseEvent<HTMLElement>) {
@@ -457,9 +515,11 @@ export function App() {
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let nextIndex: number | null = null;
-    if (event.key === "ArrowLeft") nextIndex = (index - 1 + TABS.length) % TABS.length;
-    else if (event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
-    else if (event.key === "Home") nextIndex = 0;
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (index - 1 + TABS.length) % TABS.length;
+    } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (index + 1) % TABS.length;
+    } else if (event.key === "Home") nextIndex = 0;
     else if (event.key === "End") nextIndex = TABS.length - 1;
     if (nextIndex === null) return;
     event.preventDefault();
@@ -555,13 +615,67 @@ export function App() {
     }
   }
 
+  const hasFeedback =
+    exportWarnings.length > 0 ||
+    manifestFile !== null ||
+    creditsFile !== null ||
+    stemFiles !== null ||
+    fmodFiles !== null ||
+    !desktop;
+  const projectTitle = parsed.project?.title ?? t("projectHeading");
+
   return (
     <main className="app" onContextMenu={handleContextMenu}>
-      <header>
-        <div className="header-top">
-          <div>
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            O
+          </span>
+          <div className="brand-text">
             <h1>Okameinko</h1>
             <p className="subtitle">{t("subtitle")}</p>
+          </div>
+        </div>
+        <div className="tabs" role="tablist" aria-label={t("pages")}>
+          {TABS.map((tab, index) => (
+            <button
+              key={tab.id}
+              ref={(element) => {
+                tabRefs.current[index] = element;
+              }}
+              type="button"
+              role="tab"
+              id={`tab-${tab.id}`}
+              aria-selected={activeTab === tab.id}
+              aria-controls={`panel-${tab.id}`}
+              tabIndex={activeTab === tab.id ? 0 : -1}
+              className={activeTab === tab.id ? "tab active" : "tab"}
+              onClick={() => setActiveTab(tab.id)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+            >
+              <span className="tab-icon" aria-hidden="true">
+                {TAB_ICONS[tab.id]}
+              </span>
+              <span className="tab-label">{t(tab.label)}</span>
+            </button>
+          ))}
+        </div>
+        <div className="sidebar-tools">
+          <div className="theme-toggle" role="group" aria-label={t("theme")}>
+            <button
+              type="button"
+              aria-pressed={theme === "dark"}
+              onClick={() => chooseTheme("dark")}
+            >
+              {t("themeDark")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={theme === "light"}
+              onClick={() => chooseTheme("light")}
+            >
+              {t("themeLight")}
+            </button>
           </div>
           <label className="language-select">
             <span>{t("language")}</span>
@@ -579,148 +693,144 @@ export function App() {
             </select>
           </label>
         </div>
-        <div className="toolbar">
-          <button onClick={loadDemo} disabled={exporting || busy}>
-            {t("loadDemo")}
-          </button>
-          <button
-            onClick={() => (desktop ? void openNative() : fileInput.current?.click())}
-            disabled={exporting || busy}
-          >
-            {t("openJson")}
-          </button>
-          <button onClick={undoEdit} disabled={exporting || busy || history.past.length === 0}>
-            {t("undo")}
-          </button>
-          <button onClick={redoEdit} disabled={exporting || busy || history.future.length === 0}>
-            {t("redo")}
-          </button>
-          <button onClick={validate} disabled={busy}>
-            {t("validate")}
-          </button>
-          <button onClick={() => void save()} disabled={exporting || busy}>
-            {t("saveJson")}
-          </button>
-          <button
-            onClick={() => void exportWav()}
-            disabled={exporting || busy || !parsed.project}
-            title={t("exportWavTitle")}
-          >
-            {exporting ? t("exporting") : t("exportWav")}
-          </button>
-          <button
-            onClick={() => void exportStemPackage()}
-            disabled={exporting || busy || !parsed.project}
-            title={t("exportStemsTitle")}
-          >
-            {exporting ? t("exporting") : t("exportStems")}
-          </button>
-          <button
-            onClick={() => void exportMidiFile()}
-            disabled={exporting || busy || !parsed.project}
-            title={t("exportMidiTitle")}
-          >
-            {exporting ? t("exporting") : t("exportMidi")}
-          </button>
-          <button
-            onClick={() => void exportFmodPackage()}
-            disabled={exporting || busy || !parsed.project}
-            title={t("exportFmodTitle")}
-          >
-            {exporting ? t("exporting") : t("exportFmod")}
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".json,application/json"
-            hidden
-            onChange={(event) => {
-              void openFile(event.target.files?.[0]);
-              event.target.value = "";
-            }}
-          />
-        </div>
-        <p className="status">
-          {formatMessage(t, status)}
-          {dirty && <span className="dirty"> · {t("unsavedChanges")}</span>}
-        </p>
-        {exportWarnings.length > 0 && (
-          <IssueList title={t("warningsHeading")} issues={exportWarnings} />
-        )}
-        {manifestFile && (
-          <p className="status">
-            {t("manifestLabel")}
-            <button
-              onClick={() =>
-                downloadBlob(
-                  new Blob([manifestFile.json], { type: "application/json" }),
-                  manifestFile.name,
-                )
-              }
-            >
-              {t("downloadFile", { name: manifestFile.name })}
-            </button>
-          </p>
-        )}
-        {creditsFile && (
-          <p className="status">
-            {t("creditsLabel")}
-            <button
-              onClick={() =>
-                downloadBlob(
-                  new Blob([creditsFile.json], { type: "application/json" }),
-                  creditsFile.name,
-                )
-              }
-            >
-              {t("downloadFile", { name: creditsFile.name })}
-            </button>
-          </p>
-        )}
-        {stemFiles && (
-          <p className="status">
-            {t("stemsLabel")}
-            {stemFiles.map((file) => (
-              <button key={file.name} onClick={() => downloadBlob(file.blob, file.name)}>
-                {t("downloadFile", { name: file.name })}
-              </button>
-            ))}
-          </p>
-        )}
-        {fmodFiles && (
-          <p className="status">
-            {t("fmodLabel")}
-            {fmodFiles.map((file) => (
-              <button key={file.name} onClick={() => downloadBlob(file.blob, file.name)}>
-                {t("downloadFile", { name: file.name })}
-              </button>
-            ))}
-          </p>
-        )}
-        {!desktop && <p className="notice">{t("browserNotice")}</p>}
-      </header>
+      </aside>
 
-      <div className="tabs" role="tablist" aria-label={t("pages")}>
-        {TABS.map((tab, index) => (
-          <button
-            key={tab.id}
-            ref={(element) => {
-              tabRefs.current[index] = element;
-            }}
-            type="button"
-            role="tab"
-            id={`tab-${tab.id}`}
-            aria-selected={activeTab === tab.id}
-            aria-controls={`panel-${tab.id}`}
-            tabIndex={activeTab === tab.id ? 0 : -1}
-            className={activeTab === tab.id ? "tab active" : "tab"}
-            onClick={() => setActiveTab(tab.id)}
-            onKeyDown={(event) => onTabKeyDown(event, index)}
-          >
-            {t(tab.label)}
-          </button>
-        ))}
-      </div>
+      <div className="workspace">
+        <header className="workspace-header">
+          <div className="project-bar">
+            <h2 className="project-title">{projectTitle}</h2>
+            {parsed.project && <ProjectFacts project={parsed.project} />}
+          </div>
+          <div className="toolbar">
+            <div className="toolbar-group">
+              <button onClick={loadDemo} disabled={exporting || busy}>
+                {t("loadDemo")}
+              </button>
+              <button
+                onClick={() => (desktop ? void openNative() : fileInput.current?.click())}
+                disabled={exporting || busy}
+              >
+                {t("openJson")}
+              </button>
+              <button onClick={() => void save()} disabled={exporting || busy}>
+                {t("saveJson")}
+              </button>
+            </div>
+            <div className="toolbar-group">
+              <button onClick={undoEdit} disabled={exporting || busy || history.past.length === 0}>
+                {t("undo")}
+              </button>
+              <button onClick={redoEdit} disabled={exporting || busy || history.future.length === 0}>
+                {t("redo")}
+              </button>
+            </div>
+            <div className="toolbar-group">
+              <button onClick={validate} disabled={busy}>
+                {t("validate")}
+              </button>
+            </div>
+            <div className="toolbar-group">
+              <button
+                onClick={() => void exportWav()}
+                disabled={exporting || busy || !parsed.project}
+                title={t("exportWavTitle")}
+              >
+                {exporting ? t("exporting") : t("exportWav")}
+              </button>
+              <button
+                onClick={() => void exportStemPackage()}
+                disabled={exporting || busy || !parsed.project}
+                title={t("exportStemsTitle")}
+              >
+                {exporting ? t("exporting") : t("exportStems")}
+              </button>
+              <button
+                onClick={() => void exportMidiFile()}
+                disabled={exporting || busy || !parsed.project}
+                title={t("exportMidiTitle")}
+              >
+                {exporting ? t("exporting") : t("exportMidi")}
+              </button>
+              <button
+                onClick={() => void exportFmodPackage()}
+                disabled={exporting || busy || !parsed.project}
+                title={t("exportFmodTitle")}
+              >
+                {exporting ? t("exporting") : t("exportFmod")}
+              </button>
+            </div>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(event) => {
+                void openFile(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+          </div>
+        </header>
+
+        <div className="content">
+          {hasFeedback && (
+            <div className="feedback">
+              {exportWarnings.length > 0 && (
+                <IssueList title={t("warningsHeading")} issues={exportWarnings} />
+              )}
+              {manifestFile && (
+                <p className="status">
+                  {t("manifestLabel")}
+                  <button
+                    onClick={() =>
+                      downloadBlob(
+                        new Blob([manifestFile.json], { type: "application/json" }),
+                        manifestFile.name,
+                      )
+                    }
+                  >
+                    {t("downloadFile", { name: manifestFile.name })}
+                  </button>
+                </p>
+              )}
+              {creditsFile && (
+                <p className="status">
+                  {t("creditsLabel")}
+                  <button
+                    onClick={() =>
+                      downloadBlob(
+                        new Blob([creditsFile.json], { type: "application/json" }),
+                        creditsFile.name,
+                      )
+                    }
+                  >
+                    {t("downloadFile", { name: creditsFile.name })}
+                  </button>
+                </p>
+              )}
+              {stemFiles && (
+                <p className="status">
+                  {t("stemsLabel")}
+                  {stemFiles.map((file) => (
+                    <button key={file.name} onClick={() => downloadBlob(file.blob, file.name)}>
+                      {t("downloadFile", { name: file.name })}
+                    </button>
+                  ))}
+                </p>
+              )}
+              {fmodFiles && (
+                <p className="status">
+                  {t("fmodLabel")}
+                  {fmodFiles.map((file) => (
+                    <button key={file.name} onClick={() => downloadBlob(file.blob, file.name)}>
+                      {t("downloadFile", { name: file.name })}
+                    </button>
+                  ))}
+                </p>
+              )}
+              {!desktop && <p className="notice">{t("browserNotice")}</p>}
+            </div>
+          )}
 
       <div
         className="tab-panel"
@@ -751,7 +861,6 @@ export function App() {
         )}
         {parsed.project ? (
           <>
-            <ProjectSummary project={parsed.project} />
             <Editor
               key={parsed.project.id || "project"}
               ref={editorRef}
@@ -869,6 +978,15 @@ export function App() {
           <pre>{jsonText}</pre>
         </details>
       </div>
+        </div>
+
+        <footer className="statusbar">
+          <p className="status">
+            {formatMessage(t, status)}
+            {dirty && <span className="dirty"> · {t("unsavedChanges")}</span>}
+          </p>
+        </footer>
+      </div>
     </main>
   );
 }
@@ -919,15 +1037,6 @@ function ProjectFacts({ project }: { project: ProjectView }) {
         </dd>
       </div>
     </dl>
-  );
-}
-
-function ProjectSummary({ project }: { project: ProjectView }) {
-  return (
-    <section className="panel project-summary">
-      <h2>{project.title}</h2>
-      <ProjectFacts project={project} />
-    </section>
   );
 }
 

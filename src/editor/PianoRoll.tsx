@@ -562,11 +562,11 @@ export function PianoRoll({
     rows.push(
       <line
         key={`row-${pitch}`}
+        className={pitch % 12 === 0 ? "roll-row roll-row-major" : "roll-row"}
         x1={LABEL_WIDTH}
         y1={y}
         x2={width}
         y2={y}
-        stroke={pitch % 12 === 0 ? "#2b3747" : "#1a222d"}
         pointerEvents="none"
       />,
     );
@@ -574,9 +574,9 @@ export function PianoRoll({
       labels.push(
         <text
           key={`label-${pitch}`}
+          className="roll-label"
           x={6}
           y={y + ROW_HEIGHT - 2}
-          fill="#7f8ea3"
           fontSize={9}
           pointerEvents="none"
         >
@@ -593,11 +593,11 @@ export function PianoRoll({
     beats.push(
       <line
         key={`beat-${tick}`}
+        className="roll-beat"
         x1={x}
         y1={top}
         x2={x}
         y2={height}
-        stroke="#212c3a"
         pointerEvents="none"
       />,
     );
@@ -609,18 +609,18 @@ export function PianoRoll({
     bars.push(
       <line
         key={`bar-${bar}`}
+        className="roll-bar"
         x1={x}
         y1={top}
         x2={x}
         y2={height}
-        stroke="#465a72"
         pointerEvents="none"
       />,
       <text
         key={`bar-num-${bar}`}
+        className="roll-bar-label"
         x={x + 4}
         y={12}
-        fill="#8b98a9"
         fontSize={10}
         pointerEvents="none"
       >
@@ -650,17 +650,22 @@ export function PianoRoll({
       notes.push(
         <rect
           key={`${track.id}-${index}`}
-          className={editableTrack ? "roll-note roll-note-editable" : "roll-note"}
+          className={
+            editableTrack
+              ? selected
+                ? "roll-note roll-note-editable roll-note-selected"
+                : "roll-note roll-note-editable"
+              : selected
+                ? "roll-note roll-note-selected"
+                : "roll-note"
+          }
           x={box.x}
           y={box.y}
           width={box.width}
           height={box.height}
           rx={2}
-          fill={color}
-          opacity={editableTrack ? 0.95 : 0.25}
-          stroke={selected ? "#ffffff" : "none"}
           strokeWidth={selected ? 1.5 : 0}
-          style={{ cursor }}
+          style={{ fill: color, cursor }}
           tabIndex={editableTrack ? 0 : -1}
           aria-label={t("noteAriaLabel", {
             name: track.name,
@@ -708,11 +713,11 @@ export function PianoRoll({
     >
       <svg ref={svgRef} width={width} height={height} role="img" aria-label="Piano roll">
         <rect
+          className="roll-bg"
           x={LABEL_WIDTH}
           y={top}
           width={width - LABEL_WIDTH}
           height={height - top}
-          fill="#0f151e"
           style={{ cursor: editable && selectedTrackId && altPressed ? "crosshair" : "default" }}
           onPointerDown={handleBackgroundDown}
           onPointerMove={handleBackgroundMove}
@@ -739,9 +744,6 @@ export function PianoRoll({
             y={selectionBox.y}
             width={selectionBox.width}
             height={selectionBox.height}
-            fill="#4d8bff"
-            fillOpacity={0.12}
-            stroke="#4d8bff"
             strokeWidth={1.2}
             strokeDasharray="4 3"
             pointerEvents="none"

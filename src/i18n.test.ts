@@ -86,6 +86,18 @@ describe("translate", () => {
     expect(translate("zh-Hant", "restore")).toBe("還原");
   });
 
+  it("translates the theme toggle in all three languages", () => {
+    expect(translate("en", "theme")).toBe("Theme");
+    expect(translate("zh-Hans", "theme")).toBe("主题");
+    expect(translate("zh-Hant", "theme")).toBe("主題");
+    expect(translate("en", "themeDark")).toBe("Dark");
+    expect(translate("zh-Hans", "themeDark")).toBe("深色");
+    expect(translate("zh-Hant", "themeDark")).toBe("深色");
+    expect(translate("en", "themeLight")).toBe("Light");
+    expect(translate("zh-Hans", "themeLight")).toBe("浅色");
+    expect(translate("zh-Hant", "themeLight")).toBe("淺色");
+  });
+
   it("translates the API format selector and provider note in all three languages", () => {
     expect(translate("en", "apiFormat")).toBe("API Format");
     expect(translate("zh-Hans", "apiFormat")).toBe("API 格式");

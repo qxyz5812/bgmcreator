@@ -525,7 +525,8 @@ export function Editor({
     : null;
 
   return (
-    <section className="panel editor">
+    <section className="editor">
+      <section className="panel transport-card">
       <h2>{t("playbackHeading")}</h2>
       <div className="transport">
         <div className="transport-group">
@@ -587,6 +588,7 @@ export function Editor({
           <IssueList issues={playWarnings} />
         </>
       )}
+      </section>
       <div className="editor-grid">
         <TrackPanel
           project={project}

@@ -770,12 +770,12 @@ export function SoundSourcesPanel({ disabled = false, tracks = [], onFallbackSou
           {list.sources.length === 0 ? (
             <p className="muted">{t("noSoundSources")}</p>
           ) : (
-            <ul className="issues">
+            <ul className="issues source-list">
               {groupSoundSources(list.sources).map((item) =>
                 item.kind === "source" ? (
                   renderSourceRow(item.source)
                 ) : (
-                  <li key={`group:${item.group}`}>
+                  <li key={`group:${item.group}`} className="source-group-item">
                     <details className="source-group">
                       <summary
                         aria-label={t("sourceGroupToggleLabel", { group: item.group })}
