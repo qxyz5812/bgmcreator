@@ -1,6 +1,6 @@
 # Okameinko
 
-[English](../README.md) | 简体中文
+[English](../README.md) | 简体中文 | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
 
 面向独立游戏开发者的 AI 辅助 BGM 制作桌面应用：用自然语言描述场景，AI 产出可编辑的 **Music Project**，应用负责校验、试听、编辑，并导出可直接给 Godot 4.3+ 使用的自适应音频包（每轨 stem + manifest）。
 

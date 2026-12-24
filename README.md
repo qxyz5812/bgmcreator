@@ -1,6 +1,6 @@
 # Okameinko
 
-English | [简体中文](readme/README.zh-CN.md)
+English | [简体中文](readme/README.zh-CN.md) | [繁體中文](readme/README.zh-TW.md) | [日本語](readme/README.ja.md)
 
 An AI-assisted BGM production desktop app for indie game developers: describe a scene in natural language, let AI produce an editable **Music Project**, and let the app validate, preview, and edit it before exporting an adaptive audio package (one stem per track + manifest) ready for Godot 4.3+.
 
