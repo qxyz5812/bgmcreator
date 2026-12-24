@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   LANGUAGE_STORAGE_KEY,
+  LANGUAGES,
   formatMessage,
   isLanguage,
   loadLanguage,
@@ -52,6 +53,7 @@ describe("loadLanguage", () => {
   it("reads each supported language", () => {
     expect(loadLanguage(memoryStorage({ [LANGUAGE_STORAGE_KEY]: "zh-Hans" }))).toBe("zh-Hans");
     expect(loadLanguage(memoryStorage({ [LANGUAGE_STORAGE_KEY]: "zh-Hant" }))).toBe("zh-Hant");
+    expect(loadLanguage(memoryStorage({ [LANGUAGE_STORAGE_KEY]: "ja" }))).toBe("ja");
   });
 });
 
@@ -63,6 +65,9 @@ describe("saveLanguage", () => {
     expect(loadLanguage(storage)).toBe("zh-Hant");
     saveLanguage("en", storage);
     expect(loadLanguage(storage)).toBe("en");
+    saveLanguage("ja", storage);
+    expect(storage.data.get(LANGUAGE_STORAGE_KEY)).toBe("ja");
+    expect(loadLanguage(storage)).toBe("ja");
   });
 
   it("does not throw when storage is unavailable", () => {
@@ -646,6 +651,174 @@ describe("translate", () => {
     expect(translate("fr" as Language, "tabEdit")).toBe("Edit");
     expect(translate("fr" as Language, "missing.key" as TranslationKey)).toBe("missing.key");
   });
+
+  it("supports Japanese in the language list and translates the UI copy", () => {
+    expect(LANGUAGES).toEqual(["en", "zh-Hans", "zh-Hant", "ja"]);
+
+    expect(translate("ja", "language")).toBe("言語");
+    expect(translate("ja", "tabEdit")).toBe("編集");
+    expect(translate("ja", "tabAiCreate")).toBe("AI 作成");
+    expect(translate("ja", "tabAiModify")).toBe("AI 修正");
+    expect(translate("ja", "tabSounds")).toBe("音源");
+    expect(translate("ja", "tabVersions")).toBe("バージョン");
+    expect(translate("ja", "tabSettings")).toBe("設定");
+    expect(translate("ja", "tabProject")).toBe("プロジェクト");
+
+    expect(translate("ja", "theme")).toBe("テーマ");
+    expect(translate("ja", "themeDark")).toBe("ダーク");
+    expect(translate("ja", "themeLight")).toBe("ライト");
+    expect(translate("ja", "subtitle")).toBe("AI アシスト BGM ワークスペース");
+
+    expect(translate("ja", "statusDemoLoaded")).toBe("デモプロジェクトを読み込みました。");
+    expect(translate("ja", "statusLoaded", { name: "demo.json" })).toBe("demo.json を読み込みました。");
+    expect(translate("ja", "statusValidationFailed", { error: "boom" })).toBe(
+      "検証に失敗しました：boom",
+    );
+    expect(translate("ja", "statusSaveFailed", { error: "boom" })).toBe("保存に失敗しました：boom");
+    expect(translate("ja", "statusProjectHasErrors")).toBe(
+      "プロジェクトにエラーがあります。何も保存されませんでした。",
+    );
+    expect(translate("ja", "validationPrompt")).toBe("「検証」を押して現在の JSON を確認してください。");
+
+    expect(translate("ja", "emptyTrackHint")).toBe(
+      "このトラックは空です。グリッドを Alt+クリックすると音符を追加できます。",
+    );
+    expect(translate("ja", "rollHelp")).toBe(
+      "Alt+クリック：音符を追加 · ドラッグ：範囲選択 · Shift/Ctrl+クリック：選択を切り替え · Ctrl/Cmd+A：すべて選択 · Esc / 右クリック：選択解除",
+    );
+
+    expect(translate("ja", "aiProviderHeading")).toBe("AI プロバイダー");
+    expect(translate("ja", "apiFormat")).toBe("API 形式");
+    expect(translate("ja", "providerFormatOpenai")).toBe("OpenAI 互換");
+    expect(translate("ja", "providerFormatAnthropic")).toBe("Anthropic");
+    expect(translate("ja", "providerFormatGemini")).toBe("Google Gemini");
+    expect(translate("ja", "providerStoredNote")).toContain("AI 作成");
+    expect(translate("ja", "providerStoredNote")).toContain("AI 修正");
+    expect(translate("ja", "providerStoredNote")).toContain("デスクトップ専用");
+    expect(translate("ja", "aiCreateHeading")).toBe("AI 作成");
+    expect(translate("ja", "preferredSoundSources")).toBe("優先音源");
+    expect(translate("ja", "preferredSoundSourcesNote")).toContain("最大 3 件");
+    expect(translate("ja", "noOptionalSoundSources")).toBe(
+      "インポート済みの音源が見つかりません。内蔵シンセのみ利用できます。",
+    );
+    expect(translate("ja", "sendAllSources")).toBe("すべての音源とプリセットを送信");
+    expect(translate("ja", "sendAllSourcesNote")).toContain("プリセットタグ");
+    expect(translate("ja", "sendAllSourcesNote")).toContain("トークン");
+    expect(translate("ja", "largePromptWarning", { chars: 12345 })).toBe(
+      "プロンプトが大きいです（12345 文字）。トークン消費と待ち時間が大幅に増える可能性があります。",
+    );
+    expect(translate("ja", "aiModifyHeading")).toBe("AI 修正");
+    expect(
+      translate("ja", "aiModifySelectionSummary", {
+        count: 2,
+        track: "Lead",
+        trackId: "t_lead",
+        fromBar: 2,
+        toBar: 4,
+      }),
+    ).toBe('選択中の音符：2 個 · トラック "Lead"（t_lead）· 小節 2–4（終了は含みません）。');
+    expect(translate("ja", "retriedNote")).toBe("（検証フィードバックで 1 回再試行しました。）");
+
+    expect(translate("ja", "soundSourcesImportFile")).toBe("ファイルをインポート");
+    expect(translate("ja", "soundSourcesImportFolder")).toBe("フォルダーをインポート");
+    expect(translate("ja", "importing")).toBe("インポート中…");
+    expect(translate("ja", "deleting")).toBe("削除中…");
+    expect(translate("ja", "soundSourcesImportSucceeded")).toBe("音源をインポートしました。");
+    expect(translate("ja", "soundSourcesDeleteError", { error: "boom" })).toBe(
+      "削除に失敗しました：boom",
+    );
+    expect(translate("ja", "sourceMeta", { type: "sf2", version: "1.0.0", license: "CC0 1.0", count: 2 })).toBe(
+      "sf2 · 1.0.0 · ライセンス：CC0 1.0 · プリセット 2 件",
+    );
+    expect(translate("ja", "sourceGroupSummary", { group: "GeneralUser GS", count: 2 })).toBe(
+      "GeneralUser GS · 音源 2 件",
+    );
+    expect(translate("ja", "sourceBuiltin")).toBe("内蔵");
+    expect(translate("ja", "preview")).toBe("試聴");
+    expect(translate("ja", "previewing")).toBe("試聴中…");
+    expect(translate("ja", "edit")).toBe("編集");
+    expect(translate("ja", "save")).toBe("保存");
+    expect(translate("ja", "saving")).toBe("保存中…");
+    expect(translate("ja", "sourcePresetLabel", { name: "Piano" })).toBe("Piano のプリセット");
+    expect(translate("ja", "sourcePreviewingLabel", { name: "Piano" })).toBe(
+      "試聴中… Piano（キャンセル）",
+    );
+    expect(translate("ja", "presetTagsLabel")).toBe("プリセットタグ");
+    expect(translate("ja", "presetTagsSaveError", { error: "boom" })).toBe(
+      "プリセットタグを保存できませんでした：boom",
+    );
+    expect(
+      translate("ja", "soundSourcesDeletePrompt", { name: "Piano", id: "piano_sf2" }),
+    ).toContain("sound-sources");
+    const scanCopy = `${translate("ja", "soundSourcesScanPrefix")}sound-sources${translate(
+      "ja",
+      "soundSourcesScanSuffix",
+    )}`;
+    expect(scanCopy).toContain("AppImage");
+    expect(scanCopy).toContain("macOS");
+    expect(scanCopy).toContain("<folder>/");
+    expect(scanCopy).toContain("<folder>.source.json");
+
+    expect(translate("ja", "versionsHeading")).toBe("バージョン");
+    expect(translate("ja", "versionSaved")).toBe("バージョンを保存しました。");
+    expect(translate("ja", "restore")).toBe("復元");
+    expect(translate("ja", "delete")).toBe("削除");
+    expect(translate("ja", "playbackHeading")).toBe("再生");
+    expect(translate("ja", "playbackFailed", { error: "boom" })).toBe("再生に失敗しました：boom");
+    expect(translate("ja", "playbackWarnings", { count: 2 })).toBe(
+      "一部のトラックが無音です（警告 2 件）。",
+    );
+
+    expect(translate("ja", "addTrack")).toBe("トラックを追加");
+    expect(translate("ja", "addTrackFormHeading")).toBe("新しいトラック");
+    expect(translate("ja", "addBar")).toBe("小節を追加");
+    expect(translate("ja", "addBarTitle")).toContain("ループ");
+    expect(translate("ja", "cancel")).toBe("キャンセル");
+    expect(translate("ja", "apply")).toBe("適用");
+    expect(translate("ja", "changeInstrument")).toBe("楽器を変更");
+    expect(translate("ja", "changeInstrumentShort")).toBe("変更");
+    expect(translate("ja", "trackInstrumentLabel", { name: "Lead" })).toBe("Lead の楽器");
+    expect(translate("ja", "trackMuteLabel", { name: "Lead" })).toBe("Lead をミュート");
+    expect(translate("ja", "trackSoloLabel", { name: "Lead" })).toBe("Lead をソロ");
+    expect(translate("ja", "trackVolumeLabel", { name: "Lead" })).toBe("Lead の音量");
+    expect(translate("ja", "noteHeading")).toBe("音符");
+    expect(translate("ja", "velocityField")).toBe("ベロシティ");
+    expect(translate("ja", "noteVelocityLabel")).toBe("音符のベロシティ");
+    expect(translate("ja", "noteSelected")).toBe("1 個の音符を選択中");
+    expect(translate("ja", "notesSelected", { count: 3 })).toBe("3 個の音符を選択中");
+    expect(translate("ja", "deleteNotes")).toBe("音符を削除");
+    expect(translate("ja", "noteAriaLabel", { name: "Lead", pitch: 64, tick: 480 })).toBe(
+      "Lead の音高 64、ティック 480",
+    );
+    expect(translate("ja", "noteTitle", { name: "Lead", pitch: 64 })).toBe("Lead · 音高 64");
+    expect(translate("ja", "exportFmod")).toBe("FMOD パックを書き出す");
+    expect(translate("ja", "exportFmodTitle")).toContain("FMOD");
+    expect(translate("ja", "exportFmodTitle")).toContain(".fspro");
+    expect(translate("ja", "statusFmodExported", { count: 7 })).toContain("7");
+  });
+
+  it("translates Japanese music preference labels", () => {
+    expect(translate("ja", "musicPreferences")).toBe("音楽の好み");
+    expect(translate("ja", "preferenceGroupInstruments")).toBe("楽器");
+    expect(translate("ja", "preferenceGroupStyles")).toBe("スタイル");
+    expect(translate("ja", "preferenceGroupMoods")).toBe("ムード");
+    expect(translate("ja", "preferenceGroupTimbres")).toBe("音色");
+    expect(translate("ja", "preferencePiano")).toBe("ピアノ");
+    expect(translate("ja", "preferenceDrums")).toBe("ドラム / パーカッション");
+    expect(translate("ja", "preferenceChiptune")).toBe("チップチューン / 8-bit");
+    expect(translate("ja", "preferenceJrpg")).toBe("JRPG");
+    expect(translate("ja", "preferenceCalm")).toBe("穏やか");
+    expect(translate("ja", "preferenceTense")).toBe("緊迫");
+    expect(translate("ja", "preferenceWarm")).toBe("温かい");
+    expect(translate("ja", "preferenceMetallic")).toBe("メタリック");
+    for (const group of Object.values(AI_CREATE_PREFERENCE_GROUPS)) {
+      for (const option of group.options) {
+        const text = translate("ja", option.labelKey);
+        expect(text, option.id).not.toBe("");
+        expect(text, option.id).not.toBe(option.labelKey);
+      }
+    }
+  });
 });
 
 describe("isLanguage", () => {
@@ -653,6 +826,7 @@ describe("isLanguage", () => {
     expect(isLanguage("en")).toBe(true);
     expect(isLanguage("zh-Hans")).toBe(true);
     expect(isLanguage("zh-Hant")).toBe(true);
+    expect(isLanguage("ja")).toBe(true);
     expect(isLanguage("fr")).toBe(false);
     expect(isLanguage("")).toBe(false);
     expect(isLanguage(null)).toBe(false);
