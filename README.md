@@ -1,137 +1,139 @@
 # Okameinko
 
-面向独立游戏开发者的 AI 辅助 BGM 制作桌面应用：用自然语言描述场景，AI 产出可编辑的 **Music Project**，应用负责校验、试听、编辑，并导出可直接给 Godot 4.3+ 使用的自适应音频包（每轨 stem + manifest）。
+English | [简体中文](readme/README.zh-CN.md)
 
-工程数据是唯一可信源；音频导出来自同一份工程。当前音源是内置原型合成器，不是采样级真实乐器。
+An AI-assisted BGM production desktop app for indie game developers: describe a scene in natural language, let AI produce an editable **Music Project**, and let the app validate, preview, and edit it before exporting an adaptive audio package (one stem per track + manifest) ready for Godot 4.3+.
 
-## 开发环境
+The project data is the single source of truth; audio exports come from the same project. The current sound sources are built-in prototype synthesizers, not sample-accurate real instruments.
 
-- Node.js 22.12+（本仓库使用 npm）
-- Rust stable（edition 2021）
-- Tauri 2 的系统依赖：
-  - **Windows**：WebView2 Runtime、Visual Studio Build Tools（C++ 桌面开发）、Rust
-  - **macOS**：Xcode Command Line Tools、Rust
-  - **Linux（Debian/Ubuntu 系）**：`libwebkit2gtk-4.1-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`、`patchelf`、`libgtk-3-dev`、`libssl-dev`、`libxdo-dev`、`build-essential`；以 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) 为准
+## Development environment
+
+- Node.js 22.12+ (this repository uses npm)
+- Rust stable (edition 2021)
+- Tauri 2 system dependencies:
+  - **Windows**: WebView2 Runtime, Visual Studio Build Tools (Desktop development with C++), Rust
+  - **macOS**: Xcode Command Line Tools, Rust
+  - **Linux (Debian/Ubuntu-based)**: `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libgtk-3-dev`, `libssl-dev`, `libxdo-dev`, `build-essential`; see [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for the reference list
 
 ```sh
 npm install
 ```
 
-## 运行
+## Running
 
 ```sh
-npm run dev        # 浏览器预览：file input 打开、下载保存/导出，校验不可用
-npm run tauri dev  # 桌面应用：原生打开/保存/导出目录 + Rust 校验
+npm run dev        # Browser preview: open via file input, save/export via downloads; validation unavailable
+npm run tauri dev  # Desktop app: native open/save/export directory pickers + Rust validation
 ```
 
-## 构建与分发
+## Building and distribution
 
-**最终用户不需要 Node/npm/Rust**：他们只需要对应平台的安装包（Windows 可能还需要 WebView2 Runtime，Windows 10/11 通常已自带）。Node、Rust 和系统开发库只在**构建机**上需要。
+**End users do not need Node/npm/Rust**: they only need the installer for their platform (Windows may also need the WebView2 Runtime, which Windows 10/11 normally includes). Node, Rust, and system development libraries are only needed on the **build machine**.
 
-构建命令统一为：
+The build command is the same everywhere:
 
 ```sh
 npm ci
-npm run tauri build   # 会先执行 npm run build（TypeScript 检查 + Vite 打包）
+npm run tauri build   # runs npm run build first (TypeScript check + Vite bundle)
 ```
 
-产物在仓库根目录 `target/release/bundle/`（按平台分子目录），另有 `target/release/Okameinko`（Windows 为 `Okameinko.exe`）可执行文件。
+Outputs go to `target/release/bundle/` in the repository root (split into platform subdirectories), plus the standalone executable `target/release/Okameinko` (`Okameinko.exe` on Windows).
 
-### CI 构建（推荐）
+### CI builds (recommended)
 
-仓库内置 `.github/workflows/desktop-build.yml`，在 GitHub Actions 上构建三个平台的安装包，无需本地工具链：
+The repository includes `.github/workflows/desktop-build.yml`, which builds installers for all three platforms on GitHub Actions without a local toolchain:
 
-1. 把仓库推到 GitHub。
-2. 打开仓库的 **Actions** → **Desktop Build** → **Run workflow**。
-3. 构建完成后在该次运行页面底部下载 artifact：`okameinko-windows-latest`、`okameinko-macos-latest`、`okameinko-ubuntu-22.04`。Windows artifact 里也包含 `Okameinko.exe`，可直接运行，不需要安装。
-4. 推送 `v*` 标签（如 `v0.1.0`）也会自动触发同一构建。
+1. Push the repository to GitHub.
+2. Open the repository's **Actions** → **Desktop Build** → **Run workflow**.
+3. When the build finishes, download the artifacts at the bottom of the run page: `okameinko-windows-latest`, `okameinko-macos-latest`, `okameinko-ubuntu-22.04`. The Windows artifact also contains `Okameinko.exe`, which runs directly without installation.
+4. Pushing a `v*` tag (such as `v0.1.0`) triggers the same build automatically.
 
-artifact 默认保留 **3 天**（完整安装包）/ **1 天**（portable 快速构建），过期自动删除；最终版本再调长。想提前清理可在 Actions 页面手动删除旧 artifact。
+Artifacts are kept for **3 days** (full installers) / **1 day** (portable quick builds) by default and are deleted automatically after that; retention will be extended for final releases. You can delete old artifacts manually from the Actions page to clean up earlier.
 
-完整构建（Desktop Build）在打包前会先跑 `cargo fmt --check`、`cargo test -p music-core`、`npm run test:web`；测试失败不会产出 artifact。
+Before packaging, the full Desktop Build runs `cargo fmt --check`, `cargo test -p music-core`, and `npm run test:web`; failed tests produce no artifacts.
 
-### 快速测试（Windows portable）
+### Quick test build (Windows portable)
 
-小改动不想每次装 MSI 时，用轻量 workflow：
+For small changes when you do not want to install an MSI every time, use the lightweight workflow:
 
-1. **Actions** → **Desktop Portable (Windows)** → **Run workflow**（只支持手动触发，push 不会自动运行）。
-2. 下载 `okameinko-windows-portable` artifact，解压得到 `Okameinko.exe`。
-3. 直接双击运行；**不需要安装**，但仍需要系统 WebView2（Win10/11 通常自带）。
+1. **Actions** → **Desktop Portable (Windows)** → **Run workflow** (manual trigger only; pushes do not run it).
+2. Download the `okameinko-windows-portable` artifact and unzip it to get `Okameinko.exe`.
+3. Double-click to run; **no installation needed**, but the system WebView2 Runtime is still required (normally included in Windows 10/11).
 
-它只跑 `tauri build --no-bundle`，不生成 MSI/NSIS，比完整构建快很多；不做测试门禁，适合快速验证 UI/功能。
+It only runs `tauri build --no-bundle`, produces no MSI/NSIS installer, and is much faster than the full build. There is no test gate; it is meant for quick UI/feature checks.
 
-### 快速测试（macOS app）
+### Quick test build (macOS app)
 
-只出 `.app`、不生成 DMG 的轻量 workflow，手动触发：
+A lightweight, manually triggered workflow that produces only a `.app` and no DMG:
 
-1. **Actions** → **Desktop Portable (macOS)** → **Run workflow**（只支持手动触发）。
-2. 下载 `okameinko-macos-app` artifact，解压得到 `okameinko-macos-app.zip`，再解压得到 `Okameinko.app`，拖进“应用程序”。
-3. 通用包（arm64 + Intel）；未正式签名/未公证（仅 ad-hoc），首次打开按下方分发限制处理。
+1. **Actions** → **Desktop Portable (macOS)** → **Run workflow** (manual trigger only).
+2. Download the `okameinko-macos-app` artifact, unzip it to get `okameinko-macos-app.zip`, unzip that to get `Okameinko.app`, and drag it into Applications.
+3. Universal build (arm64 + Intel); not properly signed or notarized (ad-hoc only), so first launch follows the distribution caveats below.
 
-它只跑 `tauri build --target universal-apple-darwin --bundles app`；不做测试门禁。
+It only runs `tauri build --target universal-apple-darwin --bundles app`; there is no test gate.
 
-分发限制（如实说明）：
+Distribution caveats (stated plainly):
 
-- **完整构建（Desktop Build）的 macOS artifact 仅 arm64**：`macos-latest` 是 Apple Silicon 机器，Intel Mac 无法运行该包；要 Intel 请用上面的 macOS portable workflow（universal 通用包，arm64 + Intel）。
-- **macOS 未签名、未公证**：配置里用 ad-hoc 签名（`signingIdentity: "-"`），**仍可能被 Gatekeeper 拦**，不能保证双击直接运行。首次打开需要右键 → 打开，或到“系统设置 → 隐私与安全性”里允许；如果提示应用“已损坏”，执行 `xattr -cr "/Applications/Okameinko.app"`。真正无提示需要 Apple Developer ID 签名 + 公证，当前不做。
-- **Windows 未签名**：可能触发 SmartScreen 提示，需选择“更多信息 → 仍要运行”。
-- **AppImage 可能需要 `chmod +x`**：artifact 下载后可能丢失可执行权限，先 `chmod +x Okameinko*.AppImage` 再运行。
+- **The macOS artifact from the full Desktop Build is arm64-only**: `macos-latest` is an Apple Silicon runner, so Intel Macs cannot run that build. For Intel, use the macOS portable workflow above (universal package, arm64 + Intel).
+- **macOS is unsigned and not notarized**: the config uses ad-hoc signing (`signingIdentity: "-"`), so **Gatekeeper may still block it** and a double-click launch is not guaranteed. On first launch, right-click → Open, or allow it under System Settings → Privacy & Security. If macOS reports that the app is damaged, run `xattr -cr "/Applications/Okameinko.app"`. Launching without any warning requires an Apple Developer ID signature and notarization, which is not done yet.
+- **Windows is unsigned**: SmartScreen may appear; choose More info → Run anyway.
+- **AppImage may need `chmod +x`**: downloaded artifacts may lose their executable bit; run `chmod +x Okameinko*.AppImage` before launching.
 
-### Windows 本地构建
+### Local Windows build
 
-- 安装 Node.js 22.12+、Rust stable、Visual Studio Build Tools（含“使用 C++ 的桌面开发”）、WebView2 Runtime。
-- 在仓库根目录执行 `npm ci`、`npm run tauri build`。
-- 产物：`target/release/bundle/msi/*.msi`、`target/release/bundle/nsis/*.exe`（以实际输出为准）；`target/release/Okameinko.exe` 是 portable 可执行文件，但运行仍依赖系统 WebView2。
+- Install Node.js 22.12+, Rust stable, Visual Studio Build Tools (including Desktop development with C++), and the WebView2 Runtime.
+- In the repository root, run `npm ci` and `npm run tauri build`.
+- Outputs: `target/release/bundle/msi/*.msi`, `target/release/bundle/nsis/*.exe` (actual paths may vary); `target/release/Okameinko.exe` is the portable executable and still requires the system WebView2 Runtime.
 
-### macOS 本地构建
+### Local macOS build
 
-- 安装 Xcode Command Line Tools、Rust stable。
-- `npm ci`、`npm run tauri build`。
-- 产物：`target/release/bundle/dmg/*.dmg`、`target/release/bundle/macos/*.app`。
-- 构建机是哪种架构（Apple Silicon / Intel）就产出哪种架构的包；cross-build 另一架构不在当前范围。
-- 未签名/仅 ad-hoc 签名时 Gatekeeper 会拦首次运行：右键 → 打开，或“系统设置 → 隐私与安全性”允许；提示“已损坏”时 `xattr -cr "/Applications/Okameinko.app"`。无提示分发需要 Developer ID + 公证。
+- Install Xcode Command Line Tools and Rust stable.
+- Run `npm ci` and `npm run tauri build`.
+- Outputs: `target/release/bundle/dmg/*.dmg`, `target/release/bundle/macos/*.app`.
+- The build produces packages for the build machine's architecture (Apple Silicon or Intel); cross-building the other architecture is out of scope for now.
+- Without signing or with ad-hoc signing only, Gatekeeper blocks first launch: right-click → Open, or allow it under System Settings → Privacy & Security. If it reports the app is damaged, run `xattr -cr "/Applications/Okameinko.app"`. Warning-free distribution requires a Developer ID and notarization.
 
-### Linux 本地构建
+### Local Linux build
 
-- 安装 `libwebkit2gtk-4.1-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`、`patchelf`、`libgtk-3-dev`、`libssl-dev`、`libxdo-dev`、`build-essential`（以 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) 为准）。
-- `npm ci`、`npm run tauri build`。
-- 产物：`target/release/bundle/appimage/*.AppImage`、`target/release/bundle/deb/*.deb`、`target/release/bundle/rpm/*.rpm`。
-- AppImage 下载或复制后若丢失可执行权限，先 `chmod +x` 再运行。
+- Install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libgtk-3-dev`, `libssl-dev`, `libxdo-dev`, `build-essential` (see [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
+- Run `npm ci` and `npm run tauri build`.
+- Outputs: `target/release/bundle/appimage/*.AppImage`, `target/release/bundle/deb/*.deb`, `target/release/bundle/rpm/*.rpm`.
+- If a downloaded or copied AppImage loses its executable bit, run `chmod +x` before launching.
 
-### 不要在 WSL 里构建 Windows 安装包
+### Do not build Windows installers inside WSL
 
-Tauri 建议在目标操作系统上构建安装包。WSL 里只能在装好上述 Linux 开发库后构建 Linux 包；WSL 中打出的 `.exe` 不是可用的 Windows 安装包。
+Tauri recommends building installers on the target operating system. Inside WSL you can only build Linux packages after installing the Linux development libraries above; an `.exe` produced in WSL is not a usable Windows installer.
 
-## 快速流程
+## Quick workflow
 
-1. **AI Create**：填写风格/场景等 brief，复制生成的 prompt 给任意 LLM，把返回的 JSON 粘贴回来载入。
-2. 在钢琴卷帘里编辑音符、混音；`Validate` 调用 Rust 校验器检查工程。
-3. **Save JSON** 保存工程；**Open JSON** 载入已有工程。
-   - 桌面版保存对话框若没有输入扩展名，会自动补 `.json`；用户明确输入的其它扩展名不会被覆盖。
-4. **Export WAV** 导出全曲 `<id>.wav` + `<id>.manifest.json`；**Export Stems** 导出 `<id>.adaptive.json` + `<id>.stem.<track>.wav`。
-   - 桌面版：先选导出目录，文件直接写入该目录（对话框选中的目录通过 Tauri fs runtime scope 授权，未放宽 `$HOME/**`）。**同名文件会被直接覆盖**，导出到已有包目录前请自行确认。
-   - 浏览器版：自动下载，并为每个文件保留手动下载按钮。
-5. Godot 4.3+：把 `godot/addons/bgm_adaptive/` 复制进项目并启用插件，或参考 `godot/` demo 场景，把 adaptive 包放进 `res://` 后用 `BgmAdaptive` 播放。详见 `godot/README.md`。
+1. **AI Create**: fill in the brief (style, scene, and so on), copy the generated prompt to any LLM, and paste the returned JSON back to load it.
+2. Edit notes and mix in the piano roll; **Validate** runs the Rust validator against the project.
+3. **Save JSON** saves the project; **Open JSON** loads an existing project.
+   - If no extension is entered in the desktop save dialog, `.json` is appended automatically; other extensions you explicitly enter are not overridden.
+4. **Export WAV** exports the full track as `<id>.wav` + `<id>.manifest.json`; **Export Stems** exports `<id>.adaptive.json` + `<id>.stem.<track>.wav`.
+   - Desktop: choose an export directory first; files are written directly there (the directory picked in the dialog is authorized through the Tauri fs runtime scope; `$HOME/**` is not allowed). **Files with the same name are overwritten directly**; confirm before exporting into an existing package directory.
+   - Browser: downloads start automatically, and manual download buttons remain for every file.
+5. Godot 4.3+: copy `godot/addons/bgm_adaptive/` into your project and enable the plugin, or follow the `godot/` demo scene; put the adaptive package into `res://` and play it with `BgmAdaptive`. See `godot/README.md`.
 
-导出文件命名与内容由 `src/audio/export.ts` 决定，契约在本地 `docs/contracts/`（默认不提交）。
+Export file naming and contents are defined by `src/audio/export.ts`; contracts live in the local `docs/contracts/` directory (not committed by default).
 
-## 测试
+## Tests
 
 ```sh
-npm run test:web                  # Vitest 前端测试
+npm run test:web                  # Vitest frontend tests
 npm run test:core                 # cargo test -p music-core
-cargo check -p bgm-tools          # 需要 Tauri 系统依赖
-# 已安装 Godot 4.3+ 时：
+cargo check -p bgm-tools          # needs Tauri system dependencies
+# With Godot 4.3+ installed:
 godot --headless --path godot --script res://tests/run_tests.gd
 ```
 
-`cargo test -p music-core` 不依赖 webkit/gtk；`cargo check -p bgm-tools` 需要桌面系统开发库。
+`cargo test -p music-core` does not need webkit/gtk; `cargo check -p bgm-tools` needs the desktop system development libraries.
 
-## 已知限制
+## Known limitations
 
-- 内置合成器是原型，音色/混音不是最终效果；`mixer.pan` 在 v1 不生效（导出为 dual-mono）。
-- 桌面运行（原生对话框、fs 写盘）尚未在真实桌面环境验证；本仓库开发机缺少 webkit2gtk/gtk 开发库，只做了静态检查。
-- Tauri 桌面运行时需要用户在自己的系统上首次验证；构建需要的系统包不在仓库内。
-- Godot 侧真实听音、循环无缝性与 PCK 导出未验证；`godot/` 测试为 headless 断言测试。
-- WAV/stems 导出受 10 分钟单曲上限约束（单块离线渲染）。
-- 一次导出写入整个 stem 的内存副本；超大工程需先分块/降时长，之后才考虑提高上限。
+- The built-in synthesizer is a prototype; its timbre and mix are not final. `mixer.pan` has no effect in v1 (exports are dual-mono).
+- Desktop operation (native dialogs, fs writes) has not yet been verified in a real desktop environment; the development machine for this repository lacks webkit2gtk/gtk development libraries and only static checks were done.
+- The Tauri desktop runtime needs first-time verification on users' own systems; the system packages needed for building are not in this repository.
+- Real playback, seamless looping, and PCK export on the Godot side are unverified; the `godot/` tests are headless assertion tests.
+- WAV/stem exports are limited to 10 minutes per piece (single-block offline rendering).
+- One export writes an in-memory copy of the entire stem set; very large projects need shorter durations or chunking first before the limit can be raised.
