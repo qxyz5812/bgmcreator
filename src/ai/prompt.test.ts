@@ -9,8 +9,13 @@ import { extractJsonObject } from "./parse";
 import {
   DEFAULT_BRIEF,
   LARGE_PROMPT_CHAR_THRESHOLD,
+  MAX_DURATION_SECONDS,
+  barsFromDuration,
   buildPrompt,
+  durationSecondsFromBars,
+  durationSecondsFromPart,
   isLargePrompt,
+  normalizeTempo,
   type AiBrief,
 } from "./prompt";
 
@@ -63,6 +68,118 @@ function sourceSummary(
     ...overrides,
   };
 }
+
+describe("duration <-> bars conversion", () => {
+  it("converts 8 bars at 96 BPM to 20 seconds and back", () => {
+    expect(durationSecondsFromBars(8, 96)).toBe(20);
+    expect(barsFromDuration(20, 96)).toBe(8);
+    expect(durationSecondsFromBars(8, 120)).toBe(16);
+    expect(barsFromDuration(16, 120)).toBe(8);
+  });
+
+  it("rounds to the nearest integer bar/second", () => {
+    expect(barsFromDuration(17, 96)).toBe(7);
+    expect(barsFromDuration(18, 96)).toBe(7);
+    expect(barsFromDuration(19, 96)).toBe(8);
+    expect(durationSecondsFromBars(5, 96)).toBe(13);
+    expect(durationSecondsFromBars(3, 100)).toBe(7);
+  });
+
+  it("clamps bars to 1..64 and tempo to 20..400 with the prompt fallbacks", () => {
+    expect(barsFromDuration(0, 96)).toBe(1);
+    expect(barsFromDuration(-5, 96)).toBe(1);
+    expect(barsFromDuration(1000, 96)).toBe(64);
+    expect(durationSecondsFromBars(0, 96)).toBe(3);
+    expect(durationSecondsFromBars(999, 96)).toBe(160);
+    expect(normalizeTempo(Number.NaN)).toBe(96);
+    expect(normalizeTempo(1)).toBe(20);
+    expect(normalizeTempo(999)).toBe(400);
+    expect(barsFromDuration(20, 999)).toBe(33);
+    expect(barsFromDuration(20, 1)).toBe(2);
+    expect(durationSecondsFromBars(8, Number.NaN)).toBe(20);
+  });
+
+  it("falls back to the default bars for NaN or non-finite seconds", () => {
+    expect(barsFromDuration(Number.NaN, 96)).toBe(DEFAULT_BRIEF.bars);
+    expect(barsFromDuration(Number.POSITIVE_INFINITY, 96)).toBe(DEFAULT_BRIEF.bars);
+  });
+
+  it("keeps the prompt in sync with the converted bars and ticks", () => {
+    const seconds = durationSecondsFromBars(8, 96);
+    const bars = barsFromDuration(seconds, 96);
+    const text = buildPrompt({ ...brief, bars, tempo: 96 });
+    expect(text).toContain("Bars: 8");
+    expect(text).toContain("length_ticks = 15360");
+
+    const bars120 = barsFromDuration(30, 120);
+    expect(bars120).toBe(15);
+    const text120 = buildPrompt({ ...brief, bars: bars120, tempo: 120 });
+    expect(text120).toContain("Bars: 15");
+    expect(text120).toContain("length_ticks = 28800");
+  });
+
+  it("carries seconds past 59 into minutes", () => {
+    expect(durationSecondsFromPart(0, "seconds", "75")).toBe(75);
+    expect(Math.floor(75 / 60)).toBe(1);
+    expect(75 % 60).toBe(15);
+    expect(durationSecondsFromPart(92, "seconds", "75")).toBe(135);
+    expect(Math.floor(135 / 60)).toBe(2);
+    expect(135 % 60).toBe(15);
+  });
+
+  it("keeps the second remainder when editing minutes", () => {
+    expect(durationSecondsFromPart(92, "minutes", "2")).toBe(152);
+    expect(durationSecondsFromPart(92, "minutes", "0")).toBe(32);
+    expect(durationSecondsFromPart(92, "minutes", "99")).toBe(99 * 60 + 32);
+    expect(durationSecondsFromPart(0, "minutes", "150")).toBe(99 * 60);
+  });
+
+  it("combines minutes and seconds edits", () => {
+    let total = 0;
+    total = durationSecondsFromPart(total, "minutes", "1");
+    expect(total).toBe(60);
+    total = durationSecondsFromPart(total, "seconds", "75");
+    expect(total).toBe(135);
+    total = durationSecondsFromPart(total, "minutes", "3");
+    expect(total).toBe(195);
+    expect(`${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`).toBe("3:15");
+  });
+
+  it("caps the total duration at 99:59", () => {
+    expect(MAX_DURATION_SECONDS).toBe(99 * 60 + 59);
+    expect(durationSecondsFromPart(99 * 60, "seconds", "200")).toBe(MAX_DURATION_SECONDS);
+    expect(durationSecondsFromPart(MAX_DURATION_SECONDS, "seconds", "1")).toBe(99 * 60 + 1);
+    expect(durationSecondsFromPart(99 * 60 + 30, "seconds", "75")).toBe(MAX_DURATION_SECONDS);
+    expect(durationSecondsFromPart(99 * 60 + 30, "minutes", "200")).toBe(
+      99 * 60 + 30,
+    );
+  });
+
+  it("treats negative, empty, NaN and fractional inputs as floored non-negative numbers", () => {
+    expect(durationSecondsFromPart(92, "minutes", "")).toBe(32);
+    expect(durationSecondsFromPart(92, "seconds", "")).toBe(60);
+    expect(durationSecondsFromPart(92, "seconds", "-5")).toBe(60);
+    expect(durationSecondsFromPart(92, "minutes", "-5")).toBe(32);
+    expect(durationSecondsFromPart(0, "minutes", Number.NaN)).toBe(0);
+    expect(durationSecondsFromPart(0, "seconds", "abc")).toBe(0);
+    expect(durationSecondsFromPart(0, "minutes", "2.9")).toBe(120);
+    expect(durationSecondsFromPart(0, "seconds", "5.9")).toBe(5);
+    expect(durationSecondsFromPart(Number.NaN, "minutes", "1")).toBe(60);
+    expect(durationSecondsFromPart(-30, "seconds", "5")).toBe(5);
+  });
+
+  it("pins the known ±1 bar round-trip rounding edge above ~242 BPM", () => {
+    expect(durationSecondsFromBars(1, 400)).toBe(1);
+    expect(barsFromDuration(1, 400)).toBe(2);
+    expect(durationSecondsFromBars(6, 400)).toBe(4);
+    expect(barsFromDuration(4, 400)).toBe(7);
+  });
+
+  it("recomputes bars from the same duration when tempo changes", () => {
+    expect(barsFromDuration(20, 120)).toBe(10);
+    expect(barsFromDuration(20, 60)).toBe(5);
+  });
+});
 
 describe("buildPrompt", () => {
   const prompt = buildPrompt(brief);

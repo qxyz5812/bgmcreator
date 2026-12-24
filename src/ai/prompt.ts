@@ -41,9 +41,58 @@ export const DEFAULT_BRIEF: AiBrief = {
 const PPQ = 480;
 const BAR_TICKS = PPQ * 4; // 4/4
 
+/** Whole-song duration input is capped at 99:59. */
+export const MAX_DURATION_SECONDS = 99 * 60 + 59;
+export type DurationPart = "minutes" | "seconds";
+
 function clamp(value: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, value));
+}
+
+/** Normalizes a tempo to the same 20..400 range (96 fallback) the prompt uses. */
+export function normalizeTempo(tempo: number): number {
+  return clamp(tempo, 20, 400, DEFAULT_BRIEF.tempo);
+}
+
+/** Seconds-per-bar at 4/4: 240 / tempo; inverse converts a duration back to bars. */
+export function barsFromDuration(seconds: number, tempo: number): number {
+  const normalizedTempo = normalizeTempo(tempo);
+  return Math.round(clamp((seconds * normalizedTempo) / 240, 1, 64, DEFAULT_BRIEF.bars));
+}
+
+// Known precision edge: rounding to whole seconds and round() bars can shift a round-trip by ±1 bar above ~242 BPM.
+export function durationSecondsFromBars(bars: number, tempo: number): number {
+  const normalizedBars = Math.round(clamp(bars, 1, 64, DEFAULT_BRIEF.bars));
+  return Math.round((normalizedBars * 240) / normalizeTempo(tempo));
+}
+
+function durationPartValue(value: number | string): number {
+  const numeric =
+    typeof value === "string" ? Number(value.trim() === "" ? 0 : value) : value;
+  if (!Number.isFinite(numeric) || numeric < 0) return 0;
+  return Math.floor(numeric);
+}
+
+/**
+ * Applies one minutes/seconds input to a total-seconds value.
+ * Minutes keep the current second remainder and cap at 99;
+ * seconds add to the current minute and carry, capped at 99:59.
+ */
+export function durationSecondsFromPart(
+  currentSeconds: number,
+  part: DurationPart,
+  value: number | string,
+): number {
+  const current =
+    Number.isFinite(currentSeconds) && currentSeconds > 0
+      ? Math.min(Math.floor(currentSeconds), MAX_DURATION_SECONDS)
+      : 0;
+  const amount = durationPartValue(value);
+  if (part === "minutes") {
+    return Math.min(amount, 99) * 60 + (current % 60);
+  }
+  return Math.min(Math.floor(current / 60) * 60 + amount, MAX_DURATION_SECONDS);
 }
 
 function textOr(value: string, fallback: string): string {

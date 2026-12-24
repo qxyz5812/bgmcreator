@@ -9,7 +9,16 @@ import {
   validateJson,
 } from "../tauri";
 import { parseAiProject } from "./parse";
-import { DEFAULT_BRIEF, buildPrompt, isLargePrompt, type AiBrief } from "./prompt";
+import {
+  DEFAULT_BRIEF,
+  barsFromDuration,
+  buildPrompt,
+  durationSecondsFromBars,
+  durationSecondsFromPart,
+  isLargePrompt,
+  type AiBrief,
+  type DurationPart,
+} from "./prompt";
 import {
   AI_CREATE_PREFERENCE_GROUPS,
   EMPTY_AI_CREATE_PREFERENCES,
@@ -46,6 +55,8 @@ export function AiCreatePanel({
 }: Props) {
   const { t } = useI18n();
   const [brief, setBrief] = useState<AiBrief>(DEFAULT_BRIEF);
+  const [durationMode, setDurationMode] = useState(false);
+  const [durationSeconds, setDurationSeconds] = useState(0);
   const [preferences, setPreferences] = useState<AiCreatePreferences>(
     () => EMPTY_AI_CREATE_PREFERENCES,
   );
@@ -119,6 +130,38 @@ export function AiCreatePanel({
 
   function update<K extends keyof AiBrief>(key: K, value: AiBrief[K]) {
     setBrief((previous) => ({ ...previous, [key]: value }));
+  }
+
+  function toggleDurationMode(checked: boolean) {
+    setDurationMode(checked);
+    if (!checked) return;
+    const seconds = durationSecondsFromBars(brief.bars, brief.tempo);
+    setDurationSeconds(seconds);
+    setBrief((previous) => ({
+      ...previous,
+      bars: barsFromDuration(seconds, previous.tempo),
+    }));
+  }
+
+  function updateTempo(value: number) {
+    if (!durationMode) {
+      update("tempo", value);
+      return;
+    }
+    setBrief((previous) => ({
+      ...previous,
+      tempo: value,
+      bars: barsFromDuration(durationSeconds, value),
+    }));
+  }
+
+  function updateDuration(part: DurationPart, value: string) {
+    const seconds = durationSecondsFromPart(durationSeconds, part, value);
+    setDurationSeconds(seconds);
+    setBrief((previous) => ({
+      ...previous,
+      bars: barsFromDuration(seconds, previous.tempo),
+    }));
   }
 
   function toggleSource(id: string, checked: boolean) {
@@ -251,21 +294,61 @@ export function AiCreatePanel({
             placeholder={t("placeholderMood")}
           />
         </label>
-        <label>
-          {t("fieldBars")}
-          <input
-            type="number"
-            min={1}
-            max={64}
-            value={Number.isNaN(brief.bars) ? "" : brief.bars}
-            onChange={(event) =>
-              update(
-                "bars",
-                event.target.value === "" ? Number.NaN : Number(event.target.value),
-              )
-            }
-          />
-        </label>
+        <div className="ai-duration-field">
+          <span className="ai-duration-label">{t("fieldBars")}</span>
+          {durationMode ? (
+            <div className="ai-duration-inputs">
+              <label>
+                {t("fieldMinutes")}
+                <input
+                  type="number"
+                  min={0}
+                  max={99}
+                  step={1}
+                  value={Math.floor(durationSeconds / 60)}
+                  onChange={(event) => updateDuration("minutes", event.target.value)}
+                />
+              </label>
+              <label>
+                {t("fieldSeconds")}
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  step={1}
+                  value={durationSeconds % 60}
+                  onChange={(event) => updateDuration("seconds", event.target.value)}
+                />
+              </label>
+            </div>
+          ) : (
+            <input
+              type="number"
+              min={1}
+              max={64}
+              value={Number.isNaN(brief.bars) ? "" : brief.bars}
+              onChange={(event) =>
+                update(
+                  "bars",
+                  event.target.value === "" ? Number.NaN : Number(event.target.value),
+                )
+              }
+            />
+          )}
+          {durationMode && (
+            <span className="ai-duration-result">
+              {t("durationBarsResult", { bars: brief.bars })}
+            </span>
+          )}
+          <label className="ai-checkbox">
+            <input
+              type="checkbox"
+              checked={durationMode}
+              onChange={(event) => toggleDurationMode(event.target.checked)}
+            />
+            {t("specifyByDuration")}
+          </label>
+        </div>
         <label>
           {t("fieldTempo")}
           <input
@@ -274,10 +357,7 @@ export function AiCreatePanel({
             max={400}
             value={Number.isNaN(brief.tempo) ? "" : brief.tempo}
             onChange={(event) =>
-              update(
-                "tempo",
-                event.target.value === "" ? Number.NaN : Number(event.target.value),
-              )
+              updateTempo(event.target.value === "" ? Number.NaN : Number(event.target.value))
             }
           />
         </label>

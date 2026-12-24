@@ -611,6 +611,21 @@ describe("translate", () => {
     }
   });
 
+  it("translates the AI Create duration input labels in all three languages", () => {
+    expect(translate("en", "specifyByDuration")).toBe("Specify by duration");
+    expect(translate("zh-Hans", "specifyByDuration")).toBe("按时间输入");
+    expect(translate("zh-Hant", "specifyByDuration")).toBe("以時間輸入");
+    expect(translate("en", "fieldMinutes")).toBe("Minutes");
+    expect(translate("zh-Hans", "fieldMinutes")).toBe("分钟");
+    expect(translate("zh-Hant", "fieldMinutes")).toBe("分鐘");
+    expect(translate("en", "fieldSeconds")).toBe("Seconds");
+    expect(translate("zh-Hans", "fieldSeconds")).toBe("秒");
+    expect(translate("zh-Hant", "fieldSeconds")).toBe("秒");
+    expect(translate("en", "durationBarsResult", { bars: 8 })).toBe("= 8 bars");
+    expect(translate("zh-Hans", "durationBarsResult", { bars: 8 })).toBe("= 8 小节");
+    expect(translate("zh-Hant", "durationBarsResult", { bars: 8 })).toBe("= 8 小節");
+  });
+
   it("falls back for unknown keys at runtime", () => {
     expect(translate("zh-Hans", "missing.key" as TranslationKey)).toBe("missing.key");
   });

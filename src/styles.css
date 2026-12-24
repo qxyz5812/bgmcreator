@@ -503,6 +503,28 @@ select {
   resize: vertical;
 }
 
+.ai-duration-field {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+
+.ai-duration-label {
+  font-size: 13px;
+  color: #8b98a9;
+}
+
+.ai-duration-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ai-duration-result {
+  font-size: 12px;
+  color: #8b98a9;
+}
+
 .ai-form .ai-wide,
 .ai-form > .ai-actions,
 .ai-form > .status,
