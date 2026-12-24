@@ -6,7 +6,7 @@ import { LanguageProvider } from "./i18n";
 import { applyTheme, loadTheme } from "./theme";
 import "./styles.css";
 
-// Apply the saved theme before the first render so the shell never flashes the wrong palette.
+// Apply the saved theme before React renders; the static HTML defaults to dark.
 applyTheme(loadTheme());
 
 const container = document.getElementById("root");

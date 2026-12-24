@@ -72,7 +72,7 @@ artifact は既定で **3 日**（フルインストーラー）/ **1 日**（po
 
 `tauri build --target universal-apple-darwin --bundles app` のみを実行します。テストゲートはありません。
 
-配布上の注意（正直な記載）:
+配布上の注意:
 
 - **フルビルド（Desktop Build）の macOS artifact は arm64 のみです**: `macos-latest` は Apple Silicon ランナーのため、Intel Mac ではこのビルドを実行できません。Intel 向けには上記の macOS portable workflow（arm64 + Intel のユニバーサルパッケージ）を使用してください。
 - **macOS は未署名・未公証です**: 設定では ad-hoc 署名（`signingIdentity: "-"`）を使用しているため、**Gatekeeper によりブロックされる可能性があり**、ダブルクリックでの起動は保証されません。初回起動時は右クリック → 開く、または「システム設定 → プライバシーとセキュリティ」で許可してください。アプリが「破損している」と表示された場合は `xattr -cr "/Applications/Okameinko.app"` を実行してください。警告なしで起動するには Apple Developer ID による署名と公証が必要ですが、現時点では対応していません。

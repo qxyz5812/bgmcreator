@@ -1081,7 +1081,7 @@ const ja: Dictionary = {
   theme: "テーマ",
   themeDark: "ダーク",
   themeLight: "ライト",
-  subtitle: "AI アシスト BGM ワークスペース",
+  subtitle: "AI 支援 BGM ワークスペース",
   loadDemo: "デモを読み込む",
   openJson: "JSON を開く",
   undo: "元に戻す",

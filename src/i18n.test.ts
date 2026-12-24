@@ -667,7 +667,7 @@ describe("translate", () => {
     expect(translate("ja", "theme")).toBe("テーマ");
     expect(translate("ja", "themeDark")).toBe("ダーク");
     expect(translate("ja", "themeLight")).toBe("ライト");
-    expect(translate("ja", "subtitle")).toBe("AI アシスト BGM ワークスペース");
+    expect(translate("ja", "subtitle")).toBe("AI 支援 BGM ワークスペース");
 
     expect(translate("ja", "statusDemoLoaded")).toBe("デモプロジェクトを読み込みました。");
     expect(translate("ja", "statusLoaded", { name: "demo.json" })).toBe("demo.json を読み込みました。");
