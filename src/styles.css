@@ -93,6 +93,10 @@
   --note-hover-filter: brightness(0.94);
 }
 
+:root[data-theme="light"] .brand-mark {
+  background: var(--surface-2);
+}
+
 * {
   box-sizing: border-box;
 }
