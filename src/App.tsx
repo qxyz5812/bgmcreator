@@ -639,7 +639,7 @@ export function App() {
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
-            O
+            <img src="/okameinko-icon.svg" alt="" width={36} height={36} />
           </span>
           <div className="brand-text">
             <h1>Okameinko</h1>
