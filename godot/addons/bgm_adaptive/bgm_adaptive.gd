@@ -1,7 +1,7 @@
 class_name BgmAdaptive
 extends Node
 
-## Loads a bgm-tools adaptive package (one manifest + one WAV per stem) and
+## Loads an Okameinko adaptive package (one manifest + one WAV per stem) and
 ## plays every stem in lockstep through a single AudioStreamSynchronized.
 ## Manifest format: docs/contracts/adaptive-package.md (v1).
 ##
@@ -11,7 +11,7 @@ extends Node
 signal loaded
 signal load_failed(reason: String)
 
-const FORMAT_ID := "bgm-tools-adaptive"
+const FORMAT_ID := "okameinko-adaptive"
 const SUPPORTED_MAJOR := 1
 const MAX_STREAMS := 32
 ## linear_to_db(0.0001) == -80 dB, i.e. `set_stem_volume(id, 0)` is near-silent.
@@ -77,7 +77,7 @@ func _read_package(path: String) -> Dictionary:
 	var data: Dictionary = parsed
 
 	if str(data.get("format", "")) != FORMAT_ID:
-		return _failure("Not a bgm-tools adaptive manifest (format != \"%s\")" % FORMAT_ID)
+		return _failure("Not an Okameinko adaptive manifest (format != \"%s\")" % FORMAT_ID)
 	var version := str(data.get("format_version", ""))
 	var major := version.get_slice(".", 0).to_int()
 	if major != SUPPORTED_MAJOR:

@@ -86,7 +86,7 @@ export function buildFmodReadme(
   );
 
   const lines = [
-    "BGM Tools FMOD-ready pack",
+    "Okameinko FMOD-ready pack",
     "=========================",
     "",
     `Project: ${oneLine(manifest.title)}`,

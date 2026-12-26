@@ -1,12 +1,12 @@
 [package]
-name = "bgm-tools"
+name = "okameinko"
 version.workspace = true
 edition.workspace = true
 description = "Okameinko desktop shell"
 license = "UNLICENSED"
 
 [lib]
-name = "bgm_tools_lib"
+name = "okameinko_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -122,12 +122,12 @@ Export file naming and contents are defined by `src/audio/export.ts`; contracts 
 ```sh
 npm run test:web                  # Vitest frontend tests
 npm run test:core                 # cargo test -p music-core
-cargo check -p bgm-tools          # needs Tauri system dependencies
+cargo check -p okameinko          # needs Tauri system dependencies
 # With Godot 4.3+ installed:
 godot --headless --path godot --script res://tests/run_tests.gd
 ```
 
-`cargo test -p music-core` does not need webkit/gtk; `cargo check -p bgm-tools` needs the desktop system development libraries.
+`cargo test -p music-core` does not need webkit/gtk; `cargo check -p okameinko` needs the desktop system development libraries.
 
 ## Known limitations
 

@@ -10,7 +10,8 @@ import {
 export type Language = "en" | "zh-Hans" | "zh-Hant" | "ja";
 
 export const LANGUAGES: readonly Language[] = ["en", "zh-Hans", "zh-Hant", "ja"];
-export const LANGUAGE_STORAGE_KEY = "bgm-tools.ui.language";
+export const LANGUAGE_STORAGE_KEY = "okameinko.ui.language";
+export const LEGACY_LANGUAGE_STORAGE_KEY = "bgm-tools.ui.language";
 
 const en = {
   language: "Language",
@@ -1455,7 +1456,11 @@ export function isLanguage(value: unknown): value is Language {
 
 export function loadLanguage(storage: LanguageStorage | null = defaultStorage()): Language {
   try {
-    const value = storage?.getItem(LANGUAGE_STORAGE_KEY) ?? null;
+    const current = storage?.getItem(LANGUAGE_STORAGE_KEY) ?? null;
+    const value =
+      current === null
+        ? (storage?.getItem(LEGACY_LANGUAGE_STORAGE_KEY) ?? null)
+        : current;
     return isLanguage(value) ? value : "en";
   } catch {
     return "en";

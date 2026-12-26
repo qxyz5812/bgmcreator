@@ -4,7 +4,7 @@ extends Control
 ## two files. Drop an exported package into `demo/package/` to hear it.
 
 const DEFAULT_MANIFEST := "res://demo/package/prj_demo_001.adaptive.json"
-const PACKAGE_HINT := "Export Stems from BGM Tools and copy the files into godot/demo/package/."
+const PACKAGE_HINT := "Export Stems from Okameinko and copy the files into godot/demo/package/."
 
 var _status: Label
 var _stems_box: VBoxContainer

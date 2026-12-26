@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://bgm-tools.local/contracts/music-project.schema.json",
+  "$id": "https://okameinko.local/contracts/music-project.schema.json",
   "title": "Music Project",
   "description": "Music Project Schema v1.0. Normative shape for schema_version 1.0; cross-object invariants are enforced by the Rust validator (see music-project-schema.md).",
   "type": "object",

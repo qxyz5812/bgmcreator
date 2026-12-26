@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   LANGUAGE_STORAGE_KEY,
+  LEGACY_LANGUAGE_STORAGE_KEY,
   LANGUAGES,
   formatMessage,
   isLanguage,
@@ -55,6 +56,32 @@ describe("loadLanguage", () => {
     expect(loadLanguage(memoryStorage({ [LANGUAGE_STORAGE_KEY]: "zh-Hant" }))).toBe("zh-Hant");
     expect(loadLanguage(memoryStorage({ [LANGUAGE_STORAGE_KEY]: "ja" }))).toBe("ja");
   });
+
+  it("prefers the new storage key over the legacy key", () => {
+    expect(
+      loadLanguage(
+        memoryStorage({
+          [LANGUAGE_STORAGE_KEY]: "zh-Hant",
+          [LEGACY_LANGUAGE_STORAGE_KEY]: "ja",
+        }),
+      ),
+    ).toBe("zh-Hant");
+  });
+
+  it("falls back to the legacy key when the new key is missing", () => {
+    expect(loadLanguage(memoryStorage({ [LEGACY_LANGUAGE_STORAGE_KEY]: "ja" }))).toBe("ja");
+  });
+
+  it("does not fall back when the new key exists with an invalid value", () => {
+    expect(
+      loadLanguage(
+        memoryStorage({
+          [LANGUAGE_STORAGE_KEY]: "fr",
+          [LEGACY_LANGUAGE_STORAGE_KEY]: "ja",
+        }),
+      ),
+    ).toBe("en");
+  });
 });
 
 describe("saveLanguage", () => {
@@ -72,6 +99,13 @@ describe("saveLanguage", () => {
 
   it("does not throw when storage is unavailable", () => {
     expect(() => saveLanguage("zh-Hans", throwingStorage)).not.toThrow();
+  });
+
+  it("writes the new key and keeps the legacy key", () => {
+    const storage = memoryStorage({ [LEGACY_LANGUAGE_STORAGE_KEY]: "ja" });
+    saveLanguage("zh-Hans", storage);
+    expect(storage.data.get(LANGUAGE_STORAGE_KEY)).toBe("zh-Hans");
+    expect(storage.data.get(LEGACY_LANGUAGE_STORAGE_KEY)).toBe("ja");
   });
 });
 

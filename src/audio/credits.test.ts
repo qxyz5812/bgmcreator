@@ -80,7 +80,7 @@ describe("buildCreditsManifest", () => {
     });
 
     expect(credits).toEqual({
-      format: "bgm-tools-credits",
+      format: "okameinko-credits",
       format_version: "1.0",
       project_id: "prj_demo_001",
       project_schema_version: "1.0",

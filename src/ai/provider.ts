@@ -32,7 +32,8 @@ export const DEFAULT_PROVIDER: AiProviderSettings = {
 
 export const ANTHROPIC_MAX_TOKENS = 8192;
 
-const STORAGE_KEY = "bgm-tools.ai.provider";
+const STORAGE_KEY = "okameinko.ai.provider";
+const LEGACY_STORAGE_KEY = "bgm-tools.ai.provider";
 const REQUEST_TIMEOUT_MS = 300_000;
 const MAX_ERROR_SNIPPET = 300;
 
@@ -127,7 +128,8 @@ function resolveStorage(storage?: Storage): Storage {
  */
 export function loadProviderSettings(storage?: Storage): AiProviderSettings {
   try {
-    const raw = resolveStorage(storage).getItem(STORAGE_KEY);
+    const store = resolveStorage(storage);
+    const raw = store.getItem(STORAGE_KEY) ?? store.getItem(LEGACY_STORAGE_KEY);
     if (raw === null) return { ...DEFAULT_PROVIDER };
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) return { ...DEFAULT_PROVIDER };
@@ -194,7 +196,7 @@ export function buildChatRequest(
     "Content-Type": "application/json",
     Accept: "text/event-stream, application/json",
     // Explicit UA overrides tauri-plugin-http's default so the Magpie gateway can identify this client.
-    "User-Agent": "bgm-tools/0.1.0",
+    "User-Agent": "okameinko/0.1.0",
   };
 
   let url: string;

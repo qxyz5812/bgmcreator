@@ -6,7 +6,8 @@ export type ProjectVersion = {
   json: string;
 };
 
-export const VERSIONS_KEY = "bgm-tools.versions";
+export const VERSIONS_KEY = "okameinko.versions";
+export const LEGACY_VERSIONS_KEY = "bgm-tools.versions";
 export const VERSION_LIMIT = 20;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -36,7 +37,9 @@ function newestFirst(versions: ProjectVersion[]): ProjectVersion[] {
  */
 export function listVersions(storage?: Storage): ProjectVersion[] {
   try {
-    const raw = (storage ?? window.localStorage).getItem(VERSIONS_KEY);
+    const store = storage ?? window.localStorage;
+    const raw =
+      store.getItem(VERSIONS_KEY) ?? store.getItem(LEGACY_VERSIONS_KEY);
     if (raw === null) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];

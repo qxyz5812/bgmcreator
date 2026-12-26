@@ -3,7 +3,7 @@
   "productName": "Okameinko",
   "mainBinaryName": "Okameinko",
   "version": "0.1.0",
-  "identifier": "com.bgmtools.app",
+  "identifier": "com.okameinko.app",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",

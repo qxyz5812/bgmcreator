@@ -122,12 +122,12 @@ Tauri は対象 OS 上でインストーラーをビルドすることを推奨�
 ```sh
 npm run test:web                  # Vitest フロントエンドテスト
 npm run test:core                 # cargo test -p music-core
-cargo check -p bgm-tools          # Tauri のシステム依存関係が必要
+cargo check -p okameinko          # Tauri のシステム依存関係が必要
 # Godot 4.3+ がインストールされている場合:
 godot --headless --path godot --script res://tests/run_tests.gd
 ```
 
-`cargo test -p music-core` は webkit/gtk に依存しません。`cargo check -p bgm-tools` にはデスクトップ向けのシステム開発ライブラリが必要です。
+`cargo test -p music-core` は webkit/gtk に依存しません。`cargo check -p okameinko` にはデスクトップ向けのシステム開発ライブラリが必要です。
 
 ## 既知の制限
 

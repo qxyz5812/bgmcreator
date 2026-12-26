@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://bgm-tools.local/contracts/sound-source.schema.json",
+  "$id": "https://okameinko.local/contracts/sound-source.schema.json",
   "title": "Sound Source Manifest",
   "description": "SoundSource manifest v1.0 (docs/contracts/sound-source.md §3). Unknown fields are rejected; cross-object invariants (unique preset ids, preset references) are enforced by the Rust validator.",
   "type": "object",

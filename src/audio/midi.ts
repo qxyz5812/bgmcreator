@@ -120,9 +120,9 @@ function conductorEvents(project: ProjectView, micros: number): TrackEvent[] {
     { tick: 0, kind: 0, pitch: 0, velocity: 0, end: 0, body: tempo },
     { tick: 0, kind: 0, pitch: 0, velocity: 0, end: 0, body: meter },
   ];
-  if (project.loop) events.push(marker(project.loop.start_tick, "bgm-tools:loop_start"));
+  if (project.loop) events.push(marker(project.loop.start_tick, "okameinko:loop_start"));
   for (const section of project.sections ?? []) events.push(marker(section.start_tick, section.name));
-  if (project.loop) events.push(marker(project.loop.end_tick, "bgm-tools:loop_end"));
+  if (project.loop) events.push(marker(project.loop.end_tick, "okameinko:loop_end"));
   return events;
 }
 

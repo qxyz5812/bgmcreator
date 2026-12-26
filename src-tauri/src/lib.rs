@@ -626,7 +626,7 @@ mod tests {
             .expect("clock after epoch")
             .as_nanos();
         let dir =
-            std::env::temp_dir().join(format!("bgm-tools-{}-{label}-{nanos}", std::process::id()));
+            std::env::temp_dir().join(format!("okameinko-{}-{label}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }
@@ -635,8 +635,8 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     fn executable_dir_sits_next_to_the_executable() {
         assert_eq!(
-            executable_sound_source_dir(Some(Path::new("/opt/bgm/bgm-tools")), None),
-            Some(PathBuf::from("/opt/bgm/sound-sources"))
+            executable_sound_source_dir(Some(Path::new("/opt/okameinko/okameinko")), None),
+            Some(PathBuf::from("/opt/okameinko/sound-sources"))
         );
     }
 
@@ -644,14 +644,14 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     fn appimage_dir_sits_next_to_the_appimage_file() {
         let dir = temp_dir("appimage");
-        let appimage = dir.join("BGM Tools.AppImage");
+        let appimage = dir.join("Okameinko.AppImage");
         std::fs::write(&appimage, b"appimage").expect("write appimage");
         let appimage = appimage.to_string_lossy().into_owned();
 
         // A valid APPIMAGE wins over the executable directory.
         assert_eq!(
             executable_sound_source_dir(
-                Some(Path::new("/tmp/extracted/usr/bin/bgm-tools")),
+                Some(Path::new("/tmp/extracted/usr/bin/okameinko")),
                 Some(&appimage)
             ),
             Some(dir.join("sound-sources"))
@@ -668,13 +668,13 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     fn invalid_appimage_falls_back_to_the_executable_dir() {
         let dir = temp_dir("not-appimage");
-        let plain_file = dir.join("bgm-tools.AppImage.bin");
+        let plain_file = dir.join("okameinko.AppImage.bin");
         std::fs::write(&plain_file, b"x").expect("write file");
         let appimage_dir = dir.join("NotAFile.AppImage");
         std::fs::create_dir(&appimage_dir).expect("create dir with .AppImage name");
         let missing = dir.join("missing.AppImage");
-        let fallback = Some(PathBuf::from("/opt/bgm/sound-sources"));
-        let exe = Some(Path::new("/opt/bgm/bgm-tools"));
+        let fallback = Some(PathBuf::from("/opt/okameinko/sound-sources"));
+        let exe = Some(Path::new("/opt/okameinko/okameinko"));
         let plain = plain_file.to_string_lossy().into_owned();
         let not_file = appimage_dir.to_string_lossy().into_owned();
         let missing = missing.to_string_lossy().into_owned();
@@ -700,12 +700,12 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     fn relative_appimage_falls_back_to_the_executable_dir() {
         let dir = temp_dir("relative-appimage");
-        let appimage = dir.join("BGM Tools.AppImage");
+        let appimage = dir.join("Okameinko.AppImage");
         std::fs::write(&appimage, b"appimage").expect("write appimage");
         // Build a relative path to the real file so the old `is_file()`-only check would
         // have accepted it; `APPIMAGE` must be absolute for `directory` to be absolute.
-        let fallback = Some(PathBuf::from("/opt/bgm/sound-sources"));
-        let exe = Some(Path::new("/opt/bgm/bgm-tools"));
+        let fallback = Some(PathBuf::from("/opt/okameinko/sound-sources"));
+        let exe = Some(Path::new("/opt/okameinko/okameinko"));
         // `None` only when cwd and temp dir are on different Windows drives; the literal
         // cases below still cover the relative-path branch there.
         if let Some(relative) = relative_path(&appimage) {
@@ -717,7 +717,7 @@ mod tests {
                 "relative appimage path: {relative}"
             );
         }
-        for literal in ["./BGM.AppImage", "dir/x.AppImage"] {
+        for literal in ["./Okameinko.AppImage", "dir/x.AppImage"] {
             assert_eq!(
                 executable_sound_source_dir(exe, Some(literal)),
                 fallback,
@@ -766,7 +766,7 @@ mod tests {
         assert_eq!(executable_sound_source_dir(None, None), None);
         assert_eq!(executable_sound_source_dir(Some(Path::new("")), None), None);
         assert_eq!(
-            executable_sound_source_dir(Some(Path::new("bgm-tools")), None),
+            executable_sound_source_dir(Some(Path::new("okameinko")), None),
             None
         );
         assert_eq!(
@@ -791,9 +791,9 @@ mod tests {
     #[test]
     fn delete_failure_response_keeps_directory_and_reports_load_failure() {
         let response: SoundSourceDelete =
-            delete_failure("/opt/bgm/sound-sources", "cannot resolve".to_owned());
+            delete_failure("/opt/okameinko/sound-sources", "cannot resolve".to_owned());
         assert!(!response.ok);
-        assert_eq!(response.directory, "/opt/bgm/sound-sources");
+        assert_eq!(response.directory, "/opt/okameinko/sound-sources");
         assert_eq!(response.issues.len(), 1);
         assert_eq!(response.issues[0].code, "E_LOAD_FAILED");
     }
@@ -820,9 +820,9 @@ mod tests {
             }],
             issues: Vec::new(),
         };
-        let response = to_import_outcome(Path::new("/opt/bgm/sound-sources"), outcome);
+        let response = to_import_outcome(Path::new("/opt/okameinko/sound-sources"), outcome);
         assert!(!response.ok);
-        assert_eq!(response.directory, "/opt/bgm/sound-sources");
+        assert_eq!(response.directory, "/opt/okameinko/sound-sources");
         assert_eq!(response.imported, ["Piano"]);
         assert_eq!(response.conflicts.len(), 1);
         assert_eq!(response.conflicts[0].folder, "Piano");
@@ -841,9 +841,9 @@ mod tests {
                 hint: None,
             }],
         };
-        let response = to_delete_outcome(Path::new("/opt/bgm/sound-sources"), outcome);
+        let response = to_delete_outcome(Path::new("/opt/okameinko/sound-sources"), outcome);
         assert!(!response.ok);
-        assert_eq!(response.directory, "/opt/bgm/sound-sources");
+        assert_eq!(response.directory, "/opt/okameinko/sound-sources");
         assert_eq!(response.issues.len(), 1);
         assert_eq!(response.issues[0].code, "E_FORMAT_UNSUPPORTED");
     }

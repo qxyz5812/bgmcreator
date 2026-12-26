@@ -86,7 +86,7 @@ describe("buildManifest", () => {
     const manifest = buildManifest(demoProject, { createdAt: "2026-12-08T12:00:00.000Z" });
 
     expect(manifest).toEqual({
-      format: "bgm-tools-wav",
+      format: "okameinko-wav",
       format_version: "1.0",
       project_id: "prj_demo_001",
       project_schema_version: "1.0",
@@ -570,7 +570,7 @@ describe("buildAdaptiveManifest", () => {
     const manifest = buildAdaptiveManifest(demoProject, { createdAt: "2026-12-08T12:00:00.000Z" });
 
     expect(manifest).toMatchObject({
-      format: "bgm-tools-adaptive",
+      format: "okameinko-adaptive",
       format_version: "1.0",
       project_id: "prj_demo_001",
       project_schema_version: "1.0",
@@ -1718,7 +1718,7 @@ describe("credits manifest export integration", () => {
 
     expect(result.creditsFile).toBe("prj_demo_001.credits.json");
     expect(result.credits).toEqual({
-      format: "bgm-tools-credits",
+      format: "okameinko-credits",
       format_version: "1.0",
       project_id: "prj_demo_001",
       project_schema_version: "1.0",

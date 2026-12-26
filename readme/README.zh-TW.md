@@ -122,12 +122,12 @@ Tauri 建議在目標作業系統上建置安裝程式。在 WSL 裡只能安裝
 ```sh
 npm run test:web                  # Vitest 前端測試
 npm run test:core                 # cargo test -p music-core
-cargo check -p bgm-tools          # 需要 Tauri 系統相依套件
+cargo check -p okameinko          # 需要 Tauri 系統相依套件
 # 已安裝 Godot 4.3+ 時：
 godot --headless --path godot --script res://tests/run_tests.gd
 ```
 
-`cargo test -p music-core` 不依賴 webkit/gtk；`cargo check -p bgm-tools` 需要桌面系統開發套件。
+`cargo test -p music-core` 不依賴 webkit/gtk；`cargo check -p okameinko` 需要桌面系統開發套件。
 
 ## 已知限制
 

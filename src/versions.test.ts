@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  LEGACY_VERSIONS_KEY,
   VERSIONS_KEY,
   addVersion,
   listVersions,
@@ -71,6 +72,30 @@ describe("listVersions", () => {
   it("returns [] instead of throwing when storage is unavailable", () => {
     expect(listVersions(thrownStorage)).toEqual([]);
   });
+
+  it("prefers the new key over the legacy key", () => {
+    const legacy = JSON.stringify([version("old", "2026-12-01T00:00:00.000Z")]);
+    const current = JSON.stringify([version("new", "2026-12-02T00:00:00.000Z")]);
+    const storage = memoryStorage({
+      [VERSIONS_KEY]: current,
+      [LEGACY_VERSIONS_KEY]: legacy,
+    });
+    expect(listVersions(storage).map((item) => item.id)).toEqual(["new"]);
+  });
+
+  it("falls back to the legacy key when the new key is missing", () => {
+    const legacy = JSON.stringify([version("old", "2026-12-01T00:00:00.000Z")]);
+    expect(listVersions(memoryStorage({ [LEGACY_VERSIONS_KEY]: legacy }))[0].id).toBe("old");
+  });
+
+  it("does not fall back when the new key exists with invalid JSON", () => {
+    const legacy = JSON.stringify([version("old", "2026-12-01T00:00:00.000Z")]);
+    const storage = memoryStorage({
+      [VERSIONS_KEY]: "not json",
+      [LEGACY_VERSIONS_KEY]: legacy,
+    });
+    expect(listVersions(storage)).toEqual([]);
+  });
 });
 
 describe("addVersion", () => {
@@ -104,6 +129,18 @@ describe("addVersion", () => {
     const list = addVersion(thrownStorage, version("a", "2026-12-01T00:00:00.000Z"));
     expect(list.map((item) => item.id)).toEqual(["a"]);
   });
+
+  it("writes the new key and keeps the legacy key", () => {
+    const legacy = JSON.stringify([version("old", "2026-12-01T00:00:00.000Z")]);
+    const storage = memoryStorage({ [LEGACY_VERSIONS_KEY]: legacy });
+    addVersion(storage, version("new", "2026-12-02T00:00:00.000Z"));
+    expect(
+      JSON.parse(storage.getItem(VERSIONS_KEY) ?? "[]").map(
+        (item: ProjectVersion) => item.id,
+      ),
+    ).toEqual(["new", "old"]);
+    expect(storage.getItem(LEGACY_VERSIONS_KEY)).toBe(legacy);
+  });
 });
 
 describe("removeVersion", () => {
@@ -123,5 +160,20 @@ describe("removeVersion", () => {
 
   it("does not throw when the write fails", () => {
     expect(removeVersion(thrownStorage, "a")).toEqual([]);
+  });
+
+  it("writes the new key and keeps the legacy key", () => {
+    const legacy = JSON.stringify([
+      version("a", "2026-12-01T00:00:00.000Z"),
+      version("b", "2026-12-02T00:00:00.000Z"),
+    ]);
+    const storage = memoryStorage({ [LEGACY_VERSIONS_KEY]: legacy });
+    expect(removeVersion(storage, "a").map((item) => item.id)).toEqual(["b"]);
+    expect(
+      JSON.parse(storage.getItem(VERSIONS_KEY) ?? "[]").map(
+        (item: ProjectVersion) => item.id,
+      ),
+    ).toEqual(["b"]);
+    expect(storage.getItem(LEGACY_VERSIONS_KEY)).toBe(legacy);
   });
 });

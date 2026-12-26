@@ -146,7 +146,7 @@ func _test_manifest_errors() -> void:
 	var stem := _stem("s", "nope.wav", 1.0)
 
 	var bad_format := _manifest([stem])
-	bad_format["format"] = "bgm-tools-wav"
+	bad_format["format"] = "okameinko-wav"
 	_expect_failure("manifest: unknown format", bad_format)
 
 	var bad_major := _manifest([stem])
@@ -250,7 +250,7 @@ func _stem(id: String, file: String, volume: float) -> Dictionary:
 
 func _manifest(stems: Array, extra: Dictionary = {}) -> Dictionary:
 	var manifest := {
-		"format": "bgm-tools-adaptive",
+		"format": "okameinko-adaptive",
 		"format_version": "1.0",
 		"project_id": "test",
 		"project_schema_version": "1.0",

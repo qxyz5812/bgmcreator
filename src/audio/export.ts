@@ -38,7 +38,7 @@ export type ExportLoop = {
 };
 
 export type ExportManifest = {
-  format: "bgm-tools-wav";
+  format: "okameinko-wav";
   format_version: "1.0";
   project_id: string;
   project_schema_version: string;
@@ -114,7 +114,7 @@ export type AdaptiveTransition = {
 };
 
 export type AdaptiveManifest = {
-  format: "bgm-tools-adaptive";
+  format: "okameinko-adaptive";
   format_version: "1.0" | "1.1" | "1.2" | "1.3";
   project_id: string;
   project_schema_version: string;
@@ -261,7 +261,7 @@ export function buildManifest(
   const sampleRate = options.sampleRate ?? EXPORT_SAMPLE_RATE;
   validateLoop(project);
   const manifest: ExportManifest = {
-    format: "bgm-tools-wav",
+    format: "okameinko-wav",
     format_version: "1.0",
     project_id: project.id || "project",
     project_schema_version: project.schema_version,
@@ -709,7 +709,7 @@ export function buildAdaptiveManifest(
   const layers = buildLayers(project);
   const hasBlocks = segments !== undefined || parameters !== undefined || transitions !== undefined;
   const manifest: AdaptiveManifest = {
-    format: "bgm-tools-adaptive",
+    format: "okameinko-adaptive",
     // Non-empty layers mean 1.3; else any non-empty v1.2 block means 1.2; else any
     // grouped stem means 1.1; else 1.0.
     format_version:

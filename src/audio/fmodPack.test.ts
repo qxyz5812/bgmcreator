@@ -157,7 +157,7 @@ const externalProject = (): ProjectView => ({
   ),
 });
 
-const DEMO_README = `BGM Tools FMOD-ready pack
+const DEMO_README = `Okameinko FMOD-ready pack
 =========================
 
 Project: Village Theme (demo)
@@ -391,7 +391,7 @@ describe("exportFmodPack", () => {
 
     const manifest = JSON.parse(TEXT_DECODER.decode(result.files[0].data));
     const credits = JSON.parse(TEXT_DECODER.decode(result.files[5].data));
-    expect(credits.format).toBe("bgm-tools-credits");
+    expect(credits.format).toBe("okameinko-credits");
     expect(credits.created_at).toBe(manifest.created_at);
     expect(TEXT_DECODER.decode(result.files[6].data)).toBe(DEMO_README);
   });

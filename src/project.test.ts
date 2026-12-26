@@ -11,14 +11,14 @@ describe("parseProject", () => {
   });
 
   it("explains an adaptive manifest and names the project file", () => {
-    const text = JSON.stringify({ format: "bgm-tools-adaptive", project_id: "prj_demo_001" });
+    const text = JSON.stringify({ format: "okameinko-adaptive", project_id: "prj_demo_001" });
     expect(parseProject(text).error).toBe(
       "This is an adaptive package manifest, not a project. Open the project JSON that contains schema_version, not prj_demo_001.adaptive.json.",
     );
   });
 
   it("explains a WAV manifest and names the project file", () => {
-    const text = JSON.stringify({ format: "bgm-tools-wav", project_id: "prj_demo_001" });
+    const text = JSON.stringify({ format: "okameinko-wav", project_id: "prj_demo_001" });
     expect(parseProject(text).error).toBe(
       "This is a WAV export manifest, not a project. Open the project JSON that contains schema_version, not prj_demo_001.manifest.json.",
     );

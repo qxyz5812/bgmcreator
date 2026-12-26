@@ -349,14 +349,14 @@ export function parseProject(text: string): ParsedProject {
 
   // Exported manifests carry their own `format`; name the project file to open instead.
   const format = stringField(value, "format");
-  if (format === "bgm-tools-adaptive") {
+  if (format === "okameinko-adaptive") {
     const id = stringField(value, "project_id") ?? "project";
     return {
       project: null,
       error: `This is an adaptive package manifest, not a project. Open the project JSON that contains schema_version, not ${id}.adaptive.json.`,
     };
   }
-  if (format === "bgm-tools-wav") {
+  if (format === "okameinko-wav") {
     const id = stringField(value, "project_id") ?? "project";
     return {
       project: null,

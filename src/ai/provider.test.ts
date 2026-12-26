@@ -18,7 +18,8 @@ import {
   type AiProviderSettings,
 } from "./provider";
 
-const STORAGE_KEY = "bgm-tools.ai.provider";
+const STORAGE_KEY = "okameinko.ai.provider";
+const LEGACY_STORAGE_KEY = "bgm-tools.ai.provider";
 
 function memoryStorage(initial?: Record<string, string>): Storage {
   const map = new Map(Object.entries(initial ?? {}));
@@ -198,6 +199,69 @@ describe("loadProviderSettings / saveProviderSettings", () => {
     } as unknown as Storage;
     expect(() => saveProviderSettings(settings, storage)).not.toThrow();
   });
+
+  it("prefers the new storage key over the legacy key", () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        format: "gemini",
+        baseUrl: "https://new.example/v1",
+        model: "new",
+        apiKey: "new-key",
+      }),
+      [LEGACY_STORAGE_KEY]: JSON.stringify({
+        format: "anthropic",
+        baseUrl: "https://old.example/v1",
+        model: "old",
+        apiKey: "old-key",
+      }),
+    });
+    expect(loadProviderSettings(storage)).toEqual({
+      format: "gemini",
+      baseUrl: "https://new.example/v1",
+      model: "new",
+      apiKey: "new-key",
+    });
+  });
+
+  it("falls back to the legacy key only when the new key is missing", () => {
+    const legacy = JSON.stringify({
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "llama3",
+      apiKey: "legacy",
+    });
+    expect(loadProviderSettings(memoryStorage({ [LEGACY_STORAGE_KEY]: legacy }))).toEqual({
+      format: "openai",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "llama3",
+      apiKey: "legacy",
+    });
+  });
+
+  it("does not fall back to the legacy key when the new key exists with invalid JSON", () => {
+    const legacy = JSON.stringify({
+      format: "anthropic",
+      baseUrl: "https://old.example/v1",
+      model: "old",
+      apiKey: "old",
+    });
+    const storage = memoryStorage({
+      [STORAGE_KEY]: "{not json",
+      [LEGACY_STORAGE_KEY]: legacy,
+    });
+    expect(loadProviderSettings(storage)).toEqual(DEFAULT_PROVIDER);
+  });
+
+  it("saves to the new key without deleting the legacy key", () => {
+    const storage = memoryStorage({ [LEGACY_STORAGE_KEY]: "legacy" });
+    saveProviderSettings(settings, storage);
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: settings.format,
+      baseUrl: settings.baseUrl,
+      model: settings.model,
+      apiKey: settings.apiKey,
+    });
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe("legacy");
+  });
 });
 
 describe("redactSecrets", () => {
@@ -279,7 +343,7 @@ describe("buildChatRequest", () => {
       "Content-Type": "application/json",
       Accept: "text/event-stream, application/json",
       Authorization: "Bearer test-key",
-      "User-Agent": "bgm-tools/0.1.0",
+      "User-Agent": "okameinko/0.1.0",
     });
     expect(JSON.parse(init.body as string)).toEqual({
       model: "test-model",
@@ -324,7 +388,7 @@ describe("buildChatRequest", () => {
     expect(init.headers).toEqual({
       "Content-Type": "application/json",
       Accept: "text/event-stream, application/json",
-      "User-Agent": "bgm-tools/0.1.0",
+      "User-Agent": "okameinko/0.1.0",
       "x-api-key": "ant-key",
       "anthropic-version": "2023-06-01",
     });
@@ -354,7 +418,7 @@ describe("buildChatRequest", () => {
     expect(init.headers).toEqual({
       "Content-Type": "application/json",
       Accept: "text/event-stream, application/json",
-      "User-Agent": "bgm-tools/0.1.0",
+      "User-Agent": "okameinko/0.1.0",
       "x-goog-api-key": "gem-key",
     });
     expect(JSON.parse(init.body as string)).toEqual({
@@ -752,7 +816,7 @@ describe("requestAiProject", () => {
     expect(seenInit?.headers).toEqual({
       "Content-Type": "application/json",
       Accept: "text/event-stream, application/json",
-      "User-Agent": "bgm-tools/0.1.0",
+      "User-Agent": "okameinko/0.1.0",
       "x-api-key": "ant-key",
       "anthropic-version": "2023-06-01",
     });
@@ -788,7 +852,7 @@ describe("requestAiProject", () => {
     expect(seenInit?.headers).toEqual({
       "Content-Type": "application/json",
       Accept: "text/event-stream, application/json",
-      "User-Agent": "bgm-tools/0.1.0",
+      "User-Agent": "okameinko/0.1.0",
       "x-goog-api-key": "gem-key",
     });
     expect(JSON.parse(seenInit?.body as string)).toEqual({

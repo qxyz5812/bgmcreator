@@ -151,10 +151,10 @@ describe("encodeMidi demo baseline", () => {
   it("writes exactly the four markers in tick order", () => {
     const markers = metaEvents(smf.tracks[0], 0x06);
     expect(markers.map((event) => [event.tick, text(event)])).toEqual([
-      [0, "bgm-tools:loop_start"],
+      [0, "okameinko:loop_start"],
       [0, "主题 A"],
       [3840, "主题 A'"],
-      [7680, "bgm-tools:loop_end"],
+      [7680, "okameinko:loop_end"],
     ]);
   });
 

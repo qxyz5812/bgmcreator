@@ -1,7 +1,7 @@
 import type { ProjectView } from "../project";
 import type { SoundSourceSummary } from "../tauri";
 
-/** `credits.md` v1 (bgm-tools-credits). */
+/** `credits.md` v1 (okameinko-credits). */
 export type CreditsCommercialUse = "allowed" | "not_allowed" | "unknown";
 
 export type CreditsSource = {
@@ -16,7 +16,7 @@ export type CreditsSource = {
 };
 
 export type CreditsManifest = {
-  format: "bgm-tools-credits";
+  format: "okameinko-credits";
   format_version: "1.0";
   project_id: string;
   project_schema_version: string;
@@ -98,7 +98,7 @@ export function buildCreditsManifest(
     if (!summaries.has(source.id)) summaries.set(source.id, source);
   }
   return {
-    format: "bgm-tools-credits",
+    format: "okameinko-credits",
     format_version: "1.0",
     project_id: project.id || "project",
     project_schema_version: project.schema_version,
