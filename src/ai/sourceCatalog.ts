@@ -287,7 +287,14 @@ export type SourceCatalogOptions = {
   allSources?: boolean;
 };
 
-const BRIEF_MATCH_FIELDS = ["scene", "style", "mood", "instruments", "description"] as const;
+export const BRIEF_MATCH_FIELDS = [
+  "scene",
+  "style",
+  "mood",
+  "instruments",
+  "timbres",
+  "description",
+] as const;
 const PREFERENCE_GROUP_ORDER = ["instruments", "styles", "moods", "timbres"] as const;
 
 type PreferenceGroup = (typeof PREFERENCE_GROUP_ORDER)[number];

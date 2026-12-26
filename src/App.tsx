@@ -738,9 +738,6 @@ export function App() {
           </div>
           <div className="toolbar">
             <div className="toolbar-group">
-              <button onClick={loadDemo} disabled={exporting || busy}>
-                {t("loadDemo")}
-              </button>
               <button
                 onClick={() => (desktop ? void openNative() : fileInput.current?.click())}
                 disabled={exporting || busy}
@@ -792,6 +789,11 @@ export function App() {
                 title={t("exportFmodTitle")}
               >
                 {exporting ? t("exporting") : t("exportFmod")}
+              </button>
+            </div>
+            <div className="toolbar-group">
+              <button onClick={loadDemo} disabled={exporting || busy}>
+                {t("loadDemo")}
               </button>
             </div>
             <input

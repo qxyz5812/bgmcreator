@@ -231,6 +231,18 @@ export function buildChatRequest(
   };
 }
 
+function notifyText(
+  onText: ((accumulatedText: string) => void) | undefined,
+  accumulatedText: string,
+): void {
+  if (!onText) return;
+  try {
+    onText(accumulatedText);
+  } catch {
+    // Best-effort UI notification: a callback bug must never break the stream.
+  }
+}
+
 /** In-stream `/error` fields are only treated as errors when present and non-empty. */
 function nonEmptyError(value: unknown): unknown | undefined {
   if (value === undefined || value === null) return undefined;
@@ -339,6 +351,7 @@ function streamChunkText(format: AiProviderFormat, chunk: unknown): string {
 export async function readSseContent(
   body: ReadableStream<Uint8Array>,
   format: AiProviderFormat = "openai",
+  onText?: (accumulatedText: string) => void,
 ): Promise<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -370,7 +383,11 @@ export async function readSseContent(
       }
     }
     if (format === "anthropic" && isRecord(chunk) && chunk.type === "message_stop") return true;
-    content += streamChunkText(format, chunk);
+    const delta = streamChunkText(format, chunk);
+    if (delta !== "") {
+      content += delta;
+      notifyText(onText, content);
+    }
     return false;
   }
 
@@ -421,6 +438,7 @@ export async function requestAiProject(
   settings: AiProviderSettings,
   prompt: string,
   fetchImpl: (input: string, init: RequestInit) => Promise<Response>,
+  onText?: (accumulatedText: string) => void,
 ): Promise<string> {
   if (
     settings.baseUrl.trim() === "" ||
@@ -455,7 +473,7 @@ export async function requestAiProject(
   if (contentType.includes("text/event-stream")) {
     if (!response.body) throw new Error("Provider returned no stream body.");
     try {
-      return await readSseContent(response.body, settings.format);
+      return await readSseContent(response.body, settings.format, onText);
     } catch (error) {
       throw new Error(redactSecrets(settings, messageOf(error)));
     }
@@ -477,5 +495,7 @@ export async function requestAiProject(
     );
   }
 
-  return extractResponseContent(settings.format, body);
+  const text = extractResponseContent(settings.format, body);
+  notifyText(onText, text);
+  return text;
 }

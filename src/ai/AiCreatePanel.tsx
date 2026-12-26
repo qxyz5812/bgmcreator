@@ -1,7 +1,7 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { formatMessage, useI18n, type UiMessage } from "../i18n";
+import { formatMessage, useI18n, type TranslationKey, type UiMessage } from "../i18n";
 import { parseProject } from "../project";
 import {
   isTauri,
@@ -46,6 +46,20 @@ type Props = {
   active?: boolean;
 };
 
+const PREFERENCE_FREE_TEXT: Record<
+  AiCreatePreferenceGroup,
+  { briefKey: "instruments" | "style" | "mood" | "timbres"; labelKey: TranslationKey; placeholderKey: TranslationKey }
+> = {
+  instruments: {
+    briefKey: "instruments",
+    labelKey: "fieldInstruments",
+    placeholderKey: "placeholderInstruments",
+  },
+  styles: { briefKey: "style", labelKey: "fieldStyle", placeholderKey: "placeholderStyle" },
+  moods: { briefKey: "mood", labelKey: "fieldMood", placeholderKey: "placeholderMood" },
+  timbres: { briefKey: "timbres", labelKey: "fieldTimbres", placeholderKey: "placeholderTimbres" },
+};
+
 export function AiCreatePanel({
   provider,
   onOpenSettings,
@@ -60,11 +74,13 @@ export function AiCreatePanel({
   const [preferences, setPreferences] = useState<AiCreatePreferences>(
     () => EMPTY_AI_CREATE_PREFERENCES,
   );
-  const [paste, setPaste] = useState("");
+  const [result, setResult] = useState("");
+  const [lastLoadedContent, setLastLoadedContent] = useState<string | null>(null);
   const [error, setError] = useState<UiMessage | null>(null);
   const [message, setMessage] = useState<UiMessage | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [generationFinished, setGenerationFinished] = useState(false);
   const [sourceSnapshot, setSourceSnapshot] = useState<SoundSourceSnapshot>(
     emptySoundSourceSnapshot,
   );
@@ -74,7 +90,6 @@ export function AiCreatePanel({
   const sources = sourceSnapshot.sources;
   const selectedSourceIds = sourceSnapshot.selectedSourceIds;
   const sourceRefreshSequence = useRef(createSoundSourceRefreshSequence());
-  const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const chosenSources = useMemo(
     () => sources.filter((source) => selectedSourceIds.includes(source.id)),
     [sources, selectedSourceIds],
@@ -99,12 +114,8 @@ export function AiCreatePanel({
   );
   const providerReady =
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
-
-  useEffect(() => {
-    if (!copyFailed) return;
-    fallbackRef.current?.focus();
-    fallbackRef.current?.select();
-  }, [copyFailed]);
+  const loadHighlighted =
+    !generating && result.trim() !== "" && result !== lastLoadedContent && !disabled;
 
   useEffect(() => {
     const refresh = requestSoundSourceRefresh(desktop, active, listSoundSources);
@@ -199,6 +210,17 @@ export function AiCreatePanel({
     }
   }
 
+  async function copyResultJson() {
+    try {
+      await navigator.clipboard.writeText(result);
+      setError(null);
+      setMessage({ key: "jsonCopied" });
+    } catch {
+      setError(null);
+      setMessage({ key: "jsonCopyFailed" });
+    }
+  }
+
   async function loadFromText(text: string) {
     const parsed = parseAiProject(text);
     if (!parsed.ok) {
@@ -222,6 +244,7 @@ export function AiCreatePanel({
         }
         setError(null);
         onLoad(json);
+        setLastLoadedContent(text);
         setMessage(
           report.warnings.length > 0
             ? { key: "aiProjectLoadedWithWarnings", params: { warnings: report.warnings.length } }
@@ -247,17 +270,25 @@ export function AiCreatePanel({
     }
     setError(null);
     onLoad(json);
+    setLastLoadedContent(text);
     setMessage({ key: "aiProjectLoadedBrowser" });
   }
 
   async function generate() {
     setGenerating(true);
+    setGenerationFinished(false);
     setError(null);
-    setMessage({ key: "requestingProvider" });
+    setMessage(null);
+    setResult("");
     try {
-      const text = await requestAiProject(provider, prompt, (url, init) => tauriFetch(url, init));
-      setPaste(text);
-      await loadFromText(text);
+      const text = await requestAiProject(
+        provider,
+        prompt,
+        (url, init) => tauriFetch(url, init),
+        (accumulated) => setResult(accumulated),
+      );
+      setResult(text);
+      setGenerationFinished(true);
     } catch (failure) {
       setError({ raw: failure instanceof Error ? failure.message : String(failure) });
       setMessage(null);
@@ -278,76 +309,64 @@ export function AiCreatePanel({
             placeholder={t("placeholderScene")}
           />
         </label>
-        <label>
-          {t("fieldStyle")}
-          <input
-            value={brief.style}
-            onChange={(event) => update("style", event.target.value)}
-            placeholder={t("placeholderStyle")}
-          />
-        </label>
-        <label>
-          {t("fieldMood")}
-          <input
-            value={brief.mood}
-            onChange={(event) => update("mood", event.target.value)}
-            placeholder={t("placeholderMood")}
-          />
-        </label>
         <div className="ai-duration-field">
           <span className="ai-duration-label">{t("fieldBars")}</span>
-          {durationMode ? (
-            <div className="ai-duration-inputs">
-              <label>
-                {t("fieldMinutes")}
-                <input
-                  type="number"
-                  min={0}
-                  max={99}
-                  step={1}
-                  value={Math.floor(durationSeconds / 60)}
-                  onChange={(event) => updateDuration("minutes", event.target.value)}
-                />
-              </label>
-              <label>
-                {t("fieldSeconds")}
-                <input
-                  type="number"
-                  min={0}
-                  max={59}
-                  step={1}
-                  value={durationSeconds % 60}
-                  onChange={(event) => updateDuration("seconds", event.target.value)}
-                />
-              </label>
-            </div>
-          ) : (
-            <input
-              type="number"
-              min={1}
-              max={64}
-              value={Number.isNaN(brief.bars) ? "" : brief.bars}
-              onChange={(event) =>
-                update(
-                  "bars",
-                  event.target.value === "" ? Number.NaN : Number(event.target.value),
-                )
-              }
-            />
-          )}
-          {durationMode && (
-            <span className="ai-duration-result">
-              {t("durationBarsResult", { bars: brief.bars })}
-            </span>
-          )}
-          <label className="ai-checkbox">
-            <input
-              type="checkbox"
-              checked={durationMode}
-              onChange={(event) => toggleDurationMode(event.target.checked)}
-            />
-            {t("specifyByDuration")}
-          </label>
+          <div className="ai-duration-row">
+            {durationMode ? (
+              <>
+                <label className="ai-duration-part">
+                  <input
+                    type="number"
+                    aria-label={t("fieldMinutes")}
+                    min={0}
+                    max={99}
+                    step={1}
+                    value={Math.floor(durationSeconds / 60)}
+                    onChange={(event) => updateDuration("minutes", event.target.value)}
+                  />
+                  <span className="ai-duration-unit">{t("durationMinuteUnit")}</span>
+                </label>
+                <label className="ai-duration-part">
+                  <input
+                    type="number"
+                    aria-label={t("fieldSeconds")}
+                    min={0}
+                    max={59}
+                    step={1}
+                    value={durationSeconds % 60}
+                    onChange={(event) => updateDuration("seconds", event.target.value)}
+                  />
+                  <span className="ai-duration-unit">{t("durationSecondUnit")}</span>
+                </label>
+                <span className="ai-duration-result">
+                  {t("durationBarsResult", { bars: brief.bars })}
+                </span>
+              </>
+            ) : (
+              <input
+                type="number"
+                className="ai-duration-number"
+                aria-label={t("fieldBars")}
+                min={1}
+                max={64}
+                value={Number.isNaN(brief.bars) ? "" : brief.bars}
+                onChange={(event) =>
+                  update(
+                    "bars",
+                    event.target.value === "" ? Number.NaN : Number(event.target.value),
+                  )
+                }
+              />
+            )}
+            <label className="ai-checkbox ai-duration-toggle">
+              <input
+                type="checkbox"
+                checked={durationMode}
+                onChange={(event) => toggleDurationMode(event.target.checked)}
+              />
+              {t("specifyByDuration")}
+            </label>
+          </div>
         </div>
         <label>
           {t("fieldTempo")}
@@ -359,14 +378,6 @@ export function AiCreatePanel({
             onChange={(event) =>
               updateTempo(event.target.value === "" ? Number.NaN : Number(event.target.value))
             }
-          />
-        </label>
-        <label>
-          {t("fieldInstruments")}
-          <input
-            value={brief.instruments}
-            onChange={(event) => update("instruments", event.target.value)}
-            placeholder={t("placeholderInstruments")}
           />
         </label>
         <label className="ai-checkbox">
@@ -392,9 +403,20 @@ export function AiCreatePanel({
         <div className="ai-preference-groups">
           {(Object.keys(AI_CREATE_PREFERENCE_GROUPS) as AiCreatePreferenceGroup[]).map((group) => {
             const definition = AI_CREATE_PREFERENCE_GROUPS[group];
+            const freeText = PREFERENCE_FREE_TEXT[group];
             return (
               <fieldset key={group}>
                 <legend>{t(definition.labelKey)}</legend>
+                <label className="ai-preference-free-text">
+                  <span>
+                    {t(freeText.labelKey)} · {t("freeTextLabel")}
+                  </span>
+                  <input
+                    value={brief[freeText.briefKey]}
+                    onChange={(event) => update(freeText.briefKey, event.target.value)}
+                    placeholder={t(freeText.placeholderKey)}
+                  />
+                </label>
                 <div className="ai-preference-options">
                   {definition.options.map((option) => (
                     <label key={option.id} className="ai-checkbox">
@@ -457,17 +479,28 @@ export function AiCreatePanel({
         </fieldset>
       )}
 
-      <div className="ai-actions">
-        <button onClick={() => void copyPrompt()}>{t("copyPrompt")}</button>
-        {desktop && (
+      {desktop && (
+        <div className="ai-actions">
           <button
+            type="button"
             onClick={() => void generate()}
             disabled={disabled || generating || !providerReady}
           >
-            {t("generateWithProvider")}
+            {t("generate")}
           </button>
-        )}
-      </div>
+          <span
+            className={
+              generationFinished && !generating
+                ? "ai-generation-status ai-generation-finished"
+                : "ai-generation-status"
+            }
+            role="status"
+            aria-live="polite"
+          >
+            {generating ? t("requestingProvider") : generationFinished ? t("generationFinished") : ""}
+          </span>
+        </div>
+      )}
       {!providerReady && (
         <div className="ai-actions ai-callout">
           <p className="ai-provider-note">{t("configureProvider")}</p>
@@ -476,30 +509,35 @@ export function AiCreatePanel({
           </button>
         </div>
       )}
-      {copyFailed && (
-        <textarea
-          ref={fallbackRef}
-          className="ai-preview"
-          readOnly
-          rows={10}
-          value={prompt}
-          aria-label={t("promptFallbackLabel")}
-        />
-      )}
 
-      <div className="ai-paste">
-        <label>
-          {t("pasteAiJson")}
-          <textarea
-            rows={8}
-            value={paste}
-            onChange={(event) => setPaste(event.target.value)}
-            placeholder={t("placeholderPaste")}
-          />
-        </label>
+      <div className="ai-result">
+        <label htmlFor="ai-result-input">{t("aiResult")}</label>
+        <p className="ai-provider-note">{t("aiResultNote")}</p>
+        <textarea
+          id="ai-result-input"
+          className="ai-result-textarea"
+          rows={8}
+          value={result}
+          readOnly={generating}
+          onChange={(event) => setResult(event.target.value)}
+          placeholder={t("aiResultPlaceholder")}
+        />
         <div className="ai-actions">
-          <button onClick={() => void loadFromText(paste)} disabled={disabled || !paste.trim()}>
+          <button
+            type="button"
+            className={loadHighlighted ? "ai-primary" : undefined}
+            data-primary={loadHighlighted ? "true" : undefined}
+            onClick={() => void loadFromText(result)}
+            disabled={disabled || generating || !result.trim()}
+          >
             {t("loadAiProject")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void copyResultJson()}
+            disabled={generating || !result.trim()}
+          >
+            {t("copyJson")}
           </button>
         </div>
       </div>
@@ -508,8 +546,20 @@ export function AiCreatePanel({
 
       <details className="ai-preview-details">
         <summary>{t("promptPreview")}</summary>
-        <textarea className="ai-preview" readOnly rows={14} value={prompt} />
+        <div className="ai-actions">
+          <button type="button" onClick={() => void copyPrompt()}>
+            {t("copyPrompt")}
+          </button>
+        </div>
+        <pre className="ai-preview" aria-label={t("promptPreview")}>
+          {prompt}
+        </pre>
       </details>
+      {copyFailed && (
+        <pre className="ai-preview ai-preview-fallback" aria-label={t("promptFallbackLabel")}>
+          {prompt}
+        </pre>
+      )}
     </section>
   );
 }

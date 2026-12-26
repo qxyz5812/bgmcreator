@@ -382,8 +382,19 @@ describe("translate", () => {
     expect(translate("zh-Hans", "preferredSoundSources")).toBe("优先音源");
     expect(translate("zh-Hant", "preferredSoundSources")).toBe("優先音源");
     expect(translate("en", "preferredSoundSourcesNote")).toContain("up to 3 local sources");
-    expect(translate("zh-Hans", "preferredSoundSourcesNote")).toContain("最多纳入 3 个本地音源");
-    expect(translate("zh-Hant", "preferredSoundSourcesNote")).toContain("最多納入 3 個本機音源");
+    expect(translate("en", "preferredSoundSourcesNote")).toContain("offered to the AI first");
+    expect(translate("en", "preferredSoundSourcesNote")).toContain("no other sources are added automatically");
+    expect(translate("en", "preferredSoundSourcesNote")).toContain("final fallback");
+    expect(translate("zh-Hans", "preferredSoundSourcesNote")).toBe(
+      "勾选的音源会优先提供给 AI，此时不再自动补入其他音源。没有勾选时，会根据乐器偏好自动挑选最多 3 个本地音源；内置合成器始终作为最后的回退。",
+    );
+    expect(translate("zh-Hant", "preferredSoundSourcesNote")).toBe(
+      "勾選的音源會優先提供給 AI，此時不再自動補入其他音源。沒有勾選時，會根據樂器偏好自動挑選最多 3 個本機音源；內建合成器始終作為最後的回退。",
+    );
+    expect(translate("zh-Hans", "preferredSoundSourcesNote")).not.toContain("手动选择的音源优先");
+    expect(translate("ja", "preferredSoundSourcesNote")).toContain("優先的に提供");
+    expect(translate("ja", "preferredSoundSourcesNote")).toContain("自動的に追加されません");
+    expect(translate("ja", "preferredSoundSourcesNote")).toContain("最後のフォールバック");
     expect(translate("en", "noOptionalSoundSources")).toContain("only the built-in synth");
     expect(translate("zh-Hans", "noOptionalSoundSources")).toBe("未找到已导入的音源；仅提供内置音源。");
     expect(translate("zh-Hant", "noOptionalSoundSources")).toBe("找不到已匯入的音源；僅提供內建音源。");
@@ -683,6 +694,102 @@ describe("translate", () => {
     expect(translate("en", "durationBarsResult", { bars: 8 })).toBe("= 8 bars");
     expect(translate("zh-Hans", "durationBarsResult", { bars: 8 })).toBe("= 8 小节");
     expect(translate("zh-Hant", "durationBarsResult", { bars: 8 })).toBe("= 8 小節");
+    expect(translate("en", "durationMinuteUnit")).toBe("min");
+    expect(translate("en", "durationSecondUnit")).toBe("s");
+    expect(translate("zh-Hans", "durationMinuteUnit")).toBe("分");
+    expect(translate("zh-Hans", "durationSecondUnit")).toBe("秒");
+    expect(translate("zh-Hant", "durationMinuteUnit")).toBe("分");
+    expect(translate("zh-Hant", "durationSecondUnit")).toBe("秒");
+    expect(translate("ja", "durationMinuteUnit")).toBe("分");
+    expect(translate("ja", "durationSecondUnit")).toBe("秒");
+  });
+
+  it("defines the v1.4 AI Create result, generation, copy and free-text keys in all four languages", () => {
+    const keys: TranslationKey[] = [
+      "fieldTimbres",
+      "placeholderTimbres",
+      "freeTextLabel",
+      "generate",
+      "requestingProvider",
+      "generationFinished",
+      "aiResult",
+      "aiResultNote",
+      "aiResultPlaceholder",
+      "copyJson",
+      "jsonCopied",
+      "jsonCopyFailed",
+    ];
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key);
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+      }
+    }
+
+    expect(translate("en", "generate")).toBe("Generate");
+    expect(translate("zh-Hans", "generate")).toBe("生成");
+    expect(translate("zh-Hant", "generate")).toBe("生成");
+    expect(translate("ja", "generate")).toBe("生成");
+    expect(translate("en", "requestingProvider")).toBe("Generating…");
+    expect(translate("zh-Hans", "requestingProvider")).toBe("正在生成…");
+    expect(translate("zh-Hant", "requestingProvider")).toBe("正在生成…");
+    expect(translate("ja", "requestingProvider")).toBe("生成中…");
+    expect(translate("en", "generationFinished")).toBe(
+      "Generation finished. Review or edit the result, then load it.",
+    );
+    expect(translate("zh-Hans", "generationFinished")).toBe("生成完成。请检查或修改结果后加载。");
+    expect(translate("zh-Hant", "generationFinished")).toBe("生成完成。請檢查或修改結果後載入。");
+    expect(translate("ja", "generationFinished")).toBe(
+      "生成が完了しました。結果を確認または編集してから読み込んでください。",
+    );
+    expect(translate("en", "aiResult")).toBe("AI result");
+    expect(translate("zh-Hans", "aiResult")).toBe("AI 结果");
+    expect(translate("zh-Hant", "aiResult")).toBe("AI 結果");
+    expect(translate("ja", "aiResult")).toBe("AI の結果");
+    expect(translate("en", "aiResultNote")).toContain("Generated results appear here");
+    expect(translate("zh-Hans", "aiResultNote")).toContain("生成结果会显示在这里");
+    expect(translate("zh-Hant", "aiResultNote")).toContain("生成結果會顯示在這裡");
+    expect(translate("ja", "aiResultNote")).toContain("生成結果はここに表示されます");
+    expect(translate("en", "copyJson")).toBe("Copy JSON");
+    expect(translate("zh-Hans", "copyJson")).toBe("复制 JSON");
+    expect(translate("zh-Hant", "copyJson")).toBe("複製 JSON");
+    expect(translate("ja", "copyJson")).toBe("JSON をコピー");
+    expect(translate("en", "fieldTimbres")).toBe("Timbres");
+    expect(translate("zh-Hans", "fieldTimbres")).toBe("音色");
+    expect(translate("zh-Hant", "fieldTimbres")).toBe("音色");
+    expect(translate("ja", "fieldTimbres")).toBe("音色");
+    expect(translate("en", "placeholderTimbres")).toBe("warm, bright, lo-fi");
+    expect(translate("zh-Hans", "placeholderTimbres")).toBe("温暖、明亮、低保真");
+    expect(translate("zh-Hant", "placeholderTimbres")).toBe("溫暖、明亮、低保真");
+    expect(translate("ja", "placeholderTimbres")).toBe("温かい、明るい、ローファイ");
+
+    const oldDevCopy = [
+      "Generate with provider",
+      "使用提供商生成",
+      "使用供應商生成",
+      "プロバイダーで生成",
+      "Paste AI JSON",
+      "粘贴 AI JSON",
+      "貼上 AI JSON",
+      "AI JSON を貼り付け",
+      "Requesting AI provider",
+      "正在请求 AI 提供商",
+      "正在請求 AI 供應商",
+      "AI プロバイダーにリクエスト中",
+    ];
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key);
+        for (const old of oldDevCopy) {
+          expect(text, `${language}:${key}`).not.toContain(old);
+        }
+      }
+      expect(translate(language, "requestingProvider")).not.toContain("Requesting");
+    }
+    expect(translate("en", "generateWithProvider" as TranslationKey)).toBe("generateWithProvider");
+    expect(translate("en", "pasteAiJson" as TranslationKey)).toBe("pasteAiJson");
+    expect(translate("en", "placeholderPaste" as TranslationKey)).toBe("placeholderPaste");
   });
 
   it("falls back for unknown keys at runtime", () => {

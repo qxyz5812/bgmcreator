@@ -18,6 +18,7 @@ import {
   normalizeTempo,
   type AiBrief,
 } from "./prompt";
+import { STYLE_GUIDANCE } from "./styleGuides";
 
 const brief: AiBrief = {
   scene: "village",
@@ -28,6 +29,7 @@ const brief: AiBrief = {
   tempo: 96,
   instruments: "flute, strings",
   description: "night market",
+  timbres: "",
 };
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -440,6 +442,11 @@ describe("buildPrompt", () => {
         "- Styles: chiptune, jrpg",
         "- Moods: (not specified)",
         "- Timbres: warm",
+        "",
+        "## Style guidance",
+        "These style suggestions are soft arrangement guidance, not hard rules; do not add extra JSON fields.",
+        `- chiptune: ${STYLE_GUIDANCE.chiptune}`,
+        `- jrpg: ${STYLE_GUIDANCE.jrpg}`,
       ].join("\n"),
     );
     expect(text).not.toMatch(/[\u4e00-\u9fff]/);
@@ -703,6 +710,115 @@ describe("buildPrompt", () => {
     expect(text).toContain("up to 3 candidates");
     expect(text).toContain("flute=Flute [tags: lead,warm]");
     expect(text).toContain("square_lead=Square Lead [tags: lead]");
+  });
+
+  it("adds the Timbres (free text) Brief line before Additional description and tolerates legacy briefs", () => {
+    expect(DEFAULT_BRIEF.timbres).toBe("");
+    const text = buildPrompt({ ...brief, instruments: "flute", timbres: "warm, airy" });
+    const briefStart = text.indexOf("## Brief");
+    const preferencesStart = text.indexOf("## Music preferences");
+    expect(briefStart).toBeGreaterThan(-1);
+    expect(text.slice(briefStart, preferencesStart)).toContain(
+      "- Preferred instruments: flute\n- Timbres (free text): warm, airy\n- Additional description: night market",
+    );
+    expect(buildPrompt({ ...brief, timbres: "" })).toContain("- Timbres (free text): (not specified)");
+
+    const legacy = { ...brief } as Partial<AiBrief>;
+    delete legacy.timbres;
+    expect(buildPrompt(legacy as AiBrief)).toContain("- Timbres (free text): (not specified)");
+    expect(buildPrompt({ ...brief, timbres: 42 as unknown as string })).toContain(
+      "- Timbres (free text): (not specified)",
+    );
+  });
+
+  it("omits Style guidance without selected Styles IDs, even with free-text style", () => {
+    const text = buildPrompt({ ...brief, style: "chiptune jazz orchestral" });
+    expect(text).not.toContain("## Style guidance");
+    expect(text).not.toContain("These style suggestions are soft arrangement guidance");
+    expect(text).toContain("- Style: chiptune jazz orchestral");
+  });
+
+  it("emits Style guidance in option-table order between Music preferences and the catalog", () => {
+    const text = buildPrompt(
+      { ...brief, style: "chiptune" },
+      [],
+      {
+        preferences: {
+          instruments: [],
+          styles: ["jazz", "unknown", "chiptune", "jazz"],
+          moods: [],
+          timbres: [],
+        },
+      },
+    );
+    const preferencesIndex = text.indexOf("## Music preferences");
+    const guidanceIndex = text.indexOf("## Style guidance");
+    const catalogIndex = text.indexOf("## Sound source catalog (filtered shortlist)");
+    expect(preferencesIndex).toBeGreaterThan(-1);
+    expect(guidanceIndex).toBeGreaterThan(preferencesIndex);
+    expect(guidanceIndex).toBeLessThan(catalogIndex);
+    expect(text.slice(guidanceIndex, catalogIndex).trim()).toBe(
+      [
+        "## Style guidance",
+        "These style suggestions are soft arrangement guidance, not hard rules; do not add extra JSON fields.",
+        `- chiptune: ${STYLE_GUIDANCE.chiptune}`,
+        `- jazz: ${STYLE_GUIDANCE.jazz}`,
+      ].join("\n"),
+    );
+    expect(text).not.toContain("preferences\":");
+    expect(text).not.toContain("style_hints");
+  });
+
+  it("uses the same Style guidance in allSources and builtin-only prompts", () => {
+    const src = sourceSummary("alpha", [{ id: "a", name: "A", tags: [] }], {
+      default_preset: "a",
+    });
+    const base = { ...brief, instruments: "" };
+    const preferences = {
+      instruments: [],
+      styles: ["electronic"],
+      moods: [],
+      timbres: [],
+    };
+    const guidance = [
+      "## Style guidance",
+      "These style suggestions are soft arrangement guidance, not hard rules; do not add extra JSON fields.",
+      `- electronic: ${STYLE_GUIDANCE.electronic}`,
+    ].join("\n");
+
+    const all = buildPrompt(base, [], {
+      allSources: true,
+      availableSources: [src],
+      preferences,
+    });
+    expect(all).toContain(guidance);
+    expect(all.indexOf(guidance)).toBeLessThan(
+      all.indexOf("## Sound source catalog (all installed local sources and presets)"),
+    );
+
+    const builtinOnly = buildPrompt(base, [], { preferences });
+    expect(builtinOnly).toContain(guidance);
+    expect(builtinOnly.indexOf(guidance)).toBeLessThan(
+      builtinOnly.indexOf("## Sound source catalog (filtered shortlist)"),
+    );
+  });
+
+  it("counts Style guidance text toward the 12000-character large prompt threshold", () => {
+    const base = { ...brief, description: "y" };
+    const baseText = buildPrompt(base);
+    const padLength = 12000 - baseText.length + 1;
+    expect(padLength).toBeGreaterThan(0);
+    const padded = { ...base, description: "x".repeat(padLength) };
+    const withoutGuidance = buildPrompt(padded);
+    expect(withoutGuidance.length).toBe(12000);
+    expect(isLargePrompt(withoutGuidance)).toBe(false);
+
+    const withGuidance = buildPrompt(padded, [], {
+      preferences: { instruments: [], styles: ["chiptune"], moods: [], timbres: [] },
+    });
+    expect(withGuidance).toContain("## Style guidance");
+    expect(withGuidance.length).toBeGreaterThan(12000);
+    expect(isLargePrompt(withGuidance)).toBe(true);
   });
 
   it("exports the 12000-character threshold and isLargePrompt boundaries", () => {

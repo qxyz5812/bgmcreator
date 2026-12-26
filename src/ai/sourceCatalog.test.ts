@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SoundSourcePresetSummary, SoundSourceSummary } from "../tauri";
 import { buildPrompt, type AiCreatePreferences } from "./prompt";
 import {
+  BRIEF_MATCH_FIELDS,
   BUILTIN_SOURCE,
   FALLBACK_EXTRA_PRESETS,
   MAX_AUTO_SOURCES,
@@ -57,6 +58,7 @@ const brief = {
   tempo: 96,
   instruments: "长笛、钢琴",
   description: "",
+  timbres: "",
 };
 
 const emptyPreferences: AiCreatePreferences = {
@@ -1016,6 +1018,66 @@ describe("sourceCatalog", () => {
     expect(noUsablePresets.fallbackReason).toBe("no-usable-presets");
     expect(noUsablePresets.lines).toEqual([BUILTIN_LINE]);
     expect(noUsablePresets.lines.join("\n")).not.toContain("manual");
+  });
+
+  it("pins the catalog match field order and keeps timbres robust and out of auto source selection", () => {
+    expect([...BRIEF_MATCH_FIELDS]).toEqual([
+      "scene",
+      "style",
+      "mood",
+      "instruments",
+      "timbres",
+      "description",
+    ]);
+
+    // brief.timbres and Timbres preferences filter shortlisted presets only.
+    const src = source(
+      "warm_lib",
+      [preset("zz_default"), preset("target", "Target", ["warm"]), preset("a1"), preset("a2"), preset("a3"), preset("a4")],
+      { default_preset: "zz_default" },
+    );
+    const emptyBrief = { ...brief, instruments: "" };
+    const byBriefTimbres = buildSourceCatalog({ ...emptyBrief, timbres: "warm" }, [src]);
+    expect(byBriefTimbres.lines[0]).toContain("zz_default=zz_default; target=Target [tags: warm]");
+    const byGroupTimbres = buildSourceCatalog(emptyBrief, [src], {
+      preferences: preferences({ timbres: ["warm"] }),
+    });
+    expect(byGroupTimbres.lines[0]).toContain("zz_default=zz_default; target=Target [tags: warm]");
+
+    // Neither brief.timbres nor Timbres preferences trigger or affect auto source selection.
+    for (const input of [
+      { brief: { ...emptyBrief, timbres: "warm" }, prefs: emptyPreferences },
+      { brief: emptyBrief, prefs: preferences({ timbres: ["warm"] }) },
+    ]) {
+      const catalog = buildSourceCatalog(input.brief, [], {
+        preferences: input.prefs,
+        availableSources: [src],
+      });
+      expect(catalog.selectionMode).toBe("builtin-only");
+      expect(catalog.lines).toEqual([BUILTIN_LINE]);
+    }
+    const autoSrc = source("piano_lib", [preset("piano", "Piano", ["warm"])]);
+    const plainAuto = buildSourceCatalog({ ...emptyBrief, instruments: "piano" }, [], {
+      preferences: emptyPreferences,
+      availableSources: [autoSrc],
+    });
+    const timbreAuto = buildSourceCatalog(
+      { ...emptyBrief, instruments: "piano", timbres: "warm, airy" },
+      [],
+      { preferences: preferences({ timbres: ["warm", "airy"] }), availableSources: [autoSrc] },
+    );
+    expect(plainAuto.selectionMode).toBe("automatic");
+    expect(timbreAuto).toEqual(plainAuto);
+
+    // Missing, non-string and empty values are treated as empty and never throw.
+    const malformed = [
+      { ...emptyBrief, timbres: undefined },
+      { ...emptyBrief, timbres: 42 },
+      { ...emptyBrief, timbres: null },
+    ] as unknown as Parameters<typeof buildSourceCatalog>[0][];
+    for (const input of malformed) {
+      expect(buildSourceCatalog(input, [src]).lines[0]).toContain("zz_default=zz_default");
+    }
   });
 
   it("formats preset tags in both shortlist and all sources modes", () => {

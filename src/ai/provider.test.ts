@@ -1176,3 +1176,134 @@ describe("requestAiProject", () => {
     await expect(requestAiProject(settings, "p", fetchImpl)).resolves.toBe("plain");
   });
 });
+
+describe("optional onText streaming callback", () => {
+  it("notifies accumulated text for each non-empty delta in all three protocols", async () => {
+    const openaiCalls: string[] = [];
+    const openai = streamOf([
+      'data: {"choices":[{"delta":{"role":"assistant"}}]}\n',
+      'data: {"choices":[{"delta":{"content":"he"}}]}\n',
+      'data: {"choices":[{"delta":{"content":""}}]}\n',
+      'data: {"choices":[{"delta":{"content":"llo"}}]}\n',
+      "data: [DONE]\n",
+    ]);
+    await expect(readSseContent(openai, "openai", (text) => openaiCalls.push(text))).resolves.toBe(
+      "hello",
+    );
+    expect(openaiCalls).toEqual(["he", "hello"]);
+
+    const anthropicCalls: string[] = [];
+    const anthropic = streamOf([
+      'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"a"}}\n',
+      'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}\n',
+      'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"b"}}\n',
+      'data: {"type":"message_stop"}\n',
+    ]);
+    await expect(
+      readSseContent(anthropic, "anthropic", (text) => anthropicCalls.push(text)),
+    ).resolves.toBe("ab");
+    expect(anthropicCalls).toEqual(["a", "ab"]);
+
+    const geminiCalls: string[] = [];
+    const gemini = streamOf([
+      'data: {"candidates":[{"content":{"parts":[{"text":"x"}]}}]}\n',
+      'data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden"}]}}]}\n',
+      'data: {"candidates":[{"content":{"parts":[{"text":"y"}]}}]}\n',
+    ]);
+    await expect(readSseContent(gemini, "gemini", (text) => geminiCalls.push(text))).resolves.toBe(
+      "xy",
+    );
+    expect(geminiCalls).toEqual(["x", "xy"]);
+  });
+
+  it("passes the same accumulated text from requestAiProject for SSE responses", async () => {
+    const calls: string[] = [];
+    const fetchImpl = async () =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"content":"{\\"a\\""}}]}\n',
+        'data: {"choices":[{"delta":{"content":":1}"}}]}\n',
+        "data: [DONE]\n",
+      ]);
+    await expect(
+      requestAiProject(settings, "p", fetchImpl, (text) => calls.push(text)),
+    ).resolves.toBe('{"a":1}');
+    expect(calls).toEqual(['{"a"', '{"a":1}']);
+  });
+
+  it("calls onText at most once with the full text for non-streaming JSON responses", async () => {
+    const calls: string[] = [];
+    const fetchImpl = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: "full" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    await expect(
+      requestAiProject(settings, "p", fetchImpl, (text) => calls.push(text)),
+    ).resolves.toBe("full");
+    expect(calls.length).toBeLessThanOrEqual(1);
+    if (calls.length === 1) expect(calls[0]).toBe("full");
+  });
+
+  it("ignores onText exceptions without affecting the returned text or errors", async () => {
+    const badCallback = () => {
+      throw new Error(`callback bug with ${settings.apiKey}`);
+    };
+    const body = streamOf([
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n',
+      "data: [DONE]\n",
+    ]);
+    await expect(readSseContent(body, "openai", badCallback)).resolves.toBe("ok");
+
+    const fetchImpl = async () =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"content":"fine"}}]}\n',
+        "data: [DONE]\n",
+      ]);
+    await expect(requestAiProject(settings, "p", fetchImpl, badCallback)).resolves.toBe("fine");
+
+    const errorFetch = async () =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"content":"partial"}}]}\n',
+        'data: {"error":{"message":"bad key test-key"}}\n',
+      ]);
+    const error = await failureOf(requestAiProject(settings, "p", errorFetch, badCallback));
+    expect(error.message).toBe("Provider stream error: bad key [redacted]");
+    expect(error.message).not.toContain("test-key");
+  });
+
+  it("keeps partial text already reported when a stream fails, while rejecting and redacting", async () => {
+    const calls: string[] = [];
+    const fetchImpl = async () =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"content":"partial"}}]}\n',
+        'data: {"error":{"message":"error with test-key"}}\n',
+      ]);
+    const error = await failureOf(
+      requestAiProject(settings, "p", fetchImpl, (text) => calls.push(text)),
+    );
+    expect(calls).toEqual(["partial"]);
+    expect(error.message).toBe("Provider stream error: error with [redacted]");
+    expect(error.message).not.toContain("test-key");
+
+    const malformedCalls: string[] = [];
+    const malformed = streamOf([
+      'data: {"choices":[{"delta":{"content":"before"}}]}\n',
+      "data: {not json}\n",
+    ]);
+    await expect(
+      readSseContent(malformed, "openai", (text) => malformedCalls.push(text)),
+    ).rejects.toThrow("Provider returned malformed stream chunk.");
+    expect(malformedCalls).toEqual(["before"]);
+  });
+
+  it("keeps legacy readSseContent and requestAiProject calls working without onText", async () => {
+    const body = streamOf([
+      'data: {"choices":[{"delta":{"content":"legacy"}}]}\n',
+      "data: [DONE]\n",
+    ]);
+    await expect(readSseContent(body)).resolves.toBe("legacy");
+    const fetchImpl = async () =>
+      sseResponse(['data: {"choices":[{"delta":{"content":"legacy"}}]}\n', "data: [DONE]\n"]);
+    await expect(requestAiProject(settings, "p", fetchImpl)).resolves.toBe("legacy");
+  });
+});

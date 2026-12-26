@@ -4,6 +4,7 @@ import {
   normalizeAiCreatePreferences,
 } from "./preferences";
 import { buildSourceCatalog, type SourceCatalogOptions } from "./sourceCatalog";
+import { buildStyleGuidance } from "./styleGuides";
 
 export type { AiCreatePreferences } from "./preferences";
 
@@ -25,6 +26,8 @@ export type AiBrief = {
   tempo: number;
   instruments: string;
   description: string;
+  /** v1.4: free-text timbre preference; prompt-only (Brief line), never used for auto source matching. */
+  timbres: string;
 };
 
 export const DEFAULT_BRIEF: AiBrief = {
@@ -36,6 +39,7 @@ export const DEFAULT_BRIEF: AiBrief = {
   tempo: 96,
   instruments: "",
   description: "",
+  timbres: "",
 };
 
 const PPQ = 480;
@@ -121,6 +125,7 @@ export function buildPrompt(
     availableSources: options.availableSources,
     allSources: options.allSources,
   });
+  const timbres = typeof brief.timbres === "string" ? brief.timbres : "";
   const preferenceLines = (["instruments", "styles", "moods", "timbres"] as const)
     .map((group) => {
       const label = {
@@ -133,6 +138,8 @@ export function buildPrompt(
       return `- ${label}: ${values}`;
     })
     .join("\n");
+  const styleGuidance = buildStyleGuidance(preferences.styles);
+  const styleSection = styleGuidance === "" ? "" : `\n\n${styleGuidance}`;
   const fallbackExplanation = {
     "no-instrument-preference": "no instrument preference was provided",
     "no-local-sources": "no local source summaries are available",
@@ -217,11 +224,12 @@ Task: Using the creative brief below, generate a Music Project JSON that can be 
 - Tempo: ${tempo} BPM
 - ${loopLine}
 - Preferred instruments: ${textOr(brief.instruments, "(not specified)")}
+- Timbres (free text): ${textOr(timbres, "(not specified)")}
 - Additional description: ${textOr(brief.description, "(not specified)")}
 
 ## Music preferences
 Treat these as soft creative guidance only; do not add preference fields to the project JSON.
-${preferenceLines}
+${preferenceLines}${styleSection}
 
 ${catalogSection}
 
