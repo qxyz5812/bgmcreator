@@ -26,6 +26,8 @@ import {
 } from "../audio/schedule";
 import {
   barTicks,
+  KEY_MODES,
+  KEY_TONICS,
   type InstrumentRef,
   type ProjectPatch,
   type ProjectView,
@@ -42,7 +44,9 @@ import {
   addBarPatch,
   addTrackPatch,
   deleteNotesPatch,
+  removeBarPatch,
   setInstrumentPatch,
+  setKeyPatch,
   type NewTrackInput,
   type NoteSelection,
 } from "./edit";
@@ -76,7 +80,20 @@ type Props = {
   ref?: Ref<EditorHandle>;
 };
 
-const SNAP_OPTIONS = [4, 8, 16];
+export const SNAP_OPTIONS = [4, 8, 12, 16];
+
+/** Ticks per snap step; 1/12 is the triplet (1/3 beat) grid. */
+export function snapTicks(ppq: number, snap: number): number {
+  return Math.max(1, Math.round((ppq * 4) / snap));
+}
+
+/** Keep an unknown current key value selectable instead of silently changing it. */
+export function withCurrentOption(
+  options: readonly string[],
+  current: string,
+): readonly string[] {
+  return options.includes(current) ? options : [current, ...options];
+}
 
 function playbackLoop(
   project: ProjectView,
@@ -338,6 +355,18 @@ export function Editor({
     return applyPatch(patch);
   }
 
+  function handleKeyChange(next: { tonic: string; mode: string }) {
+    if (!editable) return;
+    const patch = setKeyPatch(project, next);
+    if (patch) applyPatch(patch);
+  }
+
+  function removeLastBar() {
+    const patch = removeBarPatch(project);
+    if (!patch) return;
+    if (applyPatch(patch)) setSelectedNotes([]);
+  }
+
   function deleteSelectedNotes() {
     if (activeSelections.length === 0) return;
     const trackId = activeSelections[0].trackId;
@@ -565,7 +594,7 @@ export function Editor({
     });
   }
 
-  const snapTicks = Math.max(1, Math.round((project.ppq * 4) / snap));
+  const snapTickSize = snapTicks(project.ppq, snap);
   const beat = barBeat(
     Math.max(0, secondsToTicks(playhead, project.ppq, project.tempo)),
     barTicks(project),
@@ -573,6 +602,9 @@ export function Editor({
   );
   const totalSeconds = ticksToSeconds(project.length_ticks, project.ppq, project.tempo);
   const barPatch = addBarPatch(project);
+  const removePatch = removeBarPatch(project);
+  const tonicOptions = withCurrentOption(KEY_TONICS, project.key.tonic);
+  const modeOptions = withCurrentOption(KEY_MODES, project.key.mode);
   const selectedTrack = selectedTrackId
     ? (project.tracks.find((track) => track.id === selectedTrackId) ?? null)
     : null;
@@ -617,11 +649,44 @@ export function Editor({
             >
               {SNAP_OPTIONS.map((option) => (
                 <option key={option} value={option}>
-                  1/{option}
+                  {option === 12 ? t("snapTripletOption") : `1/${option}`}
                 </option>
               ))}
             </select>
           </label>
+        </div>
+        <div className="transport-group" title={t("keyTitle")}>
+          <span>{t("keyLabel")}</span>
+          <select
+            aria-label={t("keyTonicLabel")}
+            title={t("keyTitle")}
+            value={project.key.tonic}
+            disabled={!editable}
+            onChange={(event) =>
+              handleKeyChange({ tonic: event.target.value, mode: project.key.mode })
+            }
+          >
+            {tonicOptions.map((tonic) => (
+              <option key={tonic} value={tonic}>
+                {tonic}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t("keyModeLabel")}
+            title={t("keyTitle")}
+            value={project.key.mode}
+            disabled={!editable}
+            onChange={(event) =>
+              handleKeyChange({ tonic: project.key.tonic, mode: event.target.value })
+            }
+          >
+            {modeOptions.map((mode) => (
+              <option key={mode} value={mode}>
+                {mode}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="transport-group transport-meta">
           <span>{project.tempo} BPM</span>
@@ -663,15 +728,6 @@ export function Editor({
           <div className="roll-head">
             <h2>Piano roll</h2>
             <div className="roll-head-actions">
-              <span className="roll-head-live" aria-live="polite">
-                {activeSelections.length > 0 && (
-                  <span className="roll-selection-count">
-                    {activeSelections.length === 1
-                      ? t("noteSelected")
-                      : t("notesSelected", { count: activeSelections.length })}
-                  </span>
-                )}
-              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -682,7 +738,24 @@ export function Editor({
               >
                 {t("addBar")}
               </button>
+              <button
+                type="button"
+                onClick={removeLastBar}
+                disabled={!editable || removePatch === null}
+                title={t("removeLastBarTitle")}
+              >
+                {t("removeLastBar")}
+              </button>
             </div>
+          </div>
+          <div className="roll-head-live" aria-live="polite">
+            {activeSelections.length > 0 && (
+              <span className="roll-selection-count">
+                {activeSelections.length === 1
+                  ? t("noteSelected")
+                  : t("notesSelected", { count: activeSelections.length })}
+              </span>
+            )}
           </div>
           {editable && <p className="muted roll-help">{t("rollHelp")}</p>}
           {editable && selectedTrack && selectedTrack.notes.length === 0 && (
@@ -693,7 +766,7 @@ export function Editor({
             project={project}
             selectedTrackId={selectedTrackId}
             selectedNotes={activeSelections}
-            snap={snapTicks}
+            snap={snapTickSize}
             editable={editable}
             onSelectTrack={selectTrack}
             onSelectNotes={setSelectedNotes}
@@ -705,7 +778,7 @@ export function Editor({
             <Inspector
               project={project}
               selections={activeSelections}
-              snap={snapTicks}
+              snap={snapTickSize}
               onChange={applyPatch}
               onDelete={deleteSelectedNotes}
               onModifyWithAi={(track, note) => {

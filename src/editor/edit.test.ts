@@ -7,6 +7,8 @@ import schema from "../../schemas/music-project.schema.json";
 import {
   applyProjectToJson,
   findUnparsedNoteTracks,
+  KEY_MODES,
+  KEY_TONICS,
   parseProject,
   type NotePatch,
   type ProjectPatch,
@@ -22,8 +24,10 @@ import {
   newNoteId,
   newTrackId,
   previewPitch,
+  removeBarPatch,
   resizeNote,
   setInstrumentPatch,
+  setKeyPatch,
   setNoteVelocity,
   snapTick,
   TRACK_ROLES,
@@ -60,6 +64,12 @@ describe("snapTick", () => {
 
   it("falls back to whole ticks for an unusable snap", () => {
     expect(snapTick(250.4, 0)).toBe(250);
+  });
+
+  it("snaps onto the 160-tick triplet grid", () => {
+    expect(snapTick(170, 160, "nearest")).toBe(160);
+    expect(snapTick(170, 160, "floor")).toBe(160);
+    expect(snapTick(250, 160, "nearest")).toBe(320);
   });
 });
 
@@ -405,6 +415,67 @@ describe("manual edit patch builders", () => {
       addBarPatch({ ...project, length_ticks: Number.MAX_SAFE_INTEGER - 10 }),
     ).toBeNull();
   });
+
+  it("builds a last-bar removal only when two aligned bars remain", () => {
+    expect(removeBarPatch(project)).toEqual({ kind: "remove_bar", length_ticks: LENGTH - 1920 });
+    expect(removeBarPatch({ ...project, length_ticks: 3840 })).toEqual({
+      kind: "remove_bar",
+      length_ticks: 1920,
+    });
+    expect(removeBarPatch({ ...project, length_ticks: 1920 })).toBeNull();
+    expect(removeBarPatch({ ...project, length_ticks: 2000 })).toBeNull();
+    expect(removeBarPatch({ ...project, length_ticks: 0 })).toBeNull();
+    expect(removeBarPatch({ ...project, length_ticks: Number.NaN })).toBeNull();
+    expect(removeBarPatch({ ...project, length_ticks: Number.MAX_SAFE_INTEGER })).toBeNull();
+    expect(
+      removeBarPatch({ ...project, time_signature: { numerator: 1, denominator: 7 } }),
+    ).toBeNull();
+    expect(removeBarPatch({ ...project, ppq: Number.POSITIVE_INFINITY })).toBeNull();
+  });
+
+  it("builds key changes only for valid schema values that differ", () => {
+    expect(KEY_TONICS).toEqual([
+      "C",
+      "C#",
+      "Db",
+      "D",
+      "D#",
+      "Eb",
+      "E",
+      "F",
+      "F#",
+      "Gb",
+      "G",
+      "G#",
+      "Ab",
+      "A",
+      "A#",
+      "Bb",
+      "B",
+    ]);
+    expect(KEY_MODES).toEqual([
+      "major",
+      "minor",
+      "dorian",
+      "phrygian",
+      "lydian",
+      "mixolydian",
+      "locrian",
+    ]);
+    expect(setKeyPatch(project, { tonic: "C", mode: "major" })).toBeNull();
+    expect(setKeyPatch(project, { tonic: "Bb", mode: "dorian" })).toEqual({
+      kind: "set_key",
+      key: { tonic: "Bb", mode: "dorian" },
+    });
+    expect(setKeyPatch(project, { tonic: "Db", mode: "major" })).toEqual({
+      kind: "set_key",
+      key: { tonic: "Db", mode: "major" },
+    });
+    expect(setKeyPatch(project, { tonic: "H", mode: "major" })).toBeNull();
+    expect(setKeyPatch(project, { tonic: "C", mode: "blues" })).toBeNull();
+    expect(setKeyPatch(project, { tonic: 1 as never, mode: "major" })).toBeNull();
+    expect(setKeyPatch(project, null as never)).toBeNull();
+  });
 });
 
 describe("applyProjectToJson track/instrument/bar patches", () => {
@@ -574,6 +645,572 @@ describe("applyProjectToJson track/instrument/bar patches", () => {
       applyProjectToJson(JSON.stringify(raw), {
         kind: "add_bar",
         length_ticks: LENGTH + 1920,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("applyProjectToJson set_key", () => {
+  const rawText = JSON.stringify(demo, null, 2);
+
+  it("changes only key tonic/mode and keeps schema-valid project shape", () => {
+    const patch = setKeyPatch(project, { tonic: "Bb", mode: "dorian" })!;
+    const output = applyProjectToJson(rawText, patch);
+    expect(output).not.toBeNull();
+    const after = JSON.parse(output!);
+    expect(after.key).toEqual({ tonic: "Bb", mode: "dorian" });
+    expect(after.tracks).toEqual(demo.tracks);
+    expect(after.metadata).toEqual(demo.metadata);
+    expect(after.length_ticks).toBe(LENGTH);
+    expect(output).toBe(JSON.stringify(after, null, 2));
+    expectSchemaValid(after);
+  });
+
+  it("merges into the raw key object and keeps unknown key/top fields", () => {
+    const raw = JSON.parse(rawText);
+    raw.key = { tonic: "C", mode: "major", x_key: "keep" };
+    raw.x_top = { keep: true };
+    const text = JSON.stringify(raw, null, 2);
+    const output = applyProjectToJson(
+      text,
+      setKeyPatch(project, { tonic: "F#", mode: "lydian" })!,
+    )!;
+    const after = JSON.parse(output);
+    expect(after.key).toEqual({ tonic: "F#", mode: "lydian", x_key: "keep" });
+    expect(after.x_top).toEqual({ keep: true });
+    expect(after.tracks).toEqual(demo.tracks);
+  });
+
+  it("is byte-stable for the same key", () => {
+    const patch: ProjectPatch = { kind: "set_key", key: { tonic: "C", mode: "major" } };
+    expect(applyProjectToJson(rawText, patch)).toBe(rawText);
+    const raw = JSON.parse(rawText);
+    raw.key = { tonic: "C", mode: "major", x_key: "keep" };
+    const text = JSON.stringify(raw, null, 2);
+    expect(applyProjectToJson(text, patch)).toBe(text);
+  });
+
+  it("rejects invalid keys and missing or malformed raw key", () => {
+    const invalidPatch = (key: unknown) =>
+      applyProjectToJson(rawText, { kind: "set_key", key } as ProjectPatch);
+    expect(invalidPatch({ tonic: "H", mode: "major" })).toBeNull();
+    expect(invalidPatch({ tonic: "C", mode: "blues" })).toBeNull();
+    expect(invalidPatch({ tonic: 1, mode: "major" })).toBeNull();
+    expect(invalidPatch({ tonic: "C" })).toBeNull();
+    expect(invalidPatch(null)).toBeNull();
+
+    const missing = JSON.parse(rawText);
+    delete missing.key;
+    expect(
+      applyProjectToJson(
+        JSON.stringify(missing),
+        { kind: "set_key", key: { tonic: "D", mode: "major" } },
+      ),
+    ).toBeNull();
+    const nonObject = JSON.parse(rawText);
+    nonObject.key = "C major";
+    expect(
+      applyProjectToJson(
+        JSON.stringify(nonObject),
+        { kind: "set_key", key: { tonic: "D", mode: "major" } },
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("applyProjectToJson remove_bar", () => {
+  const rawText = JSON.stringify(demo, null, 2);
+  const pathPatch = removeBarPatch(project)!;
+
+  function removeBarFromRaw(
+    mutate: (raw: Record<string, any>) => void,
+    lengthTicks: number = LENGTH - 1920,
+  ): string | null {
+    const raw = JSON.parse(rawText);
+    mutate(raw);
+    return applyProjectToJson(JSON.stringify(raw, null, 2), {
+      kind: "remove_bar",
+      length_ticks: lengthTicks,
+    });
+  }
+
+  it("removes the last bar from the demo and stays schema-valid", () => {
+    const output = applyProjectToJson(rawText, pathPatch)!;
+    const after = JSON.parse(output);
+    expect(after.length_ticks).toBe(5760);
+    expect(after.loop).toEqual({ start_tick: 0, end_tick: 5760 });
+    expect(after.sections).toEqual([
+      demo.sections[0],
+      { ...demo.sections[1], end_tick: 5760 },
+    ]);
+    expect(after.harmony.chords.map((chord: { id: string }) => chord.id)).toEqual([
+      "ch_1",
+      "ch_2",
+      "ch_3",
+    ]);
+    expect(after.harmony.progressions[0].chord_ids).toEqual(["ch_1", "ch_2", "ch_3"]);
+    expect(after.tracks[0].notes.map((note: { id: string }) => note.id)).toEqual([
+      "n_1",
+      "n_2",
+      "n_3",
+      "n_4",
+    ]);
+    expect(after.tracks[1].notes).toHaveLength(3);
+    expect(after.tracks[2].notes).toHaveLength(4);
+    expect(output).toBe(JSON.stringify(after, null, 2));
+    expectSchemaValid(after);
+  });
+
+  it("cleans notes and slides that cross or start past the new end", () => {
+    const output = removeBarFromRaw((raw) => {
+      raw.tracks[0].notes = [
+        { id: "n_keep", pitch: 60, start_tick: 0, duration_ticks: 960, velocity: 90 },
+        {
+          id: "n_cross",
+          pitch: 62,
+          start_tick: 5520,
+          duration_ticks: 480,
+          velocity: 90,
+          slide: { to_pitch: 65, duration_ticks: 480 },
+        },
+        { id: "n_edge", pitch: 64, start_tick: 5700, duration_ticks: 60, velocity: 90 },
+        { id: "n_gone", pitch: 65, start_tick: 5760, duration_ticks: 480, velocity: 90 },
+        {
+          id: "n_far",
+          pitch: 67,
+          start_tick: 6000,
+          duration_ticks: 480,
+          velocity: 90,
+          slide: { to_pitch: 70, duration_ticks: 480 },
+        },
+      ];
+    })!;
+    const after = JSON.parse(output);
+    expect(after.tracks[0].notes).toEqual([
+      { id: "n_keep", pitch: 60, start_tick: 0, duration_ticks: 960, velocity: 90 },
+      {
+        id: "n_cross",
+        pitch: 62,
+        start_tick: 5520,
+        duration_ticks: 240,
+        velocity: 90,
+        slide: { to_pitch: 65, duration_ticks: 240 },
+      },
+      { id: "n_edge", pitch: 64, start_tick: 5700, duration_ticks: 60, velocity: 90 },
+    ]);
+    expectSchemaValid(after);
+  });
+
+  it("trims sections, intensity, chords and progressions and clears deleted section ids", () => {
+    const output = removeBarFromRaw((raw) => {
+      raw.sections = [
+        {
+          id: "sec_a",
+          name: "A",
+          start_tick: 0,
+          end_tick: 3840,
+          intensity: {
+            points: [
+              { tick: 0, value: 0 },
+              { tick: 3840, value: 0.5 },
+              { tick: 3900, value: 1 },
+            ],
+          },
+        },
+        {
+          id: "sec_b",
+          name: "B",
+          start_tick: 3840,
+          end_tick: 7680,
+          intensity: {
+            points: [
+              { tick: 3840, value: 0.1 },
+              { tick: 4800, value: 0.5 },
+              { tick: 5760, value: 1 },
+              { tick: 6000, value: 0.9 },
+            ],
+          },
+        },
+        { id: "sec_drop", name: "Drop", start_tick: 5760, end_tick: 7680 },
+        {
+          id: "sec_thin",
+          name: "Thin",
+          start_tick: 3840,
+          end_tick: 7680,
+          intensity: {
+            points: [
+              { tick: 0, value: 0.1 },
+              { tick: 6000, value: 0.5 },
+              { tick: 7000, value: 1 },
+            ],
+          },
+        },
+      ];
+      raw.harmony.chords = [
+        { id: "ch_1", symbol: "C", start_tick: 0, duration_ticks: 1920, section_id: "sec_a" },
+        {
+          id: "ch_cross",
+          symbol: "G",
+          start_tick: 5520,
+          duration_ticks: 480,
+          section_id: "sec_b",
+          voicing: [55, 59, 62],
+        },
+        { id: "ch_drop", symbol: "D", start_tick: 5760, duration_ticks: 960, section_id: "sec_drop" },
+        {
+          id: "ch_dropsec",
+          symbol: "E",
+          start_tick: 5280,
+          duration_ticks: 480,
+          section_id: "sec_drop",
+        },
+      ];
+      raw.harmony.progressions = [
+        { id: "prog_main", name: "Main", chord_ids: ["ch_1", "ch_cross", "ch_drop", "ch_dropsec"] },
+        { id: "prog_drop", name: "Drop", chord_ids: ["ch_drop"] },
+        { id: "prog_same", chord_ids: ["ch_1"] },
+      ];
+    })!;
+    const after = JSON.parse(output);
+
+    expect(after.sections).toEqual([
+      {
+        id: "sec_a",
+        name: "A",
+        start_tick: 0,
+        end_tick: 3840,
+        intensity: {
+          points: [
+            { tick: 0, value: 0 },
+            { tick: 3840, value: 0.5 },
+          ],
+        },
+      },
+      {
+        id: "sec_b",
+        name: "B",
+        start_tick: 3840,
+        end_tick: 5760,
+        intensity: {
+          points: [
+            { tick: 3840, value: 0.1 },
+            { tick: 4800, value: 0.5 },
+            { tick: 5760, value: 1 },
+          ],
+        },
+      },
+      { id: "sec_thin", name: "Thin", start_tick: 3840, end_tick: 5760 },
+    ]);
+    expect(after.harmony.chords).toEqual([
+      { id: "ch_1", symbol: "C", start_tick: 0, duration_ticks: 1920, section_id: "sec_a" },
+      {
+        id: "ch_cross",
+        symbol: "G",
+        start_tick: 5520,
+        duration_ticks: 240,
+        section_id: "sec_b",
+        voicing: [55, 59, 62],
+      },
+      { id: "ch_dropsec", symbol: "E", start_tick: 5280, duration_ticks: 480 },
+    ]);
+    expect(after.harmony.progressions).toEqual([
+      { id: "prog_main", name: "Main", chord_ids: ["ch_1", "ch_cross", "ch_dropsec"] },
+      { id: "prog_same", chord_ids: ["ch_1"] },
+    ]);
+    expectSchemaValid(after);
+  });
+
+  it("adjusts only loops that cross or start inside the removed bar", () => {
+    const local = JSON.parse(
+      removeBarFromRaw((raw) => {
+        raw.loop = { start_tick: 0, end_tick: 3840 };
+      })!,
+    );
+    expect(local.loop).toEqual({ start_tick: 0, end_tick: 3840 });
+
+    const startInLastBar = JSON.parse(
+      removeBarFromRaw((raw) => {
+        raw.loop = { start_tick: 5760, end_tick: 7680 };
+      })!,
+    );
+    expect(startInLastBar.loop).toEqual({ start_tick: 0, end_tick: 5760 });
+    expectSchemaValid(startInLastBar);
+
+    const crosses = JSON.parse(
+      removeBarFromRaw((raw) => {
+        raw.loop = { start_tick: 4800, end_tick: 7680 };
+      })!,
+    );
+    expect(crosses.loop).toEqual({ start_tick: 4800, end_tick: 5760 });
+
+    const linear = JSON.parse(
+      removeBarFromRaw((raw) => {
+        delete raw.loop;
+      })!,
+    );
+    expect("loop" in linear).toBe(false);
+    expectSchemaValid(linear);
+  });
+
+  it("cleans adaptive segments/transitions and preserves other adaptive blocks", () => {
+    const output = removeBarFromRaw((raw) => {
+      raw.sections.push({ id: "sec_drop", name: "Drop", start_tick: 5760, end_tick: 7680 });
+      raw.adaptive = {
+        stems: [{ id: "stem_full", name: "Full" }],
+        layers: [{ id: "layer_base", name: "base" }],
+        parameters: [{ id: "param_intensity", name: "intensity", min: 0, max: 1, default: 0 }],
+        segments: [
+          { id: "seg_a", name: "A", start_tick: 0, end_tick: 7680, section_id: "sec_a" },
+          { id: "seg_b", name: "B", start_tick: 3840, end_tick: 6000, section_id: "sec_b" },
+          { id: "seg_drop", name: "Drop", start_tick: 5760, end_tick: 7680, section_id: "sec_drop" },
+          { id: "seg_dropsec", name: "DropSec", start_tick: 4800, end_tick: 5760, section_id: "sec_drop" },
+        ],
+        transitions: [
+          {
+            id: "tr_keep",
+            from_segment_id: "seg_a",
+            to_segment_id: "seg_b",
+            kind: "crossfade",
+            duration_ticks: 960,
+          },
+          {
+            id: "tr_drop_from",
+            from_segment_id: "seg_drop",
+            to_segment_id: "seg_a",
+            kind: "cut",
+            duration_ticks: 0,
+          },
+          {
+            id: "tr_drop_to",
+            from_segment_id: "seg_a",
+            to_segment_id: "seg_drop",
+            kind: "cut",
+            duration_ticks: 0,
+          },
+        ],
+      };
+    })!;
+    const after = JSON.parse(output);
+    expect(after.adaptive.stems).toEqual([{ id: "stem_full", name: "Full" }]);
+    expect(after.adaptive.layers).toEqual([{ id: "layer_base", name: "base" }]);
+    expect(after.adaptive.parameters).toEqual([
+      { id: "param_intensity", name: "intensity", min: 0, max: 1, default: 0 },
+    ]);
+    expect(after.adaptive.segments).toEqual([
+      { id: "seg_a", name: "A", start_tick: 0, end_tick: 5760, section_id: "sec_a" },
+      { id: "seg_b", name: "B", start_tick: 3840, end_tick: 5760, section_id: "sec_b" },
+      { id: "seg_dropsec", name: "DropSec", start_tick: 4800, end_tick: 5760 },
+    ]);
+    expect(after.adaptive.transitions).toEqual([
+      {
+        id: "tr_keep",
+        from_segment_id: "seg_a",
+        to_segment_id: "seg_b",
+        kind: "crossfade",
+        duration_ticks: 960,
+      },
+    ]);
+    expectSchemaValid(after);
+  });
+
+  it("preserves unknown fields on every kept object", () => {
+    const output = removeBarFromRaw((raw) => {
+      raw.x_top = "keep";
+      raw.tracks[0].x_track = "keep";
+      raw.tracks[0].notes[0].x_note = "keep";
+      raw.tracks[0].notes[0].slide = {
+        to_pitch: 74,
+        duration_ticks: 240,
+        x_slide: "keep",
+      };
+      raw.sections[0].x_section = "keep";
+      raw.sections[0].intensity = {
+        points: [
+          { tick: 0, value: 0 },
+          { tick: 3840, value: 0.5 },
+        ],
+        x_intensity: "keep",
+      };
+      raw.harmony.chords[0].x_chord = "keep";
+      raw.harmony.progressions[0].x_prog = "keep";
+      raw.loop.x_loop = "keep";
+      raw.adaptive = {
+        stems: [{ id: "stem_a", name: "A", x_stem: "keep" }],
+        layers: [{ id: "layer_a", name: "A", x_layer: "keep" }],
+        parameters: [{ id: "p_a", name: "p", min: 0, max: 1, default: 0, x_param: "keep" }],
+        segments: [{ id: "seg_a", name: "A", start_tick: 0, end_tick: 7680, x_seg: "keep" }],
+        transitions: [
+          {
+            id: "tr_a",
+            from_segment_id: "seg_a",
+            to_segment_id: "seg_a",
+            kind: "cut",
+            duration_ticks: 0,
+            x_tr: "keep",
+          },
+        ],
+        x_adaptive: "keep",
+      };
+    })!;
+    const after = JSON.parse(output);
+    expect(after.x_top).toBe("keep");
+    expect(after.tracks[0].x_track).toBe("keep");
+    expect(after.tracks[0].notes[0]).toMatchObject({
+      id: "n_1",
+      x_note: "keep",
+      slide: { to_pitch: 74, duration_ticks: 240, x_slide: "keep" },
+    });
+    expect(after.sections[0]).toMatchObject({
+      id: "sec_a",
+      x_section: "keep",
+      intensity: { x_intensity: "keep" },
+    });
+    expect(after.harmony.chords[0].x_chord).toBe("keep");
+    expect(after.harmony.progressions[0].x_prog).toBe("keep");
+    expect(after.loop).toEqual({ start_tick: 0, end_tick: 5760, x_loop: "keep" });
+    expect(after.adaptive.x_adaptive).toBe("keep");
+    expect(after.adaptive.stems[0].x_stem).toBe("keep");
+    expect(after.adaptive.layers[0].x_layer).toBe("keep");
+    expect(after.adaptive.parameters[0].x_param).toBe("keep");
+    expect(after.adaptive.segments[0]).toMatchObject({ x_seg: "keep", end_tick: 5760 });
+    expect(after.adaptive.transitions[0].x_tr).toBe("keep");
+  });
+
+  it("rejects invalid lengths, timing and malformed structures", () => {
+    const badPatch = (length_ticks: unknown) =>
+      ({ kind: "remove_bar", length_ticks }) as ProjectPatch;
+    expect(applyProjectToJson(rawText, badPatch("5760"))).toBeNull();
+    expect(applyProjectToJson(rawText, badPatch(5760.5))).toBeNull();
+    expect(applyProjectToJson(rawText, badPatch(5759))).toBeNull();
+    expect(applyProjectToJson(rawText, badPatch(1920))).toBeNull();
+    expect(
+      applyProjectToJson(JSON.stringify({ ...demo, length_ticks: 1920 }), badPatch(0)),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(JSON.stringify({ ...demo, ppq: "480" }), badPatch(5760)),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(JSON.stringify({ ...demo, ppq: 1e308 }), badPatch(5760)),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(
+        JSON.stringify({ ...demo, time_signature: { numerator: 1, denominator: 7 } }),
+        badPatch(5760),
+      ),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(
+        JSON.stringify({ ...demo, time_signature: { numerator: 4, denominator: 0 } }),
+        badPatch(5760),
+      ),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(JSON.stringify({ ...demo, time_signature: null }), badPatch(5760)),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(JSON.stringify({ ...demo, length_ticks: "7680" }), badPatch(5760)),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(JSON.stringify({ ...demo, length_ticks: 7680.5 }), badPatch(5760)),
+    ).toBeNull();
+    expect(
+      applyProjectToJson(JSON.stringify({ ...demo, tracks: {} }), badPatch(5760)),
+    ).toBeNull();
+
+    expect(removeBarFromRaw((raw) => { raw.tracks = [null]; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { delete raw.tracks[0].notes; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.tracks[0].notes[0] = null; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.tracks[0].notes[0] = "bad"; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.tracks[0].notes[0].start_tick = "0"; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.tracks[0].notes[0].start_tick = 0.5; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.tracks[0].notes[0].duration_ticks = 1.5; })).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => {
+        raw.tracks[0].notes[0].slide = { to_pitch: 60, duration_ticks: 1.5 };
+      }),
+    ).toBeNull();
+
+    expect(removeBarFromRaw((raw) => { raw.sections = "bad"; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.sections = [null]; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { delete raw.sections[0].id; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.sections[0].start_tick = 0.5; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.sections[0].end_tick = "3840"; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.sections[0].intensity = "bad"; })).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.sections[0].intensity = { points: "bad" }; }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.sections[0].intensity = { points: [null] }; }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => {
+        raw.sections[0].intensity = { points: [{ tick: 0.5, value: 0 }] };
+      }),
+    ).toBeNull();
+
+    expect(removeBarFromRaw((raw) => { raw.harmony = "bad"; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.harmony.chords = "bad"; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.harmony.chords = [null]; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { delete raw.harmony.chords[0].id; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.harmony.chords[0].start_tick = 0.5; })).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.harmony.chords[0].duration_ticks = "1920"; }),
+    ).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.harmony.progressions = "bad"; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.harmony.progressions = [null]; })).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.harmony.progressions[0].chord_ids = "bad"; }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.harmony.progressions[0].chord_ids = [1]; }),
+    ).toBeNull();
+
+    expect(removeBarFromRaw((raw) => { raw.loop = "bad"; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.loop.start_tick = 0.5; })).toBeNull();
+    expect(removeBarFromRaw((raw) => { raw.loop.end_tick = "7680"; })).toBeNull();
+
+    expect(removeBarFromRaw((raw) => { raw.adaptive = "bad"; })).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.adaptive = { segments: "bad" }; }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.adaptive = { segments: [null] }; }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => {
+        raw.adaptive = { segments: [{ name: "S", start_tick: 0, end_tick: 1920 }] };
+      }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => {
+        raw.adaptive = { segments: [{ id: "s", name: "S", start_tick: 0.5, end_tick: 1920 }] };
+      }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => {
+        raw.adaptive = {
+          segments: [{ id: "s", name: "S", start_tick: 0, end_tick: 1920, section_id: 7 }],
+        };
+      }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.adaptive = { transitions: "bad" }; }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => { raw.adaptive = { transitions: [null] }; }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => {
+        raw.adaptive = {
+          transitions: [{ to_segment_id: "s", kind: "cut", duration_ticks: 0 }],
+        };
+      }),
+    ).toBeNull();
+    expect(
+      removeBarFromRaw((raw) => {
+        raw.adaptive = {
+          transitions: [{ from_segment_id: "s", kind: "cut", duration_ticks: 0 }],
+        };
       }),
     ).toBeNull();
   });

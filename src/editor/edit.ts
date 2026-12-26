@@ -1,5 +1,7 @@
 import {
   barTicks,
+  KEY_MODES,
+  KEY_TONICS,
   TRACK_ROLES,
   type AddBarPatch,
   type AddTrackPatch,
@@ -7,7 +9,9 @@ import {
   type NotePatch,
   type ProjectPatch,
   type ProjectView,
+  type RemoveBarPatch,
   type SetInstrumentPatch,
+  type SetKeyPatch,
 } from "../project";
 
 export { TRACK_ROLES };
@@ -433,6 +437,33 @@ export function addBarPatch(project: ProjectView): AddBarPatch | null {
   const length = project.length_ticks + ticks;
   if (!Number.isSafeInteger(length) || length <= project.length_ticks) return null;
   return { kind: "add_bar", length_ticks: length };
+}
+
+/** Remove the last bar when at least two aligned bars remain. */
+export function removeBarPatch(project: ProjectView): RemoveBarPatch | null {
+  const ticks = barTicks(project);
+  if (ticks === null || !Number.isSafeInteger(ticks)) return null;
+  const length = project.length_ticks;
+  if (!Number.isSafeInteger(length) || length < 1 || length % ticks !== 0) return null;
+  const next = length - ticks;
+  if (!Number.isSafeInteger(next) || next < ticks) return null;
+  return { kind: "remove_bar", length_ticks: next };
+}
+
+/** Build a key change patch from valid schema enums; null when unchanged or invalid. */
+export function setKeyPatch(
+  project: ProjectView,
+  key: { tonic: string; mode: string },
+): SetKeyPatch | null {
+  if (typeof key?.tonic !== "string" || typeof key?.mode !== "string") return null;
+  if (
+    !(KEY_TONICS as readonly string[]).includes(key.tonic) ||
+    !(KEY_MODES as readonly string[]).includes(key.mode)
+  ) {
+    return null;
+  }
+  if (project.key.tonic === key.tonic && project.key.mode === key.mode) return null;
+  return { kind: "set_key", key: { tonic: key.tonic, mode: key.mode } };
 }
 
 /** Bar:Beat:Tick label for a tick position (1-based bar/beat, 0-based tick in beat). */

@@ -130,7 +130,40 @@ export function fallbackPresetForRole(role: string): string {
 /** Replace every track referencing `sourceId` with the built-in 8-bit fallback preset. */
 export type FallbackSourcePatch = { kind: "fallback_source"; sourceId: string };
 
+/** Schema key enums, shared with the Edit page key selects. */
+export const KEY_TONICS = [
+  "C",
+  "C#",
+  "Db",
+  "D",
+  "D#",
+  "Eb",
+  "E",
+  "F",
+  "F#",
+  "Gb",
+  "G",
+  "G#",
+  "Ab",
+  "A",
+  "A#",
+  "Bb",
+  "B",
+] as const;
+
+export const KEY_MODES = [
+  "major",
+  "minor",
+  "dorian",
+  "phrygian",
+  "lydian",
+  "mixolydian",
+  "locrian",
+] as const;
+
 export type AddBarPatch = { kind: "add_bar"; length_ticks: number };
+export type RemoveBarPatch = { kind: "remove_bar"; length_ticks: number };
+export type SetKeyPatch = { kind: "set_key"; key: { tonic: string; mode: string } };
 
 /** One atomic multi-note write against a track: updates merge like `update`; deletes use original indices. */
 export type BatchNotesPatch = {
@@ -147,7 +180,9 @@ export type ProjectPatch =
   | AddTrackPatch
   | SetInstrumentPatch
   | FallbackSourcePatch
-  | AddBarPatch;
+  | AddBarPatch
+  | RemoveBarPatch
+  | SetKeyPatch;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -618,6 +653,247 @@ function addBarToJson(value: Record<string, unknown>, patch: AddBarPatch): strin
   return JSON.stringify(value, null, 2);
 }
 
+function setKeyInJson(
+  text: string,
+  value: Record<string, unknown>,
+  patch: SetKeyPatch,
+): string | null {
+  const patchKey = patch.key;
+  if (!isRecord(patchKey)) return null;
+  const tonic = patchKey["tonic"];
+  const mode = patchKey["mode"];
+  if (
+    typeof tonic !== "string" ||
+    typeof mode !== "string" ||
+    !(KEY_TONICS as readonly string[]).includes(tonic) ||
+    !(KEY_MODES as readonly string[]).includes(mode)
+  ) {
+    return null;
+  }
+  const rawKey = value["key"];
+  if (!isRecord(rawKey)) return null;
+  if (rawKey["tonic"] === tonic && rawKey["mode"] === mode) return text;
+  rawKey["tonic"] = tonic;
+  rawKey["mode"] = mode;
+  return JSON.stringify(value, null, 2);
+}
+
+function removeBarFromJson(
+  value: Record<string, unknown>,
+  patch: RemoveBarPatch,
+): string | null {
+  const rawPpq = value["ppq"];
+  const signature = value["time_signature"];
+  if (typeof rawPpq !== "number" || !Number.isFinite(rawPpq) || !isRecord(signature)) {
+    return null;
+  }
+  const numerator = signature["numerator"];
+  const denominator = signature["denominator"];
+  if (
+    typeof numerator !== "number" ||
+    typeof denominator !== "number" ||
+    !Number.isFinite(numerator) ||
+    !Number.isFinite(denominator) ||
+    denominator === 0
+  ) {
+    return null;
+  }
+  const barTicks = (rawPpq * numerator * 4) / denominator;
+  if (!Number.isInteger(barTicks) || barTicks <= 0) return null;
+
+  const oldLength = value["length_ticks"];
+  const newLength = patch.length_ticks;
+  if (
+    typeof oldLength !== "number" ||
+    !Number.isSafeInteger(oldLength) ||
+    typeof newLength !== "number" ||
+    !Number.isSafeInteger(newLength) ||
+    newLength !== oldLength - barTicks ||
+    newLength < barTicks
+  ) {
+    return null;
+  }
+
+  const tracks = value["tracks"];
+  if (!Array.isArray(tracks)) return null;
+  for (const rawTrack of tracks) {
+    if (!isRecord(rawTrack)) return null;
+    const notes = rawTrack["notes"];
+    if (!Array.isArray(notes)) return null;
+    const keptNotes: unknown[] = [];
+    for (const rawNote of notes) {
+      if (!isRecord(rawNote)) return null;
+      const start = integerField(rawNote, "start_tick");
+      const duration = integerField(rawNote, "duration_ticks");
+      if (start === null || duration === null) return null;
+      const slide = rawNote["slide"];
+      const slideDuration = isRecord(slide) ? integerField(slide, "duration_ticks") : null;
+      if (isRecord(slide) && slideDuration === null) return null;
+      if (start >= newLength) continue;
+      const maxDuration = newLength - start;
+      rawNote["duration_ticks"] = Math.min(duration, maxDuration);
+      if (isRecord(slide) && slideDuration !== null) {
+        slide["duration_ticks"] = Math.min(slideDuration, maxDuration);
+      }
+      keptNotes.push(rawNote);
+    }
+    rawTrack["notes"] = keptNotes;
+  }
+
+  const deletedSectionIds = new Set<string>();
+  const sections = value["sections"];
+  if (sections !== undefined) {
+    if (!Array.isArray(sections)) return null;
+    const keptSections: unknown[] = [];
+    for (const rawSection of sections) {
+      if (!isRecord(rawSection)) return null;
+      const id = rawSection["id"];
+      const start = integerField(rawSection, "start_tick");
+      const end = integerField(rawSection, "end_tick");
+      if (typeof id !== "string" || start === null || end === null) return null;
+      if (start >= newLength) {
+        deletedSectionIds.add(id);
+        continue;
+      }
+      const newEnd = end > newLength ? newLength : end;
+      rawSection["end_tick"] = newEnd;
+      const intensity = rawSection["intensity"];
+      if (intensity !== undefined) {
+        if (!isRecord(intensity)) return null;
+        const points = intensity["points"];
+        if (!Array.isArray(points)) return null;
+        const keptPoints: unknown[] = [];
+        for (const point of points) {
+          if (!isRecord(point)) return null;
+          const tick = integerField(point, "tick");
+          if (tick === null) return null;
+          if (tick > newEnd) continue;
+          keptPoints.push(point);
+        }
+        if (keptPoints.length < 2) {
+          delete rawSection["intensity"];
+        } else {
+          intensity["points"] = keptPoints;
+        }
+      }
+      keptSections.push(rawSection);
+    }
+    value["sections"] = keptSections;
+  }
+
+  const deletedChordIds = new Set<string>();
+  const harmony = value["harmony"];
+  if (harmony !== undefined) {
+    if (!isRecord(harmony)) return null;
+    const chords = harmony["chords"];
+    if (chords !== undefined) {
+      if (!Array.isArray(chords)) return null;
+      const keptChords: unknown[] = [];
+      for (const rawChord of chords) {
+        if (!isRecord(rawChord)) return null;
+        const id = rawChord["id"];
+        const start = integerField(rawChord, "start_tick");
+        const duration = integerField(rawChord, "duration_ticks");
+        if (typeof id !== "string" || start === null || duration === null) return null;
+        if (start >= newLength) {
+          deletedChordIds.add(id);
+          continue;
+        }
+        rawChord["duration_ticks"] = Math.min(duration, newLength - start);
+        const sectionId = rawChord["section_id"];
+        if (typeof sectionId === "string" && deletedSectionIds.has(sectionId)) {
+          delete rawChord["section_id"];
+        }
+        keptChords.push(rawChord);
+      }
+      harmony["chords"] = keptChords;
+    }
+    const progressions = harmony["progressions"];
+    if (progressions !== undefined) {
+      if (!Array.isArray(progressions)) return null;
+      const keptProgressions: unknown[] = [];
+      for (const rawProgression of progressions) {
+        if (!isRecord(rawProgression)) return null;
+        const chordIds = rawProgression["chord_ids"];
+        if (!Array.isArray(chordIds)) return null;
+        const keptChordIds: unknown[] = [];
+        for (const chordId of chordIds) {
+          if (typeof chordId !== "string") return null;
+          if (!deletedChordIds.has(chordId)) keptChordIds.push(chordId);
+        }
+        if (keptChordIds.length === 0) continue;
+        rawProgression["chord_ids"] = keptChordIds;
+        keptProgressions.push(rawProgression);
+      }
+      harmony["progressions"] = keptProgressions;
+    }
+  }
+
+  const loop = value["loop"];
+  if (loop !== undefined) {
+    if (!isRecord(loop)) return null;
+    const start = integerField(loop, "start_tick");
+    const end = integerField(loop, "end_tick");
+    if (start === null || end === null) return null;
+    const newEnd = end > newLength ? newLength : end;
+    loop["end_tick"] = newEnd;
+    loop["start_tick"] = start >= newEnd ? 0 : start;
+  }
+
+  const adaptive = value["adaptive"];
+  if (adaptive !== undefined) {
+    if (!isRecord(adaptive)) return null;
+    const deletedSegmentIds = new Set<string>();
+    const segments = adaptive["segments"];
+    if (segments !== undefined) {
+      if (!Array.isArray(segments)) return null;
+      const keptSegments: unknown[] = [];
+      for (const rawSegment of segments) {
+        if (!isRecord(rawSegment)) return null;
+        const id = rawSegment["id"];
+        const start = integerField(rawSegment, "start_tick");
+        const end = integerField(rawSegment, "end_tick");
+        const sectionId = rawSegment["section_id"];
+        if (
+          typeof id !== "string" ||
+          start === null ||
+          end === null ||
+          (sectionId !== undefined && typeof sectionId !== "string")
+        ) {
+          return null;
+        }
+        if (start >= newLength) {
+          deletedSegmentIds.add(id);
+          continue;
+        }
+        rawSegment["end_tick"] = end > newLength ? newLength : end;
+        if (typeof sectionId === "string" && deletedSectionIds.has(sectionId)) {
+          delete rawSegment["section_id"];
+        }
+        keptSegments.push(rawSegment);
+      }
+      adaptive["segments"] = keptSegments;
+    }
+    const transitions = adaptive["transitions"];
+    if (transitions !== undefined) {
+      if (!Array.isArray(transitions)) return null;
+      const keptTransitions: unknown[] = [];
+      for (const rawTransition of transitions) {
+        if (!isRecord(rawTransition)) return null;
+        const from = rawTransition["from_segment_id"];
+        const to = rawTransition["to_segment_id"];
+        if (typeof from !== "string" || typeof to !== "string") return null;
+        if (deletedSegmentIds.has(from) || deletedSegmentIds.has(to)) continue;
+        keptTransitions.push(rawTransition);
+      }
+      adaptive["transitions"] = keptTransitions;
+    }
+  }
+
+  value["length_ticks"] = newLength;
+  return JSON.stringify(value, null, 2);
+}
+
 function applyBatchNotesToJson(
   text: string,
   value: Record<string, unknown>,
@@ -694,6 +970,8 @@ export function applyProjectToJson(text: string, patch: ProjectPatch): string | 
   }
   if (!isRecord(value)) return null;
 
+  if (patch.kind === "set_key") return setKeyInJson(text, value, patch);
+  if (patch.kind === "remove_bar") return removeBarFromJson(value, patch);
   if (patch.kind === "add_bar") return addBarToJson(value, patch);
 
   const tracks = value["tracks"];

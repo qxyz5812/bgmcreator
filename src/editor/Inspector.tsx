@@ -52,7 +52,8 @@ export function Inspector({ project, selections, snap, onChange, onDelete, onMod
     return (
       <section className="inspector">
         <h3>{t("noteHeading")}</h3>
-        <p className="muted">{t("selectNotePrompt")}</p>
+        <div className="inspector-fields" />
+        <p className="muted inspector-hint">{t("selectNotePrompt")}</p>
       </section>
     );
   }
@@ -75,6 +76,7 @@ export function Inspector({ project, selections, snap, onChange, onDelete, onMod
           <input
             type="number"
             aria-label={t("notePitchLabel")}
+            title={t("pitchFieldTitle")}
             min={0}
             max={127}
             value={draft.pitch}
@@ -92,6 +94,7 @@ export function Inspector({ project, selections, snap, onChange, onDelete, onMod
           <input
             type="number"
             aria-label={t("noteDurationLabel")}
+            title={t("durationFieldTitle")}
             min={1}
             step={snap}
             value={draft.duration}
@@ -105,6 +108,7 @@ export function Inspector({ project, selections, snap, onChange, onDelete, onMod
           <input
             type="number"
             aria-label={t("noteVelocityLabel")}
+            title={t("velocityFieldTitle")}
             min={1}
             max={127}
             value={draft.velocity}
@@ -120,6 +124,7 @@ export function Inspector({ project, selections, snap, onChange, onDelete, onMod
           {t("modifyWithAi")}
         </button>
       </div>
+      <p className="muted inspector-hint" />
     </section>
   );
 }

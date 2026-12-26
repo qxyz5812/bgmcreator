@@ -1001,7 +1001,7 @@ button.transport-primary:disabled:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
 .roll-head h2 {
@@ -1021,12 +1021,10 @@ button.transport-primary:disabled:hover {
 }
 
 .roll-head-live {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-}
-
-.roll-head-live:not(:empty) {
-  margin-right: 5px;
+  min-height: 20px;
+  margin: 0 0 4px;
 }
 
 .roll-selection-count {
@@ -1139,12 +1137,17 @@ button.transport-primary:disabled:hover {
 }
 
 .inspector {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 216px;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
 
 .inspector h3 {
+  flex: 0 0 auto;
   margin: 0 0 8px;
   font-size: 12px;
   color: var(--muted);
@@ -1156,7 +1159,9 @@ button.transport-primary:disabled:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  align-content: flex-start;
   gap: 12px;
+  min-height: 132px;
   font-size: 13px;
 }
 
@@ -1171,7 +1176,9 @@ button.transport-primary:disabled:hover {
 }
 
 .inspector-hint {
+  min-height: 3em;
   margin: 6px 0 0;
+  line-height: 1.4;
 }
 
 .roll-hint {

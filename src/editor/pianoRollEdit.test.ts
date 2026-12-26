@@ -11,7 +11,7 @@ import {
   type ProjectView,
 } from "../project";
 import { deleteNotesPatch, moveNotes } from "./edit";
-import { editorShortcut } from "./Editor";
+import { editorShortcut, SNAP_OPTIONS, snapTicks, withCurrentOption } from "./Editor";
 import { resolveNoteCursor } from "./PianoRoll";
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -333,6 +333,27 @@ describe("moveNotes", () => {
     expect(after.tracks[0].notes[1]).toMatchObject({ id: "n_2", start_tick: 1080, pitch: 75 });
     expect(after.tracks[0].notes[2]).toMatchObject({ id: "n_3", start_tick: 1560, pitch: 77 });
     expectSchemaValid(after);
+  });
+});
+
+describe("snap options", () => {
+  it("offers the 1/12 triplet snap that maps to 160 ticks", () => {
+    expect(SNAP_OPTIONS).toEqual([4, 8, 12, 16]);
+    expect(snapTicks(480, 4)).toBe(480);
+    expect(snapTicks(480, 8)).toBe(240);
+    expect(snapTicks(480, 12)).toBe(160);
+    expect(snapTicks(480, 16)).toBe(120);
+  });
+
+  it("snaps drag moves onto the 160-tick triplet grid", () => {
+    const updates = moveNotes(project, LEAD, [0], 0, 170, 0, 160, { min: 27, max: 78 });
+    expect(updates?.[0].note.start_tick).toBe(160);
+    expect(updates?.[0].note.duration_ticks).toBe(720);
+  });
+
+  it("keeps an out-of-enum key value as an extra select option", () => {
+    expect(withCurrentOption(["C", "D"], "C")).toEqual(["C", "D"]);
+    expect(withCurrentOption(["C", "D"], "H")).toEqual(["H", "C", "D"]);
   });
 });
 

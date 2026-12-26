@@ -904,3 +904,68 @@ describe("formatMessage", () => {
     );
   });
 });
+
+describe("edit page key, remove-bar, tooltip and triplet snap copy", () => {
+  const keys: TranslationKey[] = [
+    "keyLabel",
+    "keyTonicLabel",
+    "keyModeLabel",
+    "keyTitle",
+    "removeLastBar",
+    "removeLastBarTitle",
+    "pitchFieldTitle",
+    "durationFieldTitle",
+    "velocityFieldTitle",
+    "snapTripletOption",
+  ];
+
+  it("defines every new key in all four languages", () => {
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key);
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+      }
+    }
+  });
+
+  it("explains key editing, remove-last-bar and the field tooltips", () => {
+    expect(translate("en", "keyTitle")).toContain("key metadata");
+    expect(translate("en", "keyTitle")).toContain("keep their pitches");
+    expect(translate("zh-Hans", "keyTitle")).toBe("只修改调性元数据，不改变音符音高。");
+    expect(translate("zh-Hant", "keyTitle")).toBe("只修改調性中繼資料，不改變音符音高。");
+    expect(translate("ja", "keyTitle")).toContain("音高");
+
+    for (const language of LANGUAGES) {
+      expect(translate(language, "removeLastBarTitle"), `${language}:removeLastBarTitle`)
+        .not.toHaveLength(0);
+    }
+    expect(translate("en", "removeLastBar")).toBe("Remove last bar");
+    expect(translate("zh-Hans", "removeLastBar")).toBe("删除末小节");
+    expect(translate("zh-Hant", "removeLastBar")).toBe("刪除末小節");
+    expect(translate("ja", "removeLastBar")).toBe("最後の小節を削除");
+
+    expect(translate("en", "pitchFieldTitle")).toContain("0–127");
+    expect(translate("zh-Hans", "pitchFieldTitle")).toContain("0–127");
+    expect(translate("zh-Hant", "pitchFieldTitle")).toContain("0–127");
+    expect(translate("ja", "pitchFieldTitle")).toContain("0–127");
+
+    for (const language of LANGUAGES) {
+      const duration = translate(language, "durationFieldTitle");
+      expect(duration, `${language}:durationFieldTitle`).toContain("480");
+      expect(duration, `${language}:durationFieldTitle`).toContain("1/2");
+      expect(duration, `${language}:durationFieldTitle`).toContain("1/3");
+      expect(duration, `${language}:durationFieldTitle`).toContain("1/4");
+      expect(translate(language, "velocityFieldTitle"), `${language}:velocityFieldTitle`)
+        .toContain("1–127");
+    }
+    expect(translate("zh-Hans", "durationFieldTitle")).toContain("480 tick = 1 拍");
+  });
+
+  it("labels the 1/12 triplet snap option", () => {
+    expect(translate("en", "snapTripletOption")).toBe("1/12 (triplet)");
+    expect(translate("zh-Hans", "snapTripletOption")).toBe("1/12（三连音）");
+    expect(translate("zh-Hant", "snapTripletOption")).toBe("1/12（三連音）");
+    expect(translate("ja", "snapTripletOption")).toBe("1/12（三連符）");
+  });
+});
