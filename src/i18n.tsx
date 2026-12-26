@@ -315,6 +315,7 @@ const en = {
 
   playbackHeading: "Playback",
   play: "Play",
+  pause: "Pause",
   stop: "Stop",
   audioUnavailable: "Audio unavailable",
   playbackLoading: "Loading sound sources…",
@@ -322,8 +323,9 @@ const en = {
   playbackWarnings: "Some tracks are silent ({count} warning(s)).",
   invalidNotes: "Project contains invalid notes; fix or validate before editing.",
   emptyTrackHint: "This track is empty. Alt+click the grid to add a note.",
+  seekRulerTitle: "Click to move the playhead",
   rollHelp:
-    "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Ctrl/Cmd+A: select all · Esc / right-click: clear",
+    "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Ctrl/Cmd+A: select all · Esc / right-click: clear · Click ruler: move playhead",
 
   tracksHeading: "Tracks",
   addTrack: "Add track",
@@ -675,6 +677,7 @@ const zhHans: Dictionary = {
 
   playbackHeading: "播放",
   play: "播放",
+  pause: "暂停",
   stop: "停止",
   audioUnavailable: "音频不可用",
   playbackLoading: "正在加载音源…",
@@ -682,7 +685,8 @@ const zhHans: Dictionary = {
   playbackWarnings: "部分轨道已静音（{count} 条警告）。",
   invalidNotes: "工程包含无效音符；请先修复或校验后再编辑。",
   emptyTrackHint: "这条轨道还没有音符。按住 Alt 点击网格即可添加音符。",
-  rollHelp: "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · Ctrl/Cmd+A：全选 · Esc / 右键：取消选择",
+  seekRulerTitle: "点击定位播放头",
+  rollHelp: "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · Ctrl/Cmd+A：全选 · Esc / 右键：取消选择 · 点击顶部标尺：移动播放头",
 
   tracksHeading: "轨道",
   addTrack: "添加轨道",
@@ -1026,6 +1030,7 @@ const zhHant: Dictionary = {
 
   playbackHeading: "播放",
   play: "播放",
+  pause: "暫停",
   stop: "停止",
   audioUnavailable: "音訊無法使用",
   playbackLoading: "正在載入音源…",
@@ -1033,7 +1038,8 @@ const zhHant: Dictionary = {
   playbackWarnings: "部分軌道已靜音（{count} 則警告）。",
   invalidNotes: "專案包含無效音符；請先修正或驗證後再編輯。",
   emptyTrackHint: "這條軌道還沒有音符。按住 Alt 點擊網格即可新增音符。",
-  rollHelp: "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · Ctrl/Cmd+A：全選 · Esc / 右鍵：取消選取",
+  seekRulerTitle: "點擊定位播放頭",
+  rollHelp: "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · Ctrl/Cmd+A：全選 · Esc / 右鍵：取消選取 · 點擊頂部標尺：移動播放頭",
 
   tracksHeading: "軌道",
   addTrack: "新增軌道",
@@ -1377,6 +1383,7 @@ const ja: Dictionary = {
 
   playbackHeading: "再生",
   play: "再生",
+  pause: "一時停止",
   stop: "停止",
   audioUnavailable: "オーディオを利用できません",
   playbackLoading: "音源を読み込み中…",
@@ -1384,8 +1391,9 @@ const ja: Dictionary = {
   playbackWarnings: "一部のトラックが無音です（警告 {count} 件）。",
   invalidNotes: "プロジェクトに無効な音符が含まれています。編集する前に修正するか検証してください。",
   emptyTrackHint: "このトラックは空です。グリッドを Alt+クリックすると音符を追加できます。",
+  seekRulerTitle: "クリックして再生位置を移動",
   rollHelp:
-    "Alt+クリック：音符を追加 · ドラッグ：範囲選択 · Shift/Ctrl+クリック：選択を切り替え · Ctrl/Cmd+A：すべて選択 · Esc / 右クリック：選択解除",
+    "Alt+クリック：音符を追加 · ドラッグ：範囲選択 · Shift/Ctrl+クリック：選択を切り替え · Ctrl/Cmd+A：すべて選択 · Esc / 右クリック：選択解除 · ルーラーをクリック：再生位置を移動",
 
   tracksHeading: "トラック",
   addTrack: "トラックを追加",

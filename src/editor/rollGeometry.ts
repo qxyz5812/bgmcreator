@@ -1,4 +1,4 @@
-import { ticksToSeconds } from "../audio/schedule";
+import { secondsToTicks, ticksToSeconds } from "../audio/schedule";
 import type { Note } from "../project";
 
 export const ROW_HEIGHT = 10;
@@ -28,6 +28,30 @@ export function tickToX(tick: number, ppq: number, tempo: number): number {
 /** SVG width for the project length. */
 export function rollWidth(lengthTicks: number, ppq: number, tempo: number): number {
   return Math.max(560, Math.ceil(tickToX(lengthTicks, ppq, tempo)));
+}
+
+/** Nearest snapped tick for a ruler click x, clamped to the project and never NaN. */
+export function seekTickAtX(
+  x: number,
+  ppq: number,
+  tempo: number,
+  snap: number,
+  maxTick: number,
+): number {
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(ppq) ||
+    ppq <= 0 ||
+    !Number.isFinite(tempo) ||
+    tempo <= 0
+  ) {
+    return 0;
+  }
+  const limit = Number.isFinite(maxTick) ? Math.max(0, maxTick) : 0;
+  const step = Number.isFinite(snap) && snap > 0 ? snap : 1;
+  const raw = secondsToTicks((x - LABEL_WIDTH) / PX_PER_SECOND, ppq, tempo);
+  const snapped = Math.round(raw / step) * step;
+  return Math.min(limit, Math.max(0, snapped));
 }
 
 /** Shared render/hit geometry for one note in SVG user units. */

@@ -933,6 +933,15 @@ button.transport-primary:disabled:hover {
   fill: var(--roll-bg);
 }
 
+.roll-ruler {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.roll-ruler:hover {
+  fill: var(--accent-soft);
+}
+
 .roll-row {
   stroke: var(--roll-row-minor);
 }

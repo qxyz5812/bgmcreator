@@ -581,14 +581,22 @@ describe("translate", () => {
 
   it("translates piano roll help, multi-select counts and delete actions", () => {
     expect(translate("en", "rollHelp")).toBe(
-      "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Ctrl/Cmd+A: select all · Esc / right-click: clear",
+      "Alt+click: add note · Drag: box select · Shift/Ctrl+click: toggle · Ctrl/Cmd+A: select all · Esc / right-click: clear · Click ruler: move playhead",
     );
     expect(translate("zh-Hans", "rollHelp")).toBe(
-      "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · Ctrl/Cmd+A：全选 · Esc / 右键：取消选择",
+      "按住 Alt 点击：添加音符 · 拖动：框选 · Shift/Ctrl 点击：增减选择 · Ctrl/Cmd+A：全选 · Esc / 右键：取消选择 · 点击顶部标尺：移动播放头",
     );
     expect(translate("zh-Hant", "rollHelp")).toBe(
-      "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · Ctrl/Cmd+A：全選 · Esc / 右鍵：取消選取",
+      "按住 Alt 點擊：新增音符 · 拖曳：框選 · Shift/Ctrl 點擊：增減選取 · Ctrl/Cmd+A：全選 · Esc / 右鍵：取消選取 · 點擊頂部標尺：移動播放頭",
     );
+    expect(translate("en", "pause")).toBe("Pause");
+    expect(translate("zh-Hans", "pause")).toBe("暂停");
+    expect(translate("zh-Hant", "pause")).toBe("暫停");
+    expect(translate("ja", "pause")).toBe("一時停止");
+    expect(translate("en", "seekRulerTitle")).toBe("Click to move the playhead");
+    expect(translate("zh-Hans", "seekRulerTitle")).toBe("点击定位播放头");
+    expect(translate("zh-Hant", "seekRulerTitle")).toBe("點擊定位播放頭");
+    expect(translate("ja", "seekRulerTitle")).toBe("クリックして再生位置を移動");
     expect(translate("en", "noteSelected")).toBe("1 note selected");
     expect(translate("zh-Hans", "noteSelected")).toBe("已选择 1 个音符");
     expect(translate("zh-Hant", "noteSelected")).toBe("已選取 1 個音符");
@@ -718,7 +726,7 @@ describe("translate", () => {
       "このトラックは空です。グリッドを Alt+クリックすると音符を追加できます。",
     );
     expect(translate("ja", "rollHelp")).toBe(
-      "Alt+クリック：音符を追加 · ドラッグ：範囲選択 · Shift/Ctrl+クリック：選択を切り替え · Ctrl/Cmd+A：すべて選択 · Esc / 右クリック：選択解除",
+      "Alt+クリック：音符を追加 · ドラッグ：範囲選択 · Shift/Ctrl+クリック：選択を切り替え · Ctrl/Cmd+A：すべて選択 · Esc / 右クリック：選択解除 · ルーラーをクリック：再生位置を移動",
     );
 
     expect(translate("ja", "aiProviderHeading")).toBe("AI プロバイダー");

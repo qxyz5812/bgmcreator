@@ -169,6 +169,8 @@ export function Editor({
   loadingRef.current = loading;
   const playingRef = useRef(false);
   playingRef.current = playing;
+  const playheadRef = useRef(0);
+  playheadRef.current = playhead;
   const projectRef = useRef(project);
   projectRef.current = project;
   const loopOnRef = useRef(loopOn);
@@ -215,7 +217,7 @@ export function Editor({
     if (projectRenderKeyRef.current === projectRenderKey) return;
     projectRenderKeyRef.current = projectRenderKey;
     invalidateProjectRender();
-    if (playingRef.current || loadingRef.current) stop();
+    stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectRenderKey]);
 
@@ -292,11 +294,13 @@ export function Editor({
     const tick = () => {
       const player = playerRef.current;
       if (!player?.playing) {
-        setPlaying(false);
-        setPlayhead(0);
+        if (playingRef.current) {
+          setPlayingState(false);
+          setPlayheadState(0);
+        }
         return;
       }
-      setPlayhead(player.position());
+      setPlayheadState(player.position());
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -377,10 +381,32 @@ export function Editor({
     return () => window.removeEventListener("keydown", onKey);
   }, [active, activeSelections, editable, project, playing, onEdit, selectedTrackId]);
 
+  function setPlayingState(next: boolean) {
+    playingRef.current = next;
+    setPlaying(next);
+  }
+
+  function setPlayheadState(next: number) {
+    playheadRef.current = next;
+    setPlayhead(next);
+  }
+
+  function clampPlayhead(seconds: number): number {
+    const currentProject = projectRef.current;
+    const maxSeconds = ticksToSeconds(
+      loopWindow(currentProject, loopOnRef.current).endTick,
+      currentProject.ppq,
+      currentProject.tempo,
+    );
+    if (!Number.isFinite(seconds)) return 0;
+    return Math.min(maxSeconds, Math.max(0, seconds));
+  }
+
   function startPlayback(
     player: AudioPlayer,
     external: Map<string, Int16Array | null> | undefined,
     token: number,
+    startSeconds: number,
   ) {
     if (token !== playTokenRef.current) return;
     const currentProject = projectRef.current;
@@ -395,29 +421,31 @@ export function Editor({
       mix,
       external,
       playbackLoop(currentProject, loopOnRef.current),
+      startSeconds,
     );
     if (!started) {
       setLoading(false);
-      setPlaying(false);
-      setPlayhead(0);
+      setPlayingState(false);
+      setPlayheadState(0);
       setAudioError(true);
       return;
     }
     setAudioError(false);
     setLoading(false);
-    setPlaying(true);
+    setPlayingState(true);
   }
 
   function applyRenderResult(
     player: AudioPlayer,
     result: ProjectRenderResult,
     token: number,
+    startSeconds: number,
   ) {
     if (token !== playTokenRef.current) return;
     if (!result.ok) {
       setLoading(false);
-      setPlaying(false);
-      setPlayhead(0);
+      setPlayingState(false);
+      setPlayheadState(0);
       player.stop();
       setPlayError({
         message:
@@ -428,11 +456,10 @@ export function Editor({
       return;
     }
     setPlayWarnings(exportTrackWarnings(projectRef.current, result));
-    startPlayback(player, externalPcmMap(projectRef.current, result), token);
+    startPlayback(player, externalPcmMap(projectRef.current, result), token, startSeconds);
   }
 
-  function play() {
-    if (playing || loading) return;
+  function startFrom(targetSeconds: number) {
     const player = getPlayer();
     const token = ++playTokenRef.current;
     player.onError = () => {
@@ -440,51 +467,53 @@ export function Editor({
       cancelPendingProjectRender();
       player.stop();
       setLoading(false);
-      setPlaying(false);
-      setPlayhead(0);
+      setPlayingState(false);
+      setPlayheadState(0);
       setAudioError(true);
     };
     setAudioError(false);
     setPlayError(null);
     setPlayWarnings([]);
+    setPlayheadState(targetSeconds);
+    player.stop();
     if (!player.prepare()) {
       setLoading(false);
-      setPlaying(false);
-      setPlayhead(0);
+      setPlayingState(false);
+      setPlayheadState(0);
       setAudioError(true);
       return;
     }
 
-    if (!isDesktopRuntime() || !hasExternalTracks(projectRef.current)) {
-      startPlayback(player, undefined, token);
+    const currentProject = projectRef.current;
+    if (!isDesktopRuntime() || !hasExternalTracks(currentProject)) {
+      startPlayback(player, undefined, token, targetSeconds);
       return;
     }
-    const cached = getCachedProjectRender(projectRef.current);
+    const cached = getCachedProjectRender(currentProject);
     if (cached) {
-      applyRenderResult(player, cached, token);
+      applyRenderResult(player, cached, token, targetSeconds);
       return;
     }
     setLoading(true);
-    setPlaying(false);
-    setPlayhead(0);
-    void loadProjectRender(projectRef.current).then(
+    setPlayingState(false);
+    void loadProjectRender(currentProject).then(
       (result) => {
         if (token !== playTokenRef.current) return;
         if (result === null) {
           setLoading(false);
-          setPlaying(false);
-          setPlayhead(0);
+          setPlayingState(false);
+          setPlayheadState(0);
           player.stop();
           return;
         }
         setLoading(false);
-        applyRenderResult(player, result, token);
+        applyRenderResult(player, result, token, targetSeconds);
       },
       (error: unknown) => {
         if (token !== playTokenRef.current) return;
         setLoading(false);
-        setPlaying(false);
-        setPlayhead(0);
+        setPlayingState(false);
+        setPlayheadState(0);
         player.stop();
         setPlayError({
           message: error instanceof Error ? error.message : String(error),
@@ -494,13 +523,37 @@ export function Editor({
     );
   }
 
+  function play() {
+    if (loadingRef.current || playingRef.current) return;
+    startFrom(clampPlayhead(playheadRef.current));
+  }
+
+  function pause() {
+    const player = playerRef.current;
+    const position = player?.playing ? player.position() : playheadRef.current;
+    playTokenRef.current += 1;
+    cancelPendingProjectRender();
+    player?.stop();
+    setLoading(false);
+    setPlayingState(false);
+    setPlayheadState(clampPlayhead(position));
+  }
+
+  function seekToSeconds(seconds: number) {
+    if (loadingRef.current) return;
+    const target = clampPlayhead(seconds);
+    setPlayheadState(target);
+    if (!playingRef.current) return;
+    startFrom(target);
+  }
+
   function stop() {
     playTokenRef.current += 1;
     cancelPendingProjectRender();
     playerRef.current?.stop();
     setLoading(false);
-    setPlaying(false);
-    setPlayhead(0);
+    setPlayingState(false);
+    setPlayheadState(0);
   }
 
   function updateTrack(trackId: string, patch: Partial<TrackSetting>) {
@@ -530,10 +583,14 @@ export function Editor({
       <h2>{t("playbackHeading")}</h2>
       <div className="transport">
         <div className="transport-group">
-          <button className="transport-primary" onClick={play} disabled={playing || loading}>
-            {t("play")}
+          <button
+            className="transport-primary"
+            onClick={playing ? pause : play}
+            disabled={loading}
+          >
+            {playing ? t("pause") : t("play")}
           </button>
-          <button onClick={stop} disabled={!playing && !loading}>
+          <button onClick={stop} disabled={!playing && !loading && playhead === 0}>
             {t("stop")}
           </button>
         </div>
@@ -642,6 +699,7 @@ export function Editor({
             onSelectNotes={setSelectedNotes}
             onEdit={applyPatch}
             playheadSeconds={playhead}
+            onSeekSeconds={seekToSeconds}
           />
           {editable && (
             <Inspector

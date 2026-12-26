@@ -15,6 +15,7 @@ import {
   rollHeight,
   rollWidth,
   ROW_HEIGHT,
+  seekTickAtX,
   tickToX,
 } from "./rollGeometry";
 
@@ -74,6 +75,37 @@ describe("roll geometry metrics", () => {
       right: 133,
       bottom: 87,
     });
+  });
+});
+
+describe("seekTickAtX", () => {
+  it("clamps to the ruler boundaries and project length", () => {
+    expect(seekTickAtX(0, PPQ, TEMPO, 120, project.length_ticks)).toBe(0);
+    expect(seekTickAtX(LABEL_WIDTH - 10, PPQ, TEMPO, 120, project.length_ticks)).toBe(0);
+    expect(seekTickAtX(LABEL_WIDTH, PPQ, TEMPO, 120, project.length_ticks)).toBe(0);
+    const endX = tickToX(project.length_ticks, PPQ, TEMPO);
+    expect(seekTickAtX(endX + 200, PPQ, TEMPO, 120, project.length_ticks)).toBe(
+      project.length_ticks,
+    );
+  });
+
+  it("snaps to the current grid including triplet steps", () => {
+    expect(seekTickAtX(tickToX(480, PPQ, TEMPO), PPQ, TEMPO, 120, project.length_ticks)).toBe(480);
+    expect(seekTickAtX(tickToX(250, PPQ, TEMPO), PPQ, TEMPO, 120, project.length_ticks)).toBe(240);
+    expect(seekTickAtX(tickToX(320, PPQ, TEMPO), PPQ, TEMPO, 120, project.length_ticks)).toBe(360);
+    // 1/12 snap = 160 ticks at ppq 480.
+    expect(seekTickAtX(tickToX(250, PPQ, TEMPO), PPQ, TEMPO, 160, project.length_ticks)).toBe(320);
+    expect(seekTickAtX(tickToX(70, PPQ, TEMPO), PPQ, TEMPO, 160, project.length_ticks)).toBe(0);
+  });
+
+  it("returns a finite tick for invalid inputs", () => {
+    expect(seekTickAtX(Number.NaN, PPQ, TEMPO, 120, project.length_ticks)).toBe(0);
+    expect(seekTickAtX(Number.POSITIVE_INFINITY, PPQ, TEMPO, 120, project.length_ticks)).toBe(0);
+    expect(seekTickAtX(200, PPQ, TEMPO, Number.NaN, project.length_ticks)).not.toBeNaN();
+    expect(seekTickAtX(200, 0, TEMPO, 120, project.length_ticks)).toBe(0);
+    expect(seekTickAtX(200, PPQ, 0, 120, project.length_ticks)).toBe(0);
+    expect(seekTickAtX(200, PPQ, TEMPO, 120, Number.NaN)).toBe(0);
+    expect(Number.isFinite(seekTickAtX(200, PPQ, TEMPO, 0, project.length_ticks))).toBe(true);
   });
 });
 

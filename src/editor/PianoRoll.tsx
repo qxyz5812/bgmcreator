@@ -5,7 +5,7 @@ import type {
 } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { secondsToTicks } from "../audio/schedule";
+import { secondsToTicks, ticksToSeconds } from "../audio/schedule";
 import { useI18n } from "../i18n";
 import { barTicks, type Note, type ProjectPatch, type ProjectView, type Track } from "../project";
 import {
@@ -27,6 +27,7 @@ import {
   rollHeight,
   rollWidth,
   ROW_HEIGHT,
+  seekTickAtX,
   tickToX,
   type PitchRange,
 } from "./rollGeometry";
@@ -62,6 +63,8 @@ type Props = {
   onEdit: (patch: ProjectPatch) => void;
   /** Absolute project time in seconds. */
   playheadSeconds: number;
+  /** Called when the top ruler is clicked; value is snapped project seconds. */
+  onSeekSeconds: (seconds: number) => void;
 };
 
 type NoteDrag = {
@@ -118,6 +121,7 @@ export function PianoRoll({
   onSelectNotes,
   onEdit,
   playheadSeconds,
+  onSeekSeconds,
 }: Props) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -254,6 +258,22 @@ export function PianoRoll({
       width: rect.right - rect.left,
       height: rect.bottom - rect.top,
     });
+  }
+
+  function handleRulerDown(event: ReactPointerEvent<SVGRectElement>) {
+    if (event.button !== 0) return;
+    const point = toSvg(event);
+    if (!point) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const tick = seekTickAtX(
+      point.x,
+      project.ppq,
+      project.tempo,
+      snap,
+      project.length_ticks,
+    );
+    onSeekSeconds(ticksToSeconds(tick, project.ppq, project.tempo));
   }
 
   function handleBackgroundDown(event: ReactPointerEvent<SVGRectElement>) {
@@ -725,6 +745,17 @@ export function PianoRoll({
           onPointerCancel={(event) => finishBox(event, true)}
           onLostPointerCapture={handleBackgroundCaptureLost}
         />
+        <rect
+          className="roll-ruler"
+          x={LABEL_WIDTH}
+          y={0}
+          width={Math.max(0, width - LABEL_WIDTH)}
+          height={HEADER_HEIGHT}
+          pointerEvents="all"
+          onPointerDown={handleRulerDown}
+        >
+          <title>{t("seekRulerTitle")}</title>
+        </rect>
         {rows}
         {beats}
         {bars}

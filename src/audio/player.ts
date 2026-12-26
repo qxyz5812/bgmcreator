@@ -80,6 +80,7 @@ export class AudioPlayer {
   private externalTrackIds = new Set<string>();
   private schedule: Schedule | null = null;
   private startTime = 0;
+  private startOffset = 0;
   private passIndex = 0;
   private noteIndex = 0;
   private scheduledUntil = Number.NEGATIVE_INFINITY;
@@ -107,6 +108,7 @@ export class AudioPlayer {
     mix: Record<string, number>,
     external?: Map<string, Int16Array | null>,
     loop?: PlaybackLoop | null,
+    startSeconds = 0,
   ): boolean {
     if (!this.prepare()) return false;
     const context = this.context!;
@@ -115,9 +117,16 @@ export class AudioPlayer {
     this.schedule = schedule;
     this.externalTrackIds = new Set(external?.keys() ?? []);
     this.applyMix(mix);
+    this.startOffset =
+      Number.isFinite(startSeconds) && startSeconds > 0
+        ? Math.min(startSeconds, schedule.first.duration)
+        : 0;
     this.startTime = context.currentTime + START_DELAY_SECONDS;
     this.passIndex = 0;
-    this.noteIndex = 0;
+    const firstIndex = schedule.first.notes.findIndex(
+      (note) => note.start >= this.startOffset,
+    );
+    this.noteIndex = firstIndex === -1 ? schedule.first.notes.length : firstIndex;
     this.scheduledUntil = Number.NEGATIVE_INFINITY;
     this.startExternal(external, loop);
     this.timer = setInterval(() => this.pump(), PUMP_MS);
@@ -158,11 +167,16 @@ export class AudioPlayer {
   position(): number {
     if (!this.context || !this.schedule || this.timer === null) return 0;
     const elapsed = this.context.currentTime - this.startTime;
-    if (elapsed <= 0) return 0;
+    if (elapsed <= 0) {
+      return Math.min(Math.max(this.startOffset, 0), this.schedule.first.duration);
+    }
+    const projectTime = this.startOffset + elapsed;
     const { first, repeat, looping } = this.schedule;
-    if (!looping || elapsed < first.duration) return Math.min(elapsed, first.duration);
+    if (!looping || projectTime < first.duration) {
+      return Math.min(projectTime, first.duration);
+    }
     if (repeat.duration <= 0) return repeat.start;
-    return repeat.start + ((elapsed - first.duration) % repeat.duration);
+    return repeat.start + ((projectTime - first.duration) % repeat.duration);
   }
 
   private fail(): void {
@@ -192,7 +206,9 @@ export class AudioPlayer {
     const now = context.currentTime;
     const horizon = now + LOOKAHEAD_SECONDS;
     if (this.startTime > horizon) return;
-    if (!schedule.looping && now >= this.startTime + schedule.first.duration + STOP_GRACE_SECONDS) {
+    const endTime =
+      this.startTime + (schedule.first.duration - this.startOffset) + STOP_GRACE_SECONDS;
+    if (!schedule.looping && now >= endTime) {
       this.stop();
       return;
     }
@@ -206,10 +222,14 @@ export class AudioPlayer {
         continue;
       }
       const note = notes[this.noteIndex];
-      const passStart = this.passStart(this.passIndex);
-      const start = passStart + note.start;
+      if (this.passIndex === 0 && note.start < this.startOffset) {
+        this.noteIndex += 1;
+        continue;
+      }
+      const base = this.passNoteBase(this.passIndex);
+      const start = base + note.start;
       if (start > horizon) break;
-      const end = passStart + note.end;
+      const end = base + note.end;
       if (end > now) this.startVoice(note, start, end);
       this.noteIndex += 1;
     }
@@ -223,13 +243,16 @@ export class AudioPlayer {
   private nextEvent(): { pass: number; index: number } {
     const schedule = this.schedule;
     if (!schedule) return { pass: 0, index: 0 };
-    if (!Number.isFinite(this.scheduledUntil) || this.scheduledUntil <= this.startTime) {
-      return { pass: 0, index: 0 };
-    }
-    const pass = this.passAt(this.scheduledUntil);
+    const hasScheduled =
+      Number.isFinite(this.scheduledUntil) && this.scheduledUntil > this.startTime;
+    const pass = hasScheduled ? this.passAt(this.scheduledUntil) : 0;
     const notes = this.notesOf(pass);
-    const passStart = this.passStart(pass);
-    const index = notes.findIndex((note) => passStart + note.start > this.scheduledUntil);
+    const base = this.passNoteBase(pass);
+    const minStart = pass === 0 ? this.startOffset : 0;
+    const after = hasScheduled ? this.scheduledUntil : Number.NEGATIVE_INFINITY;
+    const index = notes.findIndex(
+      (note) => note.start >= minStart && base + note.start > after,
+    );
     if (index !== -1) return { pass, index };
     if (!schedule.looping) return { pass, index: notes.length };
     return { pass: pass + 1, index: 0 };
@@ -238,21 +261,26 @@ export class AudioPlayer {
   private passAt(time: number): number {
     const schedule = this.schedule;
     if (!schedule) return 0;
-    const elapsed = time - this.startTime;
-    if (!schedule.looping || elapsed < schedule.first.duration) return 0;
+    const projectTime = this.startOffset + (time - this.startTime);
+    if (!schedule.looping || projectTime < schedule.first.duration) return 0;
     const repeat = schedule.repeat;
     if (repeat.duration <= 0) return 1;
-    return 1 + Math.floor((elapsed - schedule.first.duration) / repeat.duration);
+    return 1 + Math.floor((projectTime - schedule.first.duration) / repeat.duration);
   }
 
   private notesOf(pass: number): ScheduleNote[] {
     return pass === 0 ? this.schedule!.first.notes : this.schedule!.repeat.notes;
   }
 
-  private passStart(pass: number): number {
+  /** Absolute time corresponding to relative note time 0 in a pass. */
+  private passNoteBase(pass: number): number {
     const schedule = this.schedule!;
-    if (pass === 0) return this.startTime;
-    return this.startTime + schedule.first.duration + (pass - 1) * schedule.repeat.duration;
+    if (pass === 0) return this.startTime - this.startOffset;
+    return (
+      this.startTime +
+      (schedule.first.duration - this.startOffset) +
+      (pass - 1) * schedule.repeat.duration
+    );
   }
 
   private startVoice(note: ScheduleNote, start: number, end: number): void {
@@ -288,21 +316,32 @@ export class AudioPlayer {
       const buffer = pcmToAudioBuffer(context, pcm);
       const source = context.createBufferSource();
       source.buffer = buffer;
+      const bufferDuration = buffer.length / 44100;
+      let bufferOffset = this.startOffset;
       if (effectiveLoop) {
+        const loopStart = effectiveLoop.start;
+        const loopEnd =
+          effectiveLoop.end === null ? bufferDuration : effectiveLoop.end;
+        if (bufferOffset >= loopEnd) {
+          const span = loopEnd - loopStart;
+          bufferOffset = span > 0
+            ? loopStart + ((bufferOffset - loopStart) % span)
+            : loopStart;
+        }
         source.loop = true;
-        source.loopStart = effectiveLoop.start;
-        source.loopEnd =
-          effectiveLoop.end === null ? buffer.length / 44100 : effectiveLoop.end;
+        source.loopStart = loopStart;
+        source.loopEnd = loopEnd;
       } else {
         source.loop = false;
       }
+      bufferOffset = Math.min(bufferDuration, Math.max(0, bufferOffset));
       source.connect(this.trackGain(trackId));
       source.onended = () => {
         this.externalSources.delete(source);
         source.disconnect();
       };
       this.externalSources.add(source);
-      source.start(this.startTime, 0);
+      source.start(this.startTime, bufferOffset);
     }
   }
 
