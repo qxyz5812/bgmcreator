@@ -201,11 +201,9 @@ export function AiCreatePanel({
     try {
       await navigator.clipboard.writeText(prompt);
       setCopyFailed(false);
-      setError(null);
       setMessage({ key: "promptCopied" });
     } catch {
       setCopyFailed(true);
-      setError(null);
       setMessage({ key: "clipboardUnavailable" });
     }
   }
@@ -213,10 +211,8 @@ export function AiCreatePanel({
   async function copyResultJson() {
     try {
       await navigator.clipboard.writeText(result);
-      setError(null);
       setMessage({ key: "jsonCopied" });
     } catch {
-      setError(null);
       setMessage({ key: "jsonCopyFailed" });
     }
   }
@@ -245,6 +241,7 @@ export function AiCreatePanel({
         setError(null);
         onLoad(json);
         setLastLoadedContent(text);
+        setGenerationFinished(false);
         setMessage(
           report.warnings.length > 0
             ? { key: "aiProjectLoadedWithWarnings", params: { warnings: report.warnings.length } }
@@ -271,6 +268,7 @@ export function AiCreatePanel({
     setError(null);
     onLoad(json);
     setLastLoadedContent(text);
+    setGenerationFinished(false);
     setMessage({ key: "aiProjectLoadedBrowser" });
   }
 
