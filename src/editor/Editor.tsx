@@ -654,13 +654,6 @@ export function Editor({
           <button onClick={stop} disabled={!playing && !loading && playhead === 0}>
             {t("stop")}
           </button>
-        </div>
-        <div className="transport-group">
-          <button type="button" onClick={onOpenAiModify}>
-            {t("aiModifyHeading")}
-          </button>
-        </div>
-        <div className="transport-group">
           <label className="toggle">
             <input
               type="checkbox"
@@ -669,6 +662,13 @@ export function Editor({
             />
             Loop
           </label>
+        </div>
+        <div className="transport-group">
+          <button type="button" onClick={onOpenAiModify}>
+            {t("aiModifyHeading")}
+          </button>
+        </div>
+        <div className="transport-group">
           <label className="toggle">
             Snap
             <select
