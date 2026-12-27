@@ -3,19 +3,26 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ANTHROPIC_MAX_TOKENS,
   DEFAULT_PROVIDER,
+  applyHydratedProviderSettings,
   baseUrlForFormatSwitch,
   buildChatRequest,
   chatCompletionsUrl,
+  cleanupProviderPlaintext,
+  commitProviderApiKey,
   defaultBaseUrl,
   extractResponseContent,
   isAiProviderFormat,
+  loadProviderConfig,
   loadProviderSettings,
+  loadProviderSettingsAsync,
   readSseContent,
   redactSecrets,
   requestAiProject,
+  saveProviderConfig,
   saveProviderSettings,
   type AiProviderFormat,
   type AiProviderSettings,
+  type ProviderCredentialStore,
 } from "./provider";
 
 const STORAGE_KEY = "okameinko.ai.provider";
@@ -109,7 +116,7 @@ describe("loadProviderSettings / saveProviderSettings", () => {
     );
   });
 
-  it("migrates legacy settings without format as openai and keeps their fields", () => {
+  it("migrates legacy settings without format as openai and ignores the stored key", () => {
     const raw = JSON.stringify({
       baseUrl: "http://127.0.0.1:11434/v1",
       model: "llama3",
@@ -119,7 +126,7 @@ describe("loadProviderSettings / saveProviderSettings", () => {
       format: "openai",
       baseUrl: "http://127.0.0.1:11434/v1",
       model: "llama3",
-      apiKey: "local-key",
+      apiKey: "",
     });
   });
 
@@ -134,7 +141,7 @@ describe("loadProviderSettings / saveProviderSettings", () => {
       format: "openai",
       baseUrl: "https://api.example.com/v1",
       model: "m",
-      apiKey: "k",
+      apiKey: "",
     });
   });
 
@@ -173,7 +180,7 @@ describe("loadProviderSettings / saveProviderSettings", () => {
     expect(loadProviderSettings(storage)).toEqual(DEFAULT_PROVIDER);
   });
 
-  it("writes all four fields and round-trips through save and load", () => {
+  it("writes only the local config fields and never the api key", () => {
     const storage = memoryStorage();
     const anthropic: AiProviderSettings = {
       format: "anthropic",
@@ -186,9 +193,9 @@ describe("loadProviderSettings / saveProviderSettings", () => {
       format: "anthropic",
       baseUrl: "https://api.anthropic.com/v1",
       model: "claude-3-5-sonnet-latest",
-      apiKey: "sk-ant-test",
     });
-    expect(loadProviderSettings(storage)).toEqual(anthropic);
+    expect(storage.getItem(STORAGE_KEY)).not.toContain("sk-ant-test");
+    expect(loadProviderSettings(storage)).toEqual({ ...anthropic, apiKey: "" });
   });
 
   it("swallows a storage that throws on write", () => {
@@ -198,6 +205,7 @@ describe("loadProviderSettings / saveProviderSettings", () => {
       },
     } as unknown as Storage;
     expect(() => saveProviderSettings(settings, storage)).not.toThrow();
+    expect(() => saveProviderConfig(settings, storage)).not.toThrow();
   });
 
   it("prefers the new storage key over the legacy key", () => {
@@ -219,7 +227,15 @@ describe("loadProviderSettings / saveProviderSettings", () => {
       format: "gemini",
       baseUrl: "https://new.example/v1",
       model: "new",
-      apiKey: "new-key",
+      apiKey: "",
+    });
+    expect(loadProviderConfig(storage)).toEqual({
+      config: {
+        format: "gemini",
+        baseUrl: "https://new.example/v1",
+        model: "new",
+      },
+      legacyApiKey: "new-key",
     });
   });
 
@@ -227,13 +243,23 @@ describe("loadProviderSettings / saveProviderSettings", () => {
     const legacy = JSON.stringify({
       baseUrl: "http://127.0.0.1:11434/v1",
       model: "llama3",
-      apiKey: "legacy",
+      apiKey: "  legacy  ",
     });
     expect(loadProviderSettings(memoryStorage({ [LEGACY_STORAGE_KEY]: legacy }))).toEqual({
       format: "openai",
       baseUrl: "http://127.0.0.1:11434/v1",
       model: "llama3",
-      apiKey: "legacy",
+      apiKey: "",
+    });
+    expect(
+      loadProviderConfig(memoryStorage({ [LEGACY_STORAGE_KEY]: legacy })),
+    ).toEqual({
+      config: {
+        format: "openai",
+        baseUrl: "http://127.0.0.1:11434/v1",
+        model: "llama3",
+      },
+      legacyApiKey: "legacy",
     });
   });
 
@@ -249,6 +275,36 @@ describe("loadProviderSettings / saveProviderSettings", () => {
       [LEGACY_STORAGE_KEY]: legacy,
     });
     expect(loadProviderSettings(storage)).toEqual(DEFAULT_PROVIDER);
+    expect(loadProviderConfig(storage)).toEqual({
+      config: { format: "openai", baseUrl: defaultBaseUrl("openai"), model: "" },
+      legacyApiKey: "",
+    });
+  });
+
+  it("reads legacy api key candidates only from the active key and trims them", () => {
+    const legacy = JSON.stringify({
+      baseUrl: "https://old.example/v1",
+      model: "old",
+      apiKey: "legacy",
+    });
+    const activeNew = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        baseUrl: "https://new.example/v1",
+        model: "new",
+        apiKey: "   ",
+      }),
+      [LEGACY_STORAGE_KEY]: legacy,
+    });
+    expect(loadProviderConfig(activeNew)).toEqual({
+      config: { format: "openai", baseUrl: "https://new.example/v1", model: "new" },
+      legacyApiKey: "",
+    });
+
+    const blankNew = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({ format: "openai", apiKey: 42 }),
+      [LEGACY_STORAGE_KEY]: legacy,
+    });
+    expect(loadProviderConfig(blankNew).legacyApiKey).toBe("");
   });
 
   it("saves to the new key without deleting the legacy key", () => {
@@ -258,9 +314,596 @@ describe("loadProviderSettings / saveProviderSettings", () => {
       format: settings.format,
       baseUrl: settings.baseUrl,
       model: settings.model,
-      apiKey: settings.apiKey,
     });
     expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe("legacy");
+  });
+
+  it("cleans plaintext api keys from both storage keys on demand", () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        format: "gemini",
+        baseUrl: "https://new.example/v1",
+        model: "new",
+        apiKey: "new-key",
+      }),
+      [LEGACY_STORAGE_KEY]: JSON.stringify({
+        baseUrl: "https://old.example/v1",
+        model: "old",
+        apiKey: "old-key",
+        extra: "keep",
+      }),
+    });
+    expect(cleanupProviderPlaintext(storage)).toBe(true);
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "gemini",
+      baseUrl: "https://new.example/v1",
+      model: "new",
+    });
+    expect(JSON.parse(storage.getItem(LEGACY_STORAGE_KEY) ?? "{}")).toEqual({
+      baseUrl: "https://old.example/v1",
+      model: "old",
+      extra: "keep",
+    });
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).not.toContain("old-key");
+  });
+
+  it("keeps a clean current config in the new key and only strips the legacy plaintext", () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        format: "anthropic",
+        baseUrl: "https://changed.example/v1",
+        model: "changed",
+      }),
+      [LEGACY_STORAGE_KEY]: JSON.stringify({
+        baseUrl: "https://old.example/v1",
+        model: "old",
+        apiKey: "old-key",
+      }),
+    });
+    expect(cleanupProviderPlaintext(storage)).toBe(true);
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "anthropic",
+      baseUrl: "https://changed.example/v1",
+      model: "changed",
+    });
+    expect(JSON.parse(storage.getItem(LEGACY_STORAGE_KEY) ?? "{}")).toEqual({
+      baseUrl: "https://old.example/v1",
+      model: "old",
+    });
+  });
+
+  it("never overwrites a clean new config when legacy plaintext stripping fails", () => {
+    const rawNew = JSON.stringify({
+      format: "gemini",
+      baseUrl: "https://changed.example/v1",
+      model: "changed",
+    });
+    const storage = storageFailingWrites({
+      [STORAGE_KEY]: rawNew,
+      [LEGACY_STORAGE_KEY]: JSON.stringify({
+        baseUrl: "https://old.example/v1",
+        model: "old",
+        apiKey: "old-key",
+      }),
+    });
+    expect(cleanupProviderPlaintext(storage)).toBe(false);
+    expect(storage.getItem(STORAGE_KEY)).toBe(rawNew);
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toContain("old-key");
+  });
+});
+
+type StoreCalls = { loads: number; saves: string[]; removes: number };
+
+function fakeCredentialStore(
+  options: {
+    initial?: string | null;
+    loadError?: string;
+    loadReject?: boolean;
+    saveError?: string;
+    saveReject?: boolean;
+    removeError?: string;
+    removeReject?: boolean;
+  } = {},
+) {
+  let value: string | null = options.initial ?? null;
+  const calls: StoreCalls = { loads: 0, saves: [], removes: 0 };
+  const store: ProviderCredentialStore = {
+    async load() {
+      calls.loads += 1;
+      if (options.loadReject) throw new Error("ipc failed");
+      if (options.loadError) return { ok: false, apiKey: "", error: options.loadError };
+      return { ok: true, apiKey: value ?? "", error: "" };
+    },
+    async save(apiKey: string) {
+      calls.saves.push(apiKey);
+      if (options.saveReject) throw new Error("ipc failed");
+      if (options.saveError) return { ok: false, error: options.saveError };
+      value = apiKey;
+      return { ok: true, error: "" };
+    },
+    async remove() {
+      calls.removes += 1;
+      if (options.removeReject) throw new Error("ipc failed");
+      if (options.removeError) return { ok: false, error: options.removeError };
+      value = null;
+      return { ok: true, error: "" };
+    },
+  };
+  return { store, calls, value: () => value };
+}
+
+function storageFailingWrites(initial: Record<string, string>): Storage {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: () => {
+      throw new Error("quota");
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    clear: () => map.clear(),
+    key: (index: number) => Array.from(map.keys())[index] ?? null,
+    get length() {
+      return map.size;
+    },
+  } as Storage;
+}
+
+describe("loadProviderSettingsAsync (desktop migration and load)", () => {
+  it("migrates a plaintext key from the active new storage key, overwriting the stored credential", async () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        format: "anthropic",
+        baseUrl: "https://api.anthropic.com/v1",
+        model: "m",
+        apiKey: "  legacy-key  ",
+      }),
+    });
+    const fake = fakeCredentialStore({ initial: "stored-key" });
+    const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+    expect(fake.calls).toEqual({ loads: 0, saves: ["legacy-key"], removes: 0 });
+    expect(fake.value()).toBe("legacy-key");
+    expect(result).toEqual({
+      settings: {
+        format: "anthropic",
+        baseUrl: "https://api.anthropic.com/v1",
+        model: "m",
+        apiKey: "legacy-key",
+      },
+      persistedKey: "legacy-key",
+      migrated: true,
+      sessionOnly: false,
+      credentialError: "",
+      cleanupFailed: false,
+    });
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "m",
+    });
+    expect(storage.getItem(STORAGE_KEY)).not.toContain("legacy-key");
+  });
+
+  it("migrates from the legacy key, strips only its apiKey field and keeps the rest", async () => {
+    const storage = memoryStorage({
+      [LEGACY_STORAGE_KEY]: JSON.stringify({
+        baseUrl: "https://old.example/v1",
+        model: "old",
+        apiKey: "old-key",
+        extra: "keep",
+      }),
+    });
+    const fake = fakeCredentialStore();
+    const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+    expect(fake.calls).toEqual({ loads: 0, saves: ["old-key"], removes: 0 });
+    expect(result.settings).toEqual({
+      format: "openai",
+      baseUrl: "https://old.example/v1",
+      model: "old",
+      apiKey: "old-key",
+    });
+    expect(result.persistedKey).toBe("old-key");
+    expect(result.migrated).toBe(true);
+    expect(result.cleanupFailed).toBe(false);
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "openai",
+      baseUrl: "https://old.example/v1",
+      model: "old",
+    });
+    expect(JSON.parse(storage.getItem(LEGACY_STORAGE_KEY) ?? "{}")).toEqual({
+      baseUrl: "https://old.example/v1",
+      model: "old",
+      extra: "keep",
+    });
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).not.toContain("old-key");
+  });
+
+  it("loads the stored credential when there is no legacy plaintext key", async () => {
+    const raw = JSON.stringify({
+      format: "gemini",
+      baseUrl: "https://api.example.com/v1",
+      model: "gemini-2.5-flash",
+    });
+    const storage = memoryStorage({ [STORAGE_KEY]: raw });
+    const fake = fakeCredentialStore({ initial: "stored-key" });
+    const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+    expect(fake.calls).toEqual({ loads: 1, saves: [], removes: 0 });
+    expect(result).toEqual({
+      settings: {
+        format: "gemini",
+        baseUrl: "https://api.example.com/v1",
+        model: "gemini-2.5-flash",
+        apiKey: "stored-key",
+      },
+      persistedKey: "stored-key",
+      migrated: false,
+      sessionOnly: false,
+      credentialError: "",
+      cleanupFailed: false,
+    });
+    expect(storage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+
+  it("treats an empty credential store as a successful empty load", async () => {
+    const storage = memoryStorage();
+    const fake = fakeCredentialStore();
+    const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+    expect(result.settings.apiKey).toBe("");
+    expect(result.persistedKey).toBe("");
+    expect(result.credentialError).toBe("");
+  });
+
+  it("keeps a failed migration key in memory for this session and never rewrites plaintext", async () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        format: "openai",
+        baseUrl: "https://api.example.com/v1",
+        model: "m",
+        apiKey: "legacy-key",
+      }),
+    });
+    const fake = fakeCredentialStore({
+      initial: "stored-key",
+      saveError: "E_CREDENTIAL_UNAVAILABLE",
+    });
+    const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+    expect(fake.calls).toEqual({ loads: 0, saves: ["legacy-key"], removes: 0 });
+    expect(fake.value()).toBe("stored-key");
+    expect(result).toEqual({
+      settings: {
+        format: "openai",
+        baseUrl: "https://api.example.com/v1",
+        model: "m",
+        apiKey: "legacy-key",
+      },
+      persistedKey: null,
+      migrated: false,
+      sessionOnly: true,
+      credentialError: "E_CREDENTIAL_UNAVAILABLE",
+      cleanupFailed: false,
+    });
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "openai",
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+    });
+    expect(storage.getItem(STORAGE_KEY)).not.toContain("legacy-key");
+  });
+
+  it("reports load failures with an empty key and no stored baseline", async () => {
+    for (const loadError of [
+      "E_CREDENTIAL_UNAVAILABLE",
+      "E_CREDENTIAL_INVALID",
+      "E_CREDENTIAL_FAILED",
+    ]) {
+      const storage = memoryStorage();
+      const fake = fakeCredentialStore({ loadError });
+      const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+      expect(result).toEqual({
+        settings: DEFAULT_PROVIDER,
+        persistedKey: null,
+        migrated: false,
+        sessionOnly: false,
+        credentialError: loadError,
+        cleanupFailed: false,
+      });
+    }
+    const fake = fakeCredentialStore({ loadReject: true });
+    const result = await loadProviderSettingsAsync({
+      storage: memoryStorage(),
+      store: fake.store,
+    });
+    expect(result.credentialError).toBe("E_CREDENTIAL_FAILED");
+    expect(result.persistedKey).toBeNull();
+  });
+
+  it("does not migrate a blank plaintext candidate and loads the store instead", async () => {
+    const raw = JSON.stringify({
+      format: "openai",
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+      apiKey: "   ",
+    });
+    const storage = memoryStorage({ [STORAGE_KEY]: raw });
+    const fake = fakeCredentialStore({ initial: "stored-key" });
+    const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+    expect(fake.calls).toEqual({ loads: 1, saves: [], removes: 0 });
+    expect(result.settings.apiKey).toBe("stored-key");
+    expect(result.persistedKey).toBe("stored-key");
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "openai",
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+    });
+  });
+
+  it("keeps the legacy config when the new key is invalid and cleans legacy plaintext", async () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: "{not json",
+      [LEGACY_STORAGE_KEY]: JSON.stringify({
+        format: "anthropic",
+        baseUrl: "https://old.example/v1",
+        model: "old",
+        apiKey: "old-key",
+      }),
+    });
+    const fake = fakeCredentialStore({ initial: "stored-key" });
+    const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+    expect(fake.calls).toEqual({ loads: 1, saves: [], removes: 0 });
+    expect(result.settings).toEqual({ ...DEFAULT_PROVIDER, apiKey: "stored-key" });
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "openai",
+      baseUrl: defaultBaseUrl("openai"),
+      model: "",
+    });
+    expect(JSON.parse(storage.getItem(LEGACY_STORAGE_KEY) ?? "{}")).toEqual({
+      format: "anthropic",
+      baseUrl: "https://old.example/v1",
+      model: "old",
+    });
+  });
+
+  it("flags cleanup failures without reversing the successful credential write", async () => {
+    const storage = storageFailingWrites({
+      [STORAGE_KEY]: JSON.stringify({
+        format: "openai",
+        baseUrl: "https://api.example.com/v1",
+        model: "m",
+        apiKey: "legacy-key",
+      }),
+      [LEGACY_STORAGE_KEY]: JSON.stringify({ baseUrl: "x", model: "y", apiKey: "old" }),
+    });
+    const fake = fakeCredentialStore();
+    const result = await loadProviderSettingsAsync({ storage, store: fake.store });
+    expect(result.settings.apiKey).toBe("legacy-key");
+    expect(result.persistedKey).toBe("legacy-key");
+    expect(result.migrated).toBe(true);
+    expect(result.cleanupFailed).toBe(true);
+    expect(result.credentialError).toBe("");
+    expect(fake.value()).toBe("legacy-key");
+    expect(storage.getItem(STORAGE_KEY)).toContain("legacy-key");
+  });
+
+  it("does not overwrite config saved during a slow migration with the stale snapshot", async () => {
+    const map = new Map<string, string>([
+      [
+        STORAGE_KEY,
+        JSON.stringify({
+          format: "openai",
+          baseUrl: "https://old.example/v1",
+          model: "old",
+          apiKey: "legacy-key",
+        }),
+      ],
+      [
+        LEGACY_STORAGE_KEY,
+        JSON.stringify({
+          baseUrl: "https://old.example/v1",
+          model: "old",
+          apiKey: "old-legacy-key",
+        }),
+      ],
+    ]);
+    let failLegacyWrites = false;
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (failLegacyWrites && key === LEGACY_STORAGE_KEY) {
+          throw new Error("quota");
+        }
+        map.set(key, value);
+      },
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+      clear: () => map.clear(),
+      key: (index: number) => Array.from(map.keys())[index] ?? null,
+      get length() {
+        return map.size;
+      },
+    } as Storage;
+    const store: ProviderCredentialStore = {
+      load: async () => ({ ok: true, apiKey: "", error: "" }),
+      save: async () => {
+        // User changes config while the slow credential migration is in flight;
+        // writing the new config succeeds but stripping the legacy key fails.
+        failLegacyWrites = true;
+        saveProviderConfig(
+          { format: "gemini", baseUrl: "https://new.example/v1", model: "new" },
+          storage,
+        );
+        return { ok: true, error: "" };
+      },
+      remove: async () => ({ ok: true, error: "" }),
+    };
+    const result = await loadProviderSettingsAsync({ storage, store });
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      format: "gemini",
+      baseUrl: "https://new.example/v1",
+      model: "new",
+    });
+    expect(result.cleanupFailed).toBe(true);
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toContain("old-legacy-key");
+  });
+
+  it("keeps the browser memory-only without calling the credential store", async () => {
+    const raw = JSON.stringify({
+      format: "gemini",
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+      apiKey: "legacy-key",
+    });
+    const storage = memoryStorage({
+      [STORAGE_KEY]: raw,
+      [LEGACY_STORAGE_KEY]: JSON.stringify({
+        baseUrl: "https://old.example.com/v1",
+        model: "old",
+        apiKey: "old-legacy-key",
+        extra: "keep",
+      }),
+    });
+    const calls = vi.fn();
+    const store: ProviderCredentialStore = {
+      load: async () => {
+        calls();
+        throw new Error("must not be called");
+      },
+      save: async () => {
+        calls();
+        throw new Error("must not be called");
+      },
+      remove: async () => {
+        calls();
+        throw new Error("must not be called");
+      },
+    };
+    const result = await loadProviderSettingsAsync({ storage, store, desktop: false });
+    expect(calls).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      settings: {
+        format: "gemini",
+        baseUrl: "https://api.example.com/v1",
+        model: "m",
+        apiKey: "",
+      },
+      persistedKey: null,
+      migrated: false,
+      sessionOnly: false,
+      credentialError: "",
+      cleanupFailed: false,
+    });
+    expect(storage.getItem(STORAGE_KEY)).toBe(raw);
+
+    saveProviderConfig(
+      { format: "gemini", baseUrl: "https://api.example.com/v1", model: "m" },
+      storage,
+    );
+    expect(storage.getItem(STORAGE_KEY)).not.toContain("legacy-key");
+    expect(JSON.parse(storage.getItem(LEGACY_STORAGE_KEY) ?? "{}")).toEqual({
+      baseUrl: "https://old.example.com/v1",
+      model: "old",
+      extra: "keep",
+    });
+  });
+});
+
+describe("commitProviderApiKey", () => {
+  it("does nothing when the trimmed key matches the persisted baseline", async () => {
+    const fake = fakeCredentialStore({ initial: "key" });
+    const result = await commitProviderApiKey("  key  ", "key", fake.store);
+    expect(result).toEqual({ apiKey: "key", persistedKey: "key", error: "" });
+    expect(fake.calls).toEqual({ loads: 0, saves: [], removes: 0 });
+  });
+
+  it("saves a new trimmed key and updates the persisted baseline", async () => {
+    const fake = fakeCredentialStore({ initial: "old" });
+    const result = await commitProviderApiKey("  new-key  ", "old", fake.store);
+    expect(result).toEqual({ apiKey: "new-key", persistedKey: "new-key", error: "" });
+    expect(fake.calls).toEqual({ loads: 0, saves: ["new-key"], removes: 0 });
+    expect(fake.value()).toBe("new-key");
+  });
+
+  it("keeps the key in memory and retries after a save failure", async () => {
+    const fake = fakeCredentialStore({ initial: "old", saveError: "E_CREDENTIAL_UNAVAILABLE" });
+    const first = await commitProviderApiKey("key", "old", fake.store);
+    expect(first).toEqual({
+      apiKey: "key",
+      persistedKey: "old",
+      error: "E_CREDENTIAL_UNAVAILABLE",
+    });
+    const second = await commitProviderApiKey("key", null, fake.store);
+    expect(second).toEqual({
+      apiKey: "key",
+      persistedKey: null,
+      error: "E_CREDENTIAL_UNAVAILABLE",
+    });
+    expect(fake.calls.saves).toEqual(["key", "key"]);
+  });
+
+  it("deletes with an empty input and ignores a blank unchanged baseline", async () => {
+    const fake = fakeCredentialStore({ initial: "key" });
+    const result = await commitProviderApiKey("   ", "key", fake.store);
+    expect(result).toEqual({ apiKey: "", persistedKey: "", error: "" });
+    expect(fake.calls).toEqual({ loads: 0, saves: [], removes: 1 });
+    expect(fake.value()).toBeNull();
+
+    const untouched = fakeCredentialStore();
+    const noop = await commitProviderApiKey("  ", "", untouched.store);
+    expect(noop).toEqual({ apiKey: "", persistedKey: "", error: "" });
+    expect(untouched.calls).toEqual({ loads: 0, saves: [], removes: 0 });
+  });
+
+  it("deletes when the persisted baseline is unknown", async () => {
+    const fake = fakeCredentialStore({ initial: "key" });
+    const result = await commitProviderApiKey("", null, fake.store);
+    expect(result).toEqual({ apiKey: "", persistedKey: "", error: "" });
+    expect(fake.calls.removes).toBe(1);
+    expect(fake.value()).toBeNull();
+  });
+
+  it("reports delete failures and keeps the baseline for retry", async () => {
+    const fake = fakeCredentialStore({ initial: "key", removeError: "E_CREDENTIAL_FAILED" });
+    const result = await commitProviderApiKey("", "key", fake.store);
+    expect(result).toEqual({ apiKey: "", persistedKey: "key", error: "E_CREDENTIAL_FAILED" });
+    expect(fake.value()).toBe("key");
+  });
+
+  it("normalizes unknown errors and store rejections to E_CREDENTIAL_FAILED", async () => {
+    const fake = fakeCredentialStore({ saveError: "not-a-code" });
+    await expect(commitProviderApiKey("key", null, fake.store)).resolves.toEqual({
+      apiKey: "key",
+      persistedKey: null,
+      error: "E_CREDENTIAL_FAILED",
+    });
+    const rejecting = fakeCredentialStore({ saveReject: true });
+    await expect(commitProviderApiKey("key", null, rejecting.store)).resolves.toEqual({
+      apiKey: "key",
+      persistedKey: null,
+      error: "E_CREDENTIAL_FAILED",
+    });
+    const badRemove = fakeCredentialStore({ removeReject: true });
+    await expect(commitProviderApiKey("", "key", badRemove.store)).resolves.toEqual({
+      apiKey: "",
+      persistedKey: "key",
+      error: "E_CREDENTIAL_FAILED",
+    });
+  });
+});
+
+describe("applyHydratedProviderSettings", () => {
+  it("fills an empty in-memory key but never overwrites a key the user already edited", () => {
+    const base: AiProviderSettings = {
+      format: "openai",
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+      apiKey: "",
+    };
+    const loaded: AiProviderSettings = { ...base, apiKey: "stored-key" };
+    expect(applyHydratedProviderSettings(base, loaded)).toEqual(loaded);
+    const edited: AiProviderSettings = { ...base, apiKey: "typed-key" };
+    expect(applyHydratedProviderSettings(edited, loaded)).toEqual(edited);
+    expect(applyHydratedProviderSettings(edited, loaded)).toBe(edited);
   });
 });
 

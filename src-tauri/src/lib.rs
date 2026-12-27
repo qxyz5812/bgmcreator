@@ -1,5 +1,8 @@
+mod credentials;
+
 use std::path::{Path, PathBuf};
 
+use credentials::{delete_provider_api_key, load_provider_api_key, save_provider_api_key};
 use music_core::{
     app_sound_sources, apply_patch, normalize_sound_source_tags, save_project_json,
     validate_project_with_available_sources, validate_sound_source_license_request,
@@ -593,7 +596,10 @@ pub fn run() {
             update_sound_source_preset_tags,
             update_sound_source_license,
             preview_sound_source,
-            render_project_tracks
+            render_project_tracks,
+            load_provider_api_key,
+            save_provider_api_key,
+            delete_provider_api_key
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

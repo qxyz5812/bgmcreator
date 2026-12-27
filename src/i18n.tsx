@@ -129,7 +129,17 @@ const en = {
   providerFormatAnthropic: "Anthropic",
   providerFormatGemini: "Google Gemini",
   providerStoredNote:
-    "Applies to all AI features (AI Create and AI Modify). Stored only on this device. Desktop only.",
+    "Applies to all AI features (AI Create and AI Modify). Stored only on this device. Desktop only. On desktop, the API key is saved in the system credential store and is never written to browser local storage; in the browser it is kept in memory for this session only. If the system credential store is unavailable, the API key is used for this session only and is not saved.",
+  credentialUnavailable:
+    "System credential storage is unavailable or locked. The API key is used for this session only and will not be saved.",
+  credentialInvalid:
+    "The saved API key could not be read from the system credential store. Enter the key again to replace it.",
+  credentialSaveFailed:
+    "Could not save the API key to the system credential store. The key is used for this session only and was not saved as plain text.",
+  credentialDeleteFailed:
+    "Could not remove the saved API key from the system credential store. It may still be stored; try again.",
+  credentialCleanupFailed:
+    "The old plain-text copy of the API key could not be removed from local storage. Save the provider settings again or check browser storage permissions.",
 
   aiCreateHeading: "AI Create",
   fieldScene: "Scene / use",
@@ -522,7 +532,17 @@ const zhHans: Dictionary = {
   providerFormatAnthropic: "Anthropic",
   providerFormatGemini: "Google Gemini",
   providerStoredNote:
-    "适用于所有 AI 功能（AI 创建与 AI 修改）。仅保存在此设备本地。仅桌面端可用。",
+    "适用于所有 AI 功能（AI 创建与 AI 修改）。仅保存在此设备本地。仅桌面端可用。桌面端的 API 密钥保存在系统凭据存储中，不会以明文写入浏览器本地存储；浏览器中仅在本次会话内存中保留。若系统凭据存储不可用，API 密钥仅在本次会话使用，不会被保存。",
+  credentialUnavailable:
+    "系统凭据存储不可用或未解锁。API 密钥仅在本次会话使用，不会被保存。",
+  credentialInvalid:
+    "无法从系统凭据存储读取已保存的 API 密钥。请重新输入密钥以覆盖。",
+  credentialSaveFailed:
+    "无法将 API 密钥保存到系统凭据存储。密钥仅在本次会话使用，不会以明文保存。",
+  credentialDeleteFailed:
+    "无法从系统凭据存储删除已保存的 API 密钥。密钥可能仍然保留，请重试。",
+  credentialCleanupFailed:
+    "无法从本地存储中清除旧的 API 密钥明文副本。请重新保存供应商设置或检查浏览器存储权限。",
 
   aiCreateHeading: "AI 创建",
   fieldScene: "场景 / 用途",
@@ -903,7 +923,17 @@ const zhHant: Dictionary = {
   providerFormatAnthropic: "Anthropic",
   providerFormatGemini: "Google Gemini",
   providerStoredNote:
-    "適用於所有 AI 功能（AI 創作與 AI 修改）。僅儲存於此裝置本機。僅桌面端可用。",
+    "適用於所有 AI 功能（AI 創作與 AI 修改）。僅儲存於此裝置本機。僅桌面端可用。桌面端的 API 金鑰儲存在系統認證儲存區中，不會以明文寫入瀏覽器本機儲存；瀏覽器中僅保留於本次工作階段記憶體。若系統認證儲存區不可用，API 金鑰僅在本次工作階段使用，不會被儲存。",
+  credentialUnavailable:
+    "系統認證儲存區不可用或未解鎖。API 金鑰僅在本次工作階段使用，不會被儲存。",
+  credentialInvalid:
+    "無法從系統認證儲存區讀取已儲存的 API 金鑰。請重新輸入金鑰以覆寫。",
+  credentialSaveFailed:
+    "無法將 API 金鑰儲存至系統認證儲存區。金鑰僅在本次工作階段使用，不會以明文儲存。",
+  credentialDeleteFailed:
+    "無法從系統認證儲存區刪除已儲存的 API 金鑰。金鑰可能仍然保留，請重試。",
+  credentialCleanupFailed:
+    "無法從本機儲存中清除舊的 API 金鑰明文副本。請重新儲存供應商設定或檢查瀏覽器儲存權限。",
 
   aiCreateHeading: "AI 創作",
   fieldScene: "場景 / 用途",
@@ -1284,7 +1314,17 @@ const ja: Dictionary = {
   providerFormatAnthropic: "Anthropic",
   providerFormatGemini: "Google Gemini",
   providerStoredNote:
-    "すべての AI 機能（AI 作成と AI 修正）に適用されます。このデバイスにのみ保存されます。デスクトップ専用。",
+    "すべての AI 機能（AI 作成と AI 修正）に適用されます。このデバイスにのみ保存されます。デスクトップ専用。デスクトップでは API キーをシステムの資格情報ストアに保存し、ブラウザーのローカルストレージには書き込みません。ブラウザーでは今回のセッションのメモリー内にのみ保持します。システムの資格情報ストアを利用できない場合、API キーは今回のセッションでのみ使用され、保存されません。",
+  credentialUnavailable:
+    "システムの資格情報ストアを利用できないか、ロックされています。API キーは今回のセッションでのみ使用され、保存されません。",
+  credentialInvalid:
+    "保存された API キーをシステムの資格情報ストアから読み取れませんでした。キーを再入力して置き換えてください。",
+  credentialSaveFailed:
+    "API キーをシステムの資格情報ストアに保存できませんでした。キーは今回のセッションでのみ使用され、平文では保存されません。",
+  credentialDeleteFailed:
+    "保存された API キーをシステムの資格情報ストアから削除できませんでした。キーが残っている可能性があります。もう一度お試しください。",
+  credentialCleanupFailed:
+    "ローカルストレージから古い API キーの平文コピーを削除できませんでした。プロバイダー設定を再保存するか、ブラウザーのストレージ権限を確認してください。",
 
   aiCreateHeading: "AI 作成",
   fieldScene: "シーン / 用途",

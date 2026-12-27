@@ -161,6 +161,41 @@ describe("translate", () => {
     expect(translate("zh-Hant", "providerStoredNote")).toContain("AI 修改");
   });
 
+  it("defines the v1.5 credential copy and provider note in all four languages", () => {
+    const keys = [
+      "credentialUnavailable",
+      "credentialInvalid",
+      "credentialSaveFailed",
+      "credentialDeleteFailed",
+      "credentialCleanupFailed",
+    ] as const;
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key);
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+      }
+      const note = translate(language, "providerStoredNote");
+      expect(note, `${language}:providerStoredNote`).not.toBe("providerStoredNote");
+      expect(note).not.toContain("{");
+    }
+    expect(translate("en", "providerStoredNote")).toContain("system credential store");
+    expect(translate("en", "providerStoredNote")).toContain("browser local storage");
+    expect(translate("zh-Hans", "providerStoredNote")).toContain("系统凭据存储");
+    expect(translate("zh-Hans", "providerStoredNote")).toContain("浏览器本地存储");
+    expect(translate("zh-Hant", "providerStoredNote")).toContain("系統認證儲存區");
+    expect(translate("zh-Hant", "providerStoredNote")).toContain("瀏覽器本機儲存");
+    expect(translate("ja", "providerStoredNote")).toContain("資格情報ストア");
+    expect(translate("ja", "providerStoredNote")).toContain("ローカルストレージ");
+    expect(translate("en", "credentialUnavailable")).toContain("this session only");
+    expect(translate("zh-Hans", "credentialUnavailable")).toContain("本次会话");
+    expect(translate("zh-Hant", "credentialUnavailable")).toContain("本次工作階段");
+    expect(translate("ja", "credentialUnavailable")).toContain("今回のセッション");
+    expect(translate("en", "credentialCleanupFailed")).toContain("plain-text");
+    expect(translate("zh-Hans", "credentialDeleteFailed")).toContain("重试");
+    expect(translate("ja", "credentialInvalid")).toContain("再入力");
+  });
+
   it("keeps the fixed music terms in English for Chinese", () => {
     expect(translate("zh-Hans", "factsLoop")).toBe("Loop");
     expect(translate("zh-Hant", "factsLoop")).toBe("Loop");

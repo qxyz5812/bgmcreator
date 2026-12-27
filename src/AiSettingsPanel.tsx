@@ -5,11 +5,29 @@ import {
   type AiProviderFormat,
   type AiProviderSettings,
 } from "./ai/provider";
-import { useI18n } from "./i18n";
+import { useI18n, type TranslationKey } from "./i18n";
+
+export type CredentialFailure = {
+  kind: "load" | "save" | "delete";
+  error: string;
+};
+
+/** Pick the localized credential message for the failed operation. */
+export function credentialMessageKey(failure: CredentialFailure): TranslationKey {
+  if (failure.kind === "save") return "credentialSaveFailed";
+  if (failure.kind === "delete") return "credentialDeleteFailed";
+  return failure.error === "E_CREDENTIAL_INVALID"
+    ? "credentialInvalid"
+    : "credentialUnavailable";
+}
 
 type Props = {
   provider: AiProviderSettings;
   onChange: (next: AiProviderSettings) => void;
+  onApiKeyChange: (apiKey: string) => void;
+  onApiKeyBlur: () => void;
+  apiKeyDisabled?: boolean;
+  credentialNotices?: readonly TranslationKey[];
 };
 
 const MODEL_PLACEHOLDERS: Record<AiProviderFormat, string> = {
@@ -18,7 +36,14 @@ const MODEL_PLACEHOLDERS: Record<AiProviderFormat, string> = {
   gemini: "gemini-2.5-flash",
 };
 
-export function AiSettingsPanel({ provider, onChange }: Props) {
+export function AiSettingsPanel({
+  provider,
+  onChange,
+  onApiKeyChange,
+  onApiKeyBlur,
+  apiKeyDisabled = false,
+  credentialNotices = [],
+}: Props) {
   const { t } = useI18n();
   function update<K extends keyof AiProviderSettings>(
     key: K,
@@ -72,11 +97,20 @@ export function AiSettingsPanel({ provider, onChange }: Props) {
             type="password"
             autoComplete="off"
             value={provider.apiKey}
-            onChange={(event) => update("apiKey", event.target.value)}
+            onChange={(event) => onApiKeyChange(event.target.value)}
+            onBlur={onApiKeyBlur}
+            disabled={apiKeyDisabled}
           />
         </label>
       </div>
       <p className="ai-provider-note">{t("providerStoredNote")}</p>
+      <div role="status" aria-live="polite">
+        {credentialNotices.map((key) => (
+          <p key={key} className="ai-provider-note error">
+            {t(key)}
+          </p>
+        ))}
+      </div>
     </section>
   );
 }

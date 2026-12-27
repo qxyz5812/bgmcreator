@@ -195,6 +195,88 @@ export function isTauri(): boolean {
   return "__TAURI_INTERNALS__" in window;
 }
 
+export type ProviderApiKeyLoad = {
+  ok: boolean;
+  api_key: string;
+  error: string;
+};
+
+export type ProviderApiKeyResult = {
+  ok: boolean;
+  error: string;
+};
+
+const CREDENTIAL_ERROR_CODES = new Set<string>([
+  "E_CREDENTIAL_UNAVAILABLE",
+  "E_CREDENTIAL_INVALID",
+  "E_CREDENTIAL_FAILED",
+]);
+
+function credentialError(value: unknown): string {
+  return typeof value === "string" && CREDENTIAL_ERROR_CODES.has(value)
+    ? value
+    : "E_CREDENTIAL_FAILED";
+}
+
+function normalizeCredentialResult(value: unknown): ProviderApiKeyResult {
+  if (
+    !isRecord(value) ||
+    typeof value["ok"] !== "boolean" ||
+    typeof value["error"] !== "string"
+  ) {
+    return { ok: false, error: "E_CREDENTIAL_FAILED" };
+  }
+  if (value["ok"]) {
+    return value["error"] === ""
+      ? { ok: true, error: "" }
+      : { ok: false, error: credentialError(value["error"]) };
+  }
+  return { ok: false, error: credentialError(value["error"]) };
+}
+
+/** Read the provider API key from the OS credential store; failures become error codes. */
+export async function loadProviderApiKey(): Promise<ProviderApiKeyLoad> {
+  try {
+    const result: unknown = await invoke<unknown>("load_provider_api_key");
+    if (
+      !isRecord(result) ||
+      typeof result["ok"] !== "boolean" ||
+      typeof result["api_key"] !== "string" ||
+      typeof result["error"] !== "string"
+    ) {
+      return { ok: false, api_key: "", error: "E_CREDENTIAL_FAILED" };
+    }
+    if (result["ok"]) {
+      return result["error"] === ""
+        ? { ok: true, api_key: result["api_key"], error: "" }
+        : { ok: false, api_key: "", error: credentialError(result["error"]) };
+    }
+    return { ok: false, api_key: "", error: credentialError(result["error"]) };
+  } catch {
+    return { ok: false, api_key: "", error: "E_CREDENTIAL_FAILED" };
+  }
+}
+
+/** Save the provider API key in the OS credential store. */
+export async function saveProviderApiKey(apiKey: string): Promise<ProviderApiKeyResult> {
+  try {
+    const result: unknown = await invoke<unknown>("save_provider_api_key", { apiKey });
+    return normalizeCredentialResult(result);
+  } catch {
+    return { ok: false, error: "E_CREDENTIAL_FAILED" };
+  }
+}
+
+/** Delete the provider API key from the OS credential store. */
+export async function deleteProviderApiKey(): Promise<ProviderApiKeyResult> {
+  try {
+    const result: unknown = await invoke<unknown>("delete_provider_api_key");
+    return normalizeCredentialResult(result);
+  } catch {
+    return { ok: false, error: "E_CREDENTIAL_FAILED" };
+  }
+}
+
 export function validateJson(json: string): Promise<ValidationReport> {
   return invoke<ValidationReport>("validate_project_json", { json });
 }

@@ -30,12 +30,47 @@ export const DEFAULT_PROVIDER: AiProviderSettings = {
   apiKey: "",
 };
 
+export type AiProviderConfig = Pick<AiProviderSettings, "format" | "baseUrl" | "model">;
+
+export type ProviderCredentialStore = {
+  load(): Promise<{ ok: boolean; apiKey: string; error: string }>;
+  save(apiKey: string): Promise<{ ok: boolean; error: string }>;
+  remove(): Promise<{ ok: boolean; error: string }>;
+};
+
+export type ProviderSettingsLoadResult = {
+  settings: AiProviderSettings;
+  persistedKey: string | null;
+  migrated: boolean;
+  sessionOnly: boolean;
+  credentialError: string;
+  cleanupFailed: boolean;
+};
+
+export type ProviderApiKeyCommitResult = {
+  apiKey: string;
+  persistedKey: string | null;
+  error: string;
+};
+
 export const ANTHROPIC_MAX_TOKENS = 8192;
 
 const STORAGE_KEY = "okameinko.ai.provider";
 const LEGACY_STORAGE_KEY = "bgm-tools.ai.provider";
 const REQUEST_TIMEOUT_MS = 300_000;
 const MAX_ERROR_SNIPPET = 300;
+
+const CREDENTIAL_ERROR_CODES = new Set<string>([
+  "E_CREDENTIAL_UNAVAILABLE",
+  "E_CREDENTIAL_INVALID",
+  "E_CREDENTIAL_FAILED",
+]);
+
+function normalizeCredentialError(error: unknown): string {
+  return typeof error === "string" && CREDENTIAL_ERROR_CODES.has(error)
+    ? error
+    : "E_CREDENTIAL_FAILED";
+}
 
 const PROVIDER_LABELS: Record<AiProviderFormat, string> = {
   openai: "Provider",
@@ -121,46 +156,346 @@ function resolveStorage(storage?: Storage): Storage {
   return storage ?? window.localStorage;
 }
 
-/**
- * Read provider settings from one JSON blob. Any failure (no storage, bad JSON,
- * wrong field types) falls back to the default without throwing. Legacy settings
- * without `format` are read as OpenAI-compatible.
- */
-export function loadProviderSettings(storage?: Storage): AiProviderSettings {
+function defaultProviderConfig(): AiProviderConfig {
+  return { format: "openai", baseUrl: defaultBaseUrl("openai"), model: "" };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && !Array.isArray(value);
+}
+
+function parseStoredObject(raw: string | null): Record<string, unknown> | null {
+  if (raw === null) return null;
   try {
-    const store = resolveStorage(storage);
-    const raw = store.getItem(STORAGE_KEY) ?? store.getItem(LEGACY_STORAGE_KEY);
-    if (raw === null) return { ...DEFAULT_PROVIDER };
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed)) return { ...DEFAULT_PROVIDER };
-    const format = isAiProviderFormat(parsed.format) ? parsed.format : "openai";
-    return {
-      format,
-      baseUrl:
-        typeof parsed.baseUrl === "string" ? parsed.baseUrl : defaultBaseUrl(format),
-      model: typeof parsed.model === "string" ? parsed.model : "",
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
-    };
+    return isPlainRecord(parsed) ? parsed : null;
   } catch {
-    return { ...DEFAULT_PROVIDER };
+    return null;
   }
 }
 
-/** Persist settings; a storage failure only loses persistence, never the in-memory value. */
-export function saveProviderSettings(settings: AiProviderSettings, storage?: Storage): void {
+function hasApiKeyField(raw: string | null): boolean {
+  const parsed = parseStoredObject(raw);
+  return parsed !== null && Object.prototype.hasOwnProperty.call(parsed, "apiKey");
+}
+
+function configFromRaws(
+  newRaw: string | null,
+  legacyRaw: string | null,
+): AiProviderConfig {
+  const parsed = parseStoredObject(newRaw !== null ? newRaw : legacyRaw);
+  const format =
+    parsed && isAiProviderFormat(parsed.format) ? parsed.format : "openai";
+  return {
+    format,
+    baseUrl:
+      parsed && typeof parsed.baseUrl === "string"
+        ? parsed.baseUrl
+        : defaultBaseUrl(format),
+    model: parsed && typeof parsed.model === "string" ? parsed.model : "",
+  };
+}
+
+type LocalProviderState = {
+  config: AiProviderConfig;
+  newRaw: string | null;
+  legacyRaw: string | null;
+  legacyApiKey: string;
+};
+
+function readLocalProviderState(storage?: Storage): LocalProviderState {
+  const fallback: LocalProviderState = {
+    config: defaultProviderConfig(),
+    newRaw: null,
+    legacyRaw: null,
+    legacyApiKey: "",
+  };
+  let store: Storage;
+  let newRaw: string | null;
+  let legacyRaw: string | null;
   try {
-    resolveStorage(storage).setItem(
+    store = resolveStorage(storage);
+    newRaw = store.getItem(STORAGE_KEY);
+    legacyRaw = store.getItem(LEGACY_STORAGE_KEY);
+  } catch {
+    return fallback;
+  }
+  const parsed = parseStoredObject(newRaw !== null ? newRaw : legacyRaw);
+  return {
+    config: configFromRaws(newRaw, legacyRaw),
+    newRaw,
+    legacyRaw,
+    legacyApiKey:
+      parsed && typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "",
+  };
+}
+
+/**
+ * Local provider config plus the legacy plaintext API key candidate from the
+ * active storage key (new key first; legacy key only when the new key is absent).
+ */
+export function loadProviderConfig(storage?: Storage): {
+  config: AiProviderConfig;
+  legacyApiKey: string;
+} {
+  const state = readLocalProviderState(storage);
+  return { config: state.config, legacyApiKey: state.legacyApiKey };
+}
+
+/**
+ * Read local provider settings. The API key is never returned here: desktop keeps
+ * it in the credential store and the browser keeps it in memory only.
+ */
+export function loadProviderSettings(storage?: Storage): AiProviderSettings {
+  return { ...loadProviderConfig(storage).config, apiKey: "" };
+}
+
+function stripLegacyApiKey(store: Storage): boolean {
+  let legacyRaw: string | null;
+  try {
+    legacyRaw = store.getItem(LEGACY_STORAGE_KEY);
+  } catch {
+    return false;
+  }
+  const legacy = parseStoredObject(legacyRaw);
+  if (legacy === null || !Object.prototype.hasOwnProperty.call(legacy, "apiKey")) {
+    return true;
+  }
+  const rest = { ...legacy };
+  delete rest.apiKey;
+  try {
+    store.setItem(LEGACY_STORAGE_KEY, JSON.stringify(rest));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Persist local config only; the API key never enters localStorage. */
+export function saveProviderConfig(config: AiProviderConfig, storage?: Storage): void {
+  try {
+    const store = resolveStorage(storage);
+    store.setItem(
       STORAGE_KEY,
       JSON.stringify({
-        format: settings.format,
-        baseUrl: settings.baseUrl,
-        model: settings.model,
-        apiKey: settings.apiKey,
+        format: config.format,
+        baseUrl: config.baseUrl,
+        model: config.model,
       }),
     );
+    // The next config save also retries plaintext cleanup (contract §2.1.1/§2.1.3).
+    stripLegacyApiKey(store);
   } catch {
     // localStorage can be unavailable or full; settings stay in memory.
   }
+}
+
+/** Compatibility wrapper for the local config fields; `apiKey` is ignored. */
+export function saveProviderSettings(settings: AiProviderSettings, storage?: Storage): void {
+  saveProviderConfig(
+    { format: settings.format, baseUrl: settings.baseUrl, model: settings.model },
+    storage,
+  );
+}
+
+/**
+ * Remove legacy plaintext API keys from both provider storage keys. The new key
+ * is only rewritten when it is missing/invalid or itself contains `apiKey`, so a
+ * concurrent config save is never overwritten with a stale snapshot. Returns
+ * false when a localStorage write fails.
+ */
+export function cleanupProviderPlaintext(storage?: Storage): boolean {
+  let store: Storage;
+  let newRaw: string | null;
+  let legacyRaw: string | null;
+  try {
+    store = resolveStorage(storage);
+    newRaw = store.getItem(STORAGE_KEY);
+    legacyRaw = store.getItem(LEGACY_STORAGE_KEY);
+  } catch {
+    return false;
+  }
+  const newObj = parseStoredObject(newRaw);
+  const newHasApiKey =
+    newObj !== null && Object.prototype.hasOwnProperty.call(newObj, "apiKey");
+  const legacyHasApiKey = hasApiKeyField(legacyRaw);
+  if (!newHasApiKey && !legacyHasApiKey) return true;
+  let ok = true;
+  if (newObj === null || newHasApiKey) {
+    const config = configFromRaws(newRaw, legacyRaw);
+    try {
+      store.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          format: config.format,
+          baseUrl: config.baseUrl,
+          model: config.model,
+        }),
+      );
+    } catch {
+      ok = false;
+    }
+  }
+  if (!stripLegacyApiKey(store)) ok = false;
+  return ok;
+}
+
+type CredentialLoad = { ok: boolean; apiKey: string; error: string };
+type CredentialOp = { ok: boolean; error: string };
+
+async function loadCredential(store: ProviderCredentialStore): Promise<CredentialLoad> {
+  try {
+    const result = await store.load();
+    if (!result || typeof result.ok !== "boolean") {
+      return { ok: false, apiKey: "", error: "E_CREDENTIAL_FAILED" };
+    }
+    if (result.ok) {
+      if (typeof result.apiKey !== "string" || typeof result.error !== "string") {
+        return { ok: false, apiKey: "", error: "E_CREDENTIAL_FAILED" };
+      }
+      if (result.error !== "") {
+        return { ok: false, apiKey: "", error: normalizeCredentialError(result.error) };
+      }
+      return { ok: true, apiKey: result.apiKey.trim(), error: "" };
+    }
+    return { ok: false, apiKey: "", error: normalizeCredentialError(result.error) };
+  } catch {
+    return { ok: false, apiKey: "", error: "E_CREDENTIAL_FAILED" };
+  }
+}
+
+async function saveCredential(
+  store: ProviderCredentialStore,
+  apiKey: string,
+): Promise<CredentialOp> {
+  try {
+    const result = await store.save(apiKey);
+    if (!result || typeof result.ok !== "boolean" || typeof result.error !== "string") {
+      return { ok: false, error: "E_CREDENTIAL_FAILED" };
+    }
+    if (result.ok) {
+      return result.error === ""
+        ? { ok: true, error: "" }
+        : { ok: false, error: normalizeCredentialError(result.error) };
+    }
+    return { ok: false, error: normalizeCredentialError(result.error) };
+  } catch {
+    return { ok: false, error: "E_CREDENTIAL_FAILED" };
+  }
+}
+
+async function removeCredential(store: ProviderCredentialStore): Promise<CredentialOp> {
+  try {
+    const result = await store.remove();
+    if (!result || typeof result.ok !== "boolean" || typeof result.error !== "string") {
+      return { ok: false, error: "E_CREDENTIAL_FAILED" };
+    }
+    if (result.ok) {
+      return result.error === ""
+        ? { ok: true, error: "" }
+        : { ok: false, error: normalizeCredentialError(result.error) };
+    }
+    return { ok: false, error: normalizeCredentialError(result.error) };
+  } catch {
+    return { ok: false, error: "E_CREDENTIAL_FAILED" };
+  }
+}
+
+/**
+ * Startup load/migration (contract §2.1.3). Desktop migrates a legacy plaintext
+ * localStorage key first (overwriting any stored credential), then removes all
+ * plaintext copies. The browser never touches the credential store and ignores
+ * legacy plaintext keys. Failures never fall back to plaintext storage.
+ */
+export async function loadProviderSettingsAsync(options: {
+  storage?: Storage;
+  store: ProviderCredentialStore;
+  desktop?: boolean;
+}): Promise<ProviderSettingsLoadResult> {
+  const { storage, store, desktop = true } = options;
+  const state = readLocalProviderState(storage);
+  const config = state.config;
+  if (!desktop) {
+    return {
+      settings: { ...config, apiKey: "" },
+      persistedKey: null,
+      migrated: false,
+      sessionOnly: false,
+      credentialError: "",
+      cleanupFailed: false,
+    };
+  }
+
+  let apiKey = "";
+  let persistedKey: string | null = null;
+  let migrated = false;
+  let sessionOnly = false;
+  let credentialError = "";
+  if (state.legacyApiKey !== "") {
+    const saved = await saveCredential(store, state.legacyApiKey);
+    if (saved.ok) {
+      apiKey = state.legacyApiKey;
+      persistedKey = state.legacyApiKey;
+      migrated = true;
+    } else {
+      apiKey = state.legacyApiKey;
+      sessionOnly = true;
+      credentialError = saved.error;
+    }
+  } else {
+    const loaded = await loadCredential(store);
+    if (loaded.ok) {
+      apiKey = loaded.apiKey;
+      persistedKey = loaded.apiKey;
+    } else {
+      credentialError = loaded.error;
+    }
+  }
+
+  const needsCleanup =
+    hasApiKeyField(state.newRaw) || hasApiKeyField(state.legacyRaw);
+  const cleanupFailed = needsCleanup ? !cleanupProviderPlaintext(storage) : false;
+
+  return {
+    settings: { ...config, apiKey },
+    persistedKey,
+    migrated,
+    sessionOnly,
+    credentialError,
+    cleanupFailed,
+  };
+}
+
+/**
+ * Commit an API key on blur (contract §2.1.4): unchanged values are a no-op,
+ * blank values delete the stored key, and failures keep the trimmed key in
+ * memory for this session without changing the persisted baseline.
+ */
+export async function commitProviderApiKey(
+  input: string,
+  persistedKey: string | null,
+  store: ProviderCredentialStore,
+): Promise<ProviderApiKeyCommitResult> {
+  const next = input.trim();
+  if (persistedKey !== null && next === persistedKey) {
+    return { apiKey: next, persistedKey, error: "" };
+  }
+  if (next === "") {
+    const removed = await removeCredential(store);
+    if (removed.ok) return { apiKey: "", persistedKey: "", error: "" };
+    return { apiKey: "", persistedKey, error: removed.error };
+  }
+  const saved = await saveCredential(store, next);
+  if (saved.ok) return { apiKey: next, persistedKey: next, error: "" };
+  return { apiKey: next, persistedKey, error: saved.error };
+}
+
+/** Apply an async credential load without overwriting a key the user already edited. */
+export function applyHydratedProviderSettings(
+  current: AiProviderSettings,
+  loaded: AiProviderSettings,
+): AiProviderSettings {
+  return current.apiKey === "" ? { ...current, apiKey: loaded.apiKey } : current;
 }
 
 /**

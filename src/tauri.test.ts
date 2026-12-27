@@ -14,8 +14,10 @@ vi.mock("@tauri-apps/api/core", () => core);
 
 import {
   applyProjectPatch,
+  deleteProviderApiKey,
   deleteSoundSource,
   fileName,
+  loadProviderApiKey,
   importSoundSource,
   isSafeExportName,
   listSoundSources,
@@ -24,6 +26,7 @@ import {
   pickExportDirectory,
   previewSoundSource,
   renderProjectTracks,
+  saveProviderApiKey,
   saveProjectFile,
   updateSoundSourceLicense,
   updateSoundSourcePresetTags,
@@ -37,6 +40,116 @@ const PROJECT_FILTER = { name: "Project", extensions: ["json"] };
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe("loadProviderApiKey", () => {
+  it("invokes the load command without parameters and returns the payload", async () => {
+    core.invoke.mockResolvedValue({ ok: true, api_key: "stored-key", error: "" });
+    await expect(loadProviderApiKey()).resolves.toEqual({
+      ok: true,
+      api_key: "stored-key",
+      error: "",
+    });
+    expect(core.invoke).toHaveBeenCalledWith("load_provider_api_key");
+  });
+
+  it("degrades missing fields, malformed responses and rejections to E_CREDENTIAL_FAILED", async () => {
+    const cases: Array<[unknown, object]> = [
+      [null, { ok: false, api_key: "", error: "E_CREDENTIAL_FAILED" }],
+      [{}, { ok: false, api_key: "", error: "E_CREDENTIAL_FAILED" }],
+      [
+        { ok: true, api_key: 123, error: "" },
+        { ok: false, api_key: "", error: "E_CREDENTIAL_FAILED" },
+      ],
+      [
+        { ok: "yes", api_key: "", error: "" },
+        { ok: false, api_key: "", error: "E_CREDENTIAL_FAILED" },
+      ],
+      [
+        { ok: false, api_key: "leaked", error: "E_CREDENTIAL_UNAVAILABLE" },
+        { ok: false, api_key: "", error: "E_CREDENTIAL_UNAVAILABLE" },
+      ],
+    ];
+    for (const [response, expected] of cases) {
+      core.invoke.mockResolvedValue(response);
+      await expect(loadProviderApiKey()).resolves.toEqual(expected);
+    }
+    core.invoke.mockRejectedValue(new Error("denied"));
+    await expect(loadProviderApiKey()).resolves.toEqual({
+      ok: false,
+      api_key: "",
+      error: "E_CREDENTIAL_FAILED",
+    });
+  });
+
+  it("normalizes unknown error codes and clears api_key on failures", async () => {
+    core.invoke.mockResolvedValue({ ok: false, api_key: "leaked", error: "platform error" });
+    await expect(loadProviderApiKey()).resolves.toEqual({
+      ok: false,
+      api_key: "",
+      error: "E_CREDENTIAL_FAILED",
+    });
+    core.invoke.mockResolvedValue({ ok: false, api_key: "", error: "E_CREDENTIAL_INVALID" });
+    await expect(loadProviderApiKey()).resolves.toEqual({
+      ok: false,
+      api_key: "",
+      error: "E_CREDENTIAL_INVALID",
+    });
+  });
+});
+
+describe("saveProviderApiKey", () => {
+  it("invokes the save command with the apiKey parameter", async () => {
+    core.invoke.mockResolvedValue({ ok: true, error: "" });
+    await expect(saveProviderApiKey("  key  ")).resolves.toEqual({ ok: true, error: "" });
+    expect(core.invoke).toHaveBeenCalledWith("save_provider_api_key", { apiKey: "  key  " });
+  });
+
+  it("normalizes failures and rejections without echoing the key", async () => {
+    core.invoke.mockResolvedValue({ ok: false, error: "E_CREDENTIAL_UNAVAILABLE" });
+    await expect(saveProviderApiKey("secret-key")).resolves.toEqual({
+      ok: false,
+      error: "E_CREDENTIAL_UNAVAILABLE",
+    });
+    core.invoke.mockResolvedValue({ ok: false, error: "raw platform secret-key error" });
+    await expect(saveProviderApiKey("secret-key")).resolves.toEqual({
+      ok: false,
+      error: "E_CREDENTIAL_FAILED",
+    });
+    core.invoke.mockResolvedValue({ nope: true });
+    await expect(saveProviderApiKey("secret-key")).resolves.toEqual({
+      ok: false,
+      error: "E_CREDENTIAL_FAILED",
+    });
+    core.invoke.mockRejectedValue(new Error("secret-key rejected"));
+    await expect(saveProviderApiKey("secret-key")).resolves.toEqual({
+      ok: false,
+      error: "E_CREDENTIAL_FAILED",
+    });
+  });
+});
+
+describe("deleteProviderApiKey", () => {
+  it("invokes the delete command without parameters", async () => {
+    core.invoke.mockResolvedValue({ ok: true, error: "" });
+    await expect(deleteProviderApiKey()).resolves.toEqual({ ok: true, error: "" });
+    expect(core.invoke).toHaveBeenCalledWith("delete_provider_api_key");
+  });
+
+  it("normalizes malformed responses and rejections", async () => {
+    for (const response of [null, { ok: 1, error: "" }, { ok: false, error: "bad" }]) {
+      core.invoke.mockResolvedValue(response);
+      await expect(deleteProviderApiKey()).resolves.toEqual({
+        ok: false,
+        error: "E_CREDENTIAL_FAILED",
+      });
+    }
+    core.invoke.mockRejectedValue(new Error("denied"));
+    await expect(deleteProviderApiKey()).resolves.toEqual({
+      ok: false,
+      error: "E_CREDENTIAL_FAILED",
+    });
+  });
 });
 
 describe("fileName", () => {

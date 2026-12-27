@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -13,11 +14,21 @@ import { AiCreatePanel } from "./ai/AiCreatePanel";
 import { AiModifyPanel } from "./ai/AiModifyPanel";
 import type { SelectedNotesContext } from "./ai/selectionContext";
 import {
+  applyHydratedProviderSettings,
+  cleanupProviderPlaintext,
+  commitProviderApiKey,
   loadProviderSettings,
-  saveProviderSettings,
+  loadProviderSettingsAsync,
+  saveProviderConfig,
+  type AiProviderConfig,
   type AiProviderSettings,
+  type ProviderCredentialStore,
 } from "./ai/provider";
-import { AiSettingsPanel } from "./AiSettingsPanel";
+import {
+  AiSettingsPanel,
+  credentialMessageKey,
+  type CredentialFailure,
+} from "./AiSettingsPanel";
 import { exportMidi, exportProject, exportStems } from "./audio/export";
 import { exportFileMime, exportFmodPack } from "./audio/fmodPack";
 import { defaultTrackSettings } from "./audio/schedule";
@@ -46,9 +57,12 @@ import {
   type Track,
 } from "./project";
 import {
+  deleteProviderApiKey,
   isTauri,
+  loadProviderApiKey,
   openProjectFile,
   pickExportDirectory,
+  saveProviderApiKey,
   saveProjectFile,
   validateJson,
   writeExportFiles,
@@ -59,6 +73,19 @@ import {
 
 const demoJson = JSON.stringify(demo, null, 2);
 const textEncoder = new TextEncoder();
+
+const TAURI_CREDENTIAL_STORE: ProviderCredentialStore = {
+  async load() {
+    const result = await loadProviderApiKey();
+    return { ok: result.ok, apiKey: result.api_key, error: result.error };
+  },
+  save: (apiKey) => saveProviderApiKey(apiKey),
+  remove: () => deleteProviderApiKey(),
+};
+
+function providerConfigOf(settings: AiProviderSettings): AiProviderConfig {
+  return { format: settings.format, baseUrl: settings.baseUrl, model: settings.model };
+}
 
 type Tab = "edit" | "ai-create" | "ai-modify" | "sounds" | "versions" | "settings" | "project";
 
@@ -162,6 +189,13 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("edit");
   const [provider, setProvider] = useState<AiProviderSettings>(() => loadProviderSettings());
+  const [credentialsLoading, setCredentialsLoading] = useState(true);
+  const [credentialFailure, setCredentialFailure] = useState<CredentialFailure | null>(null);
+  const [cleanupFailed, setCleanupFailed] = useState(false);
+  const [sessionOnly, setSessionOnly] = useState(false);
+  const persistedKey = useRef<string | null>(null);
+  const credentialQueue = useRef<Promise<void>>(Promise.resolve());
+  const hydrateStarted = useRef(false);
   const [modifyInstruction, setModifyInstruction] = useState("");
   const [selectedNotesContext, setSelectedNotesContext] =
     useState<SelectedNotesContext | null>(null);
@@ -173,6 +207,41 @@ export function App() {
     [jsonText, parsed],
   );
   const desktop = isTauri();
+
+  function enqueueCredential<T>(task: () => Promise<T>): Promise<T> {
+    const run = credentialQueue.current.then(task, task);
+    credentialQueue.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  useEffect(() => {
+    if (hydrateStarted.current) return;
+    hydrateStarted.current = true;
+    void enqueueCredential(async () => {
+      const result = await loadProviderSettingsAsync({
+        store: TAURI_CREDENTIAL_STORE,
+        desktop,
+      });
+      persistedKey.current = result.persistedKey;
+      setProvider((current) =>
+        applyHydratedProviderSettings(current, result.settings),
+      );
+      setSessionOnly(result.sessionOnly);
+      setCleanupFailed(result.cleanupFailed);
+      setCredentialFailure(
+        result.credentialError === ""
+          ? null
+          : { kind: "load", error: result.credentialError },
+      );
+      setCredentialsLoading(false);
+    }).catch(() => {
+      setCredentialFailure({ kind: "load", error: "E_CREDENTIAL_FAILED" });
+      setCredentialsLoading(false);
+    });
+  }, [desktop]);
 
   function chooseTheme(next: Theme) {
     if (!isTheme(next)) return;
@@ -226,7 +295,35 @@ export function App() {
 
   function updateProvider(next: AiProviderSettings) {
     setProvider(next);
-    saveProviderSettings(next);
+    const config = providerConfigOf(next);
+    saveProviderConfig(config);
+    if (cleanupFailed && cleanupProviderPlaintext()) {
+      setCleanupFailed(false);
+    }
+  }
+
+  function updateProviderApiKey(apiKey: string) {
+    setProvider((current) => ({ ...current, apiKey }));
+  }
+
+  async function commitProviderApiKeyInput() {
+    if (!desktop) return;
+    const input = provider.apiKey;
+    const kind = input.trim() === "" ? "delete" : "save";
+    const result = await enqueueCredential(() =>
+      commitProviderApiKey(input, persistedKey.current, TAURI_CREDENTIAL_STORE),
+    );
+    persistedKey.current = result.persistedKey;
+    setProvider((current) =>
+      current.apiKey === input ? { ...current, apiKey: result.apiKey } : current,
+    );
+    if (result.error === "") {
+      setCredentialFailure(null);
+      setSessionOnly(false);
+    } else {
+      setCredentialFailure({ kind, error: result.error });
+      setSessionOnly(kind === "save");
+    }
   }
 
   function loadDemo() {
@@ -622,12 +719,20 @@ export function App() {
     }
   }
 
+  const credentialNotices = useMemo<TranslationKey[]>(() => {
+    const keys: TranslationKey[] = [];
+    if (cleanupFailed) keys.push("credentialCleanupFailed");
+    if (credentialFailure) keys.push(credentialMessageKey(credentialFailure));
+    else if (sessionOnly) keys.push("credentialUnavailable");
+    return keys;
+  }, [cleanupFailed, credentialFailure, sessionOnly]);
   const hasFeedback =
     exportWarnings.length > 0 ||
     manifestFile !== null ||
     creditsFile !== null ||
     stemFiles !== null ||
     fmodFiles !== null ||
+    credentialNotices.length > 0 ||
     !desktop;
   const projectTitle = parsed.project?.title ?? t("projectHeading");
   const languageName =
@@ -812,6 +917,15 @@ export function App() {
         <div className="content">
           {hasFeedback && (
             <div className="feedback">
+              {credentialNotices.length > 0 && (
+                <div role="status" aria-live="polite">
+                  {credentialNotices.map((key) => (
+                    <p key={key} className="error">
+                      {t(key)}
+                    </p>
+                  ))}
+                </div>
+              )}
               {exportWarnings.length > 0 && (
                 <IssueList title={t("warningsHeading")} issues={exportWarnings} />
               )}
@@ -998,7 +1112,14 @@ export function App() {
         aria-labelledby="tab-settings"
         hidden={activeTab !== "settings"}
       >
-        <AiSettingsPanel provider={provider} onChange={updateProvider} />
+        <AiSettingsPanel
+          provider={provider}
+          onChange={updateProvider}
+          onApiKeyChange={updateProviderApiKey}
+          onApiKeyBlur={() => void commitProviderApiKeyInput()}
+          apiKeyDisabled={desktop && credentialsLoading}
+          credentialNotices={credentialNotices}
+        />
       </div>
 
       <div
