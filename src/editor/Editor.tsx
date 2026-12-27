@@ -1,3 +1,4 @@
+import { ask } from "@tauri-apps/plugin-dialog";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 
 import { AudioPlayer } from "../audio/player";
@@ -174,6 +175,9 @@ export function Editor({
   const [loopOn, setLoopOn] = useState(project.loop !== undefined);
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [removeBarConfirming, setRemoveBarConfirming] = useState(false);
+  const [removeBarError, setRemoveBarError] = useState(false);
+  const removeBarConfirmingRef = useRef(false);
   const [playhead, setPlayhead] = useState(0);
   const [audioError, setAudioError] = useState(false);
   const [playError, setPlayError] = useState<{ message: string; issues: ValidationIssue[] } | null>(
@@ -224,6 +228,7 @@ export function Editor({
     setAudioError(false);
     setPlayError(null);
     setPlayWarnings([]);
+    setRemoveBarError(false);
     invalidateProjectRender();
     // Only a fresh load resets; project edits must not touch session state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -361,8 +366,32 @@ export function Editor({
     if (patch) applyPatch(patch);
   }
 
-  function removeLastBar() {
-    const patch = removeBarPatch(project);
+  async function removeLastBar() {
+    if (removeBarConfirmingRef.current) return;
+    removeBarConfirmingRef.current = true;
+    setRemoveBarConfirming(true);
+    setRemoveBarError(false);
+    let confirmed = false;
+    try {
+      const title = t("removeLastBarConfirmTitle");
+      const body = t("removeLastBarConfirmBody");
+      confirmed = isTauri()
+        ? await ask(body, {
+            title,
+            kind: "warning",
+            okLabel: t("removeLastBar"),
+            cancelLabel: t("cancel"),
+          })
+        : window.confirm(`${title}\n\n${body}`);
+    } catch {
+      setRemoveBarError(true);
+      return;
+    } finally {
+      removeBarConfirmingRef.current = false;
+      setRemoveBarConfirming(false);
+    }
+    if (!confirmed) return;
+    const patch = removeBarPatch(projectRef.current);
     if (!patch) return;
     if (applyPatch(patch)) setSelectedNotes([]);
   }
@@ -740,8 +769,9 @@ export function Editor({
               </button>
               <button
                 type="button"
-                onClick={removeLastBar}
-                disabled={!editable || removePatch === null}
+                className="danger-button"
+                onClick={() => void removeLastBar()}
+                disabled={!editable || removePatch === null || removeBarConfirming}
                 title={t("removeLastBarTitle")}
               >
                 {t("removeLastBar")}
@@ -757,6 +787,11 @@ export function Editor({
               </span>
             )}
           </div>
+          {removeBarError && (
+            <p className="error roll-hint" role="alert">
+              {t("removeLastBarConfirmError")}
+            </p>
+          )}
           {editable && <p className="muted roll-help">{t("rollHelp")}</p>}
           {editable && selectedTrack && selectedTrack.notes.length === 0 && (
             <p className="muted roll-hint">{t("emptyTrackHint")}</p>
@@ -774,23 +809,23 @@ export function Editor({
             playheadSeconds={playhead}
             onSeekSeconds={seekToSeconds}
           />
-          {editable && (
-            <Inspector
-              project={project}
-              selections={activeSelections}
-              snap={snapTickSize}
-              onChange={applyPatch}
-              onDelete={deleteSelectedNotes}
-              onModifyWithAi={(track, note) => {
-                const ticks = barTicks(project) ?? project.ppq * 4;
-                const bar = Math.floor(note.start_tick / ticks) + 1;
-                onModifyNoteWithAi(
-                  `Track "${track.name}" (${track.id}), bar ${bar}, note pitch ${note.pitch}: `,
-                );
-              }}
-            />
-          )}
         </section>
+        {editable && (
+          <Inspector
+            project={project}
+            selections={activeSelections}
+            snap={snapTickSize}
+            onChange={applyPatch}
+            onDelete={deleteSelectedNotes}
+            onModifyWithAi={(track, note) => {
+              const ticks = barTicks(project) ?? project.ppq * 4;
+              const bar = Math.floor(note.start_tick / ticks) + 1;
+              onModifyNoteWithAi(
+                `Track "${track.name}" (${track.id}), bar ${bar}, note pitch ${note.pitch}: `,
+              );
+            }}
+          />
+        )}
       </div>
     </section>
   );

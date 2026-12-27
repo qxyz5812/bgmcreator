@@ -1020,6 +1020,9 @@ describe("edit page key, remove-bar, tooltip and triplet snap copy", () => {
     "keyTitle",
     "removeLastBar",
     "removeLastBarTitle",
+    "removeLastBarConfirmTitle",
+    "removeLastBarConfirmBody",
+    "removeLastBarConfirmError",
     "pitchFieldTitle",
     "durationFieldTitle",
     "velocityFieldTitle",
@@ -1046,11 +1049,40 @@ describe("edit page key, remove-bar, tooltip and triplet snap copy", () => {
     for (const language of LANGUAGES) {
       expect(translate(language, "removeLastBarTitle"), `${language}:removeLastBarTitle`)
         .not.toHaveLength(0);
+      expect(
+        translate(language, "removeLastBarConfirmTitle"),
+        `${language}:removeLastBarConfirmTitle`,
+      ).not.toHaveLength(0);
+      expect(
+        translate(language, "removeLastBarConfirmBody"),
+        `${language}:removeLastBarConfirmBody`,
+      ).not.toHaveLength(0);
+      expect(
+        translate(language, "removeLastBarConfirmError"),
+        `${language}:removeLastBarConfirmError`,
+      ).not.toHaveLength(0);
     }
     expect(translate("en", "removeLastBar")).toBe("Remove last bar");
     expect(translate("zh-Hans", "removeLastBar")).toBe("删除末小节");
     expect(translate("zh-Hant", "removeLastBar")).toBe("刪除末小節");
     expect(translate("ja", "removeLastBar")).toBe("最後の小節を削除");
+    expect(translate("en", "removeLastBarConfirmTitle")).toBe("Remove last bar?");
+    expect(translate("zh-Hans", "removeLastBarConfirmTitle")).toBe("删除末小节？");
+    expect(translate("zh-Hant", "removeLastBarConfirmTitle")).toBe("刪除末小節？");
+    expect(translate("ja", "removeLastBarConfirmTitle")).toBe(
+      "最後の小節を削除しますか？",
+    );
+    expect(translate("en", "removeLastBarConfirmBody")).toContain("notes");
+    expect(translate("en", "removeLastBarConfirmBody")).toContain("chords");
+    expect(translate("en", "removeLastBarConfirmBody")).toContain("sections");
+    expect(translate("en", "removeLastBarConfirmBody")).toContain("Undo");
+    expect(translate("zh-Hans", "removeLastBarConfirmBody")).toContain("撤销");
+    expect(translate("zh-Hant", "removeLastBarConfirmBody")).toContain("復原");
+    expect(translate("ja", "removeLastBarConfirmBody")).toContain("元に戻す");
+    expect(translate("en", "removeLastBarConfirmError")).toContain("not removed");
+    expect(translate("zh-Hans", "removeLastBarConfirmError")).toContain("未删除");
+    expect(translate("zh-Hant", "removeLastBarConfirmError")).toContain("未刪除");
+    expect(translate("ja", "removeLastBarConfirmError")).toContain("削除されていません");
 
     expect(translate("en", "pitchFieldTitle")).toContain("0–127");
     expect(translate("zh-Hans", "pitchFieldTitle")).toContain("0–127");

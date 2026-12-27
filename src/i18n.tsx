@@ -346,6 +346,11 @@ const en = {
   removeLastBar: "Remove last bar",
   removeLastBarTitle:
     "Removes the last bar with the notes, chords and sections inside it. Undo restores it.",
+  removeLastBarConfirmTitle: "Remove last bar?",
+  removeLastBarConfirmBody:
+    "This deletes the last bar with the notes, chords and sections inside it. Undo restores it.",
+  removeLastBarConfirmError:
+    "Could not open the confirmation dialog. The last bar was not removed.",
   snapTripletOption: "1/12 (triplet)",
   keyLabel: "Key",
   keyTonicLabel: "Key tonic",
@@ -728,6 +733,10 @@ const zhHans: Dictionary = {
   removeLastBar: "删除末小节",
   removeLastBarTitle:
     "删除最后一个小节，连同其中的音符、和弦与段落内容。可用撤销恢复。",
+  removeLastBarConfirmTitle: "删除末小节？",
+  removeLastBarConfirmBody:
+    "将删除最后一个小节及其中的音符、和弦与段落内容。可使用撤销恢复。",
+  removeLastBarConfirmError: "无法打开确认对话框，未删除末小节。",
   snapTripletOption: "1/12（三连音）",
   keyLabel: "调性",
   keyTonicLabel: "调性主音",
@@ -1103,6 +1112,10 @@ const zhHant: Dictionary = {
   removeLastBar: "刪除末小節",
   removeLastBarTitle:
     "刪除最後一個小節，連同其中的音符、和弦與段落內容。可用復原恢復。",
+  removeLastBarConfirmTitle: "刪除末小節？",
+  removeLastBarConfirmBody:
+    "將刪除最後一個小節及其中的音符、和弦與段落內容。可使用復原恢復。",
+  removeLastBarConfirmError: "無法開啟確認對話框，未刪除末小節。",
   snapTripletOption: "1/12（三連音）",
   keyLabel: "調性",
   keyTonicLabel: "調性主音",
@@ -1479,6 +1492,11 @@ const ja: Dictionary = {
   removeLastBar: "最後の小節を削除",
   removeLastBarTitle:
     "最後の小節を、その中の音符・コード・セクションごと削除します。元に戻すで復元できます。",
+  removeLastBarConfirmTitle: "最後の小節を削除しますか？",
+  removeLastBarConfirmBody:
+    "最後の小節を、その中の音符・コード・セクションごと削除します。元に戻すで復元できます。",
+  removeLastBarConfirmError:
+    "確認ダイアログを開けませんでした。最後の小節は削除されていません。",
   snapTripletOption: "1/12（三連符）",
   keyLabel: "キー",
   keyTonicLabel: "キーの主音",
