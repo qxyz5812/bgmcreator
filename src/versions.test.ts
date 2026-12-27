@@ -6,6 +6,7 @@ import {
   addVersion,
   listVersions,
   removeVersion,
+  renameVersion,
   type ProjectVersion,
 } from "./versions";
 
@@ -139,6 +140,72 @@ describe("addVersion", () => {
         (item: ProjectVersion) => item.id,
       ),
     ).toEqual(["new", "old"]);
+    expect(storage.getItem(LEGACY_VERSIONS_KEY)).toBe(legacy);
+  });
+});
+
+describe("renameVersion", () => {
+  it("renames one entry, trims the title and keeps the other fields and order", () => {
+    const storage = memoryStorage();
+    addVersion(storage, version("a", "2026-12-01T00:00:00.000Z"));
+    addVersion(storage, {
+      ...version("b", "2026-12-02T00:00:00.000Z"),
+      json: '{"id":"b","keep":true}',
+    });
+    const renamed = renameVersion(storage, "a", "  New title  ");
+    expect(renamed.map((item) => item.id)).toEqual(["b", "a"]);
+    expect(renamed[1]).toEqual({
+      ...version("a", "2026-12-01T00:00:00.000Z"),
+      title: "New title",
+    });
+    expect(renamed[0]).toEqual({
+      ...version("b", "2026-12-02T00:00:00.000Z"),
+      json: '{"id":"b","keep":true}',
+    });
+    expect(listVersions(storage)).toEqual(renamed);
+  });
+
+  it("is a no-op for a blank title", () => {
+    const storage = memoryStorage();
+    addVersion(storage, version("a", "2026-12-01T00:00:00.000Z"));
+    expect(renameVersion(storage, "a", "   ").map((item) => item.title)).toEqual(["a"]);
+    expect(renameVersion(storage, "a", "").map((item) => item.title)).toEqual(["a"]);
+    expect(listVersions(storage).map((item) => item.title)).toEqual(["a"]);
+  });
+
+  it("is a no-op for a missing id", () => {
+    const storage = memoryStorage();
+    addVersion(storage, version("a", "2026-12-01T00:00:00.000Z"));
+    expect(renameVersion(storage, "nope", "New").map((item) => item.title)).toEqual(["a"]);
+    expect(listVersions(storage).map((item) => item.title)).toEqual(["a"]);
+  });
+
+  it("returns the updated list when the write fails", () => {
+    const storage = memoryStorage();
+    addVersion(storage, version("a", "2026-12-01T00:00:00.000Z"));
+    storage.setItem = () => {
+      throw new Error("storage full");
+    };
+    expect(renameVersion(storage, "a", "Renamed").map((item) => item.title)).toEqual([
+      "Renamed",
+    ]);
+  });
+
+  it("does not throw when storage is unavailable", () => {
+    expect(renameVersion(thrownStorage, "a", "Renamed")).toEqual([]);
+  });
+
+  it("writes the new key and keeps the legacy key", () => {
+    const legacy = JSON.stringify([version("a", "2026-12-01T00:00:00.000Z")]);
+    const storage = memoryStorage({ [LEGACY_VERSIONS_KEY]: legacy });
+    expect(renameVersion(storage, "a", "Renamed").map((item) => item.title)).toEqual([
+      "Renamed",
+    ]);
+    expect(
+      JSON.parse(storage.getItem(VERSIONS_KEY) ?? "[]").map(
+        (item: ProjectVersion) => item.title,
+      ),
+    ).toEqual(["Renamed"]);
     expect(storage.getItem(LEGACY_VERSIONS_KEY)).toBe(legacy);
   });
 });

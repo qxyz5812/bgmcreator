@@ -1108,3 +1108,28 @@ describe("edit page key, remove-bar, tooltip and triplet snap copy", () => {
     expect(translate("ja", "snapTripletOption")).toBe("1/12（三連符）");
   });
 });
+
+describe("version rename copy", () => {
+  const keys: TranslationKey[] = ["renameVersion", "versionNameLabel"];
+
+  it("defines every version rename key in all four languages", () => {
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key);
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+      }
+    }
+  });
+
+  it("translates the rename button and input label", () => {
+    expect(translate("en", "renameVersion")).toBe("Rename");
+    expect(translate("zh-Hans", "renameVersion")).toBe("重命名");
+    expect(translate("zh-Hant", "renameVersion")).toBe("重新命名");
+    expect(translate("ja", "renameVersion")).toBe("名前を変更");
+    expect(translate("en", "versionNameLabel")).toBe("Version name");
+    expect(translate("zh-Hans", "versionNameLabel")).toBe("版本名称");
+    expect(translate("zh-Hant", "versionNameLabel")).toBe("版本名稱");
+    expect(translate("ja", "versionNameLabel")).toBe("バージョン名");
+  });
+});

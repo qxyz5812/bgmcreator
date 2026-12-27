@@ -322,6 +322,8 @@ const en = {
   noSavedVersions: "No saved versions.",
   restore: "Restore",
   delete: "Delete",
+  renameVersion: "Rename",
+  versionNameLabel: "Version name",
 
   playbackHeading: "Playback",
   play: "Play",
@@ -711,6 +713,8 @@ const zhHans: Dictionary = {
   noSavedVersions: "没有已保存的版本。",
   restore: "恢复",
   delete: "删除",
+  renameVersion: "重命名",
+  versionNameLabel: "版本名称",
 
   playbackHeading: "播放",
   play: "播放",
@@ -1090,6 +1094,8 @@ const zhHant: Dictionary = {
   noSavedVersions: "沒有已儲存的版本。",
   restore: "還原",
   delete: "刪除",
+  renameVersion: "重新命名",
+  versionNameLabel: "版本名稱",
 
   playbackHeading: "播放",
   play: "播放",
@@ -1469,6 +1475,8 @@ const ja: Dictionary = {
   noSavedVersions: "保存されたバージョンはありません。",
   restore: "復元",
   delete: "削除",
+  renameVersion: "名前を変更",
+  versionNameLabel: "バージョン名",
 
   playbackHeading: "再生",
   play: "再生",

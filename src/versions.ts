@@ -70,6 +70,29 @@ export function addVersion(
   return next;
 }
 
+/**
+ * Rename one version; a blank title or missing id is a no-op and a failed write
+ * does not throw. Other fields and the list order are kept.
+ */
+export function renameVersion(
+  storage: Storage | undefined,
+  id: string,
+  title: string,
+): ProjectVersion[] {
+  const trimmed = title.trim();
+  const current = listVersions(storage);
+  if (trimmed === "" || !current.some((item) => item.id === id)) return current;
+  const next = current.map((item) =>
+    item.id === id ? { ...item, title: trimmed } : item,
+  );
+  try {
+    (storage ?? window.localStorage).setItem(VERSIONS_KEY, JSON.stringify(next));
+  } catch {
+    // Best effort: the UI list already reflects the rename.
+  }
+  return next;
+}
+
 /** Remove one version; a missing id is a no-op and a failed write does not throw. */
 export function removeVersion(
   storage: Storage | undefined,
