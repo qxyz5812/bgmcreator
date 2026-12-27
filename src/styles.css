@@ -1317,6 +1317,39 @@ button.transport-primary:disabled:hover {
   white-space: nowrap;
 }
 
+.ai-form > .ai-tempo-field {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ai-tempo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ai-tempo-row input[type="number"] {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.ai-tempo-row .ai-tempo-loop {
+  flex: 0 0 auto;
+  align-self: center;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .ai-form .ai-wide,
 .ai-form > .ai-actions,
 .ai-form > .status,

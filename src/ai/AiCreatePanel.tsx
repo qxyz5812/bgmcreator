@@ -366,26 +366,31 @@ export function AiCreatePanel({
             </label>
           </div>
         </div>
-        <label>
-          {t("fieldTempo")}
-          <input
-            type="number"
-            min={20}
-            max={400}
-            value={Number.isNaN(brief.tempo) ? "" : brief.tempo}
-            onChange={(event) =>
-              updateTempo(event.target.value === "" ? Number.NaN : Number(event.target.value))
-            }
-          />
-        </label>
-        <label className="ai-checkbox">
-          <input
-            type="checkbox"
-            checked={brief.loop}
-            onChange={(event) => update("loop", event.target.checked)}
-          />
-          {t("fieldLoop")}
-        </label>
+        <div className="ai-tempo-field">
+          <label htmlFor="ai-tempo-input" className="ai-duration-label">
+            {t("fieldTempo")}
+          </label>
+          <div className="ai-tempo-row">
+            <input
+              id="ai-tempo-input"
+              type="number"
+              min={20}
+              max={400}
+              value={Number.isNaN(brief.tempo) ? "" : brief.tempo}
+              onChange={(event) =>
+                updateTempo(event.target.value === "" ? Number.NaN : Number(event.target.value))
+              }
+            />
+            <label className="ai-checkbox ai-tempo-loop">
+              <input
+                type="checkbox"
+                checked={brief.loop}
+                onChange={(event) => update("loop", event.target.checked)}
+              />
+              {t("fieldLoop")}
+            </label>
+          </div>
+        </div>
         <label className="ai-wide">
           {t("fieldDescription")}
           <textarea
