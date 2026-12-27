@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import demo from "../crates/music-core/tests/fixtures/demo.json";
-import { parseProject, applyProjectToJson, FALLBACK_SOURCE_ID, fallbackPresetForRole, type ProjectPatch } from "./project";
+import { parseProject, applyProjectToJson, FALLBACK_SOURCE_ID, fallbackPresetForRole, KEY_TONICS, tonicDelta, type ProjectPatch } from "./project";
 
 describe("parseProject", () => {
   it("parses the demo project", () => {
@@ -410,5 +410,234 @@ describe("fallback source patch", () => {
         sourceId: "sf2_x",
       }),
     ).toBeNull();
+  });
+});
+
+describe("set_key transposition", () => {
+  function keyProject(): Record<string, any> {
+    return {
+      schema_version: "1.0",
+      id: "prj_key",
+      title: "Key",
+      ppq: 480,
+      tempo: 120,
+      time_signature: { numerator: 4, denominator: 4 },
+      key: { tonic: "C", mode: "major" },
+      length_ticks: 1920,
+      metadata: { version: "1", source: { kind: "human" } },
+      custom_top: { keep: true },
+      tracks: [
+        {
+          id: "t_lead",
+          name: "Lead",
+          role: "melody",
+          instrument_ref: { source_id: "synth_8bit", preset: "square_lead" },
+          range: { min_pitch: 60, max_pitch: 84, x_range: "keep" },
+          mixer: { gain_db: -2 },
+          custom_track: 7,
+          notes: [
+            {
+              id: "n_1",
+              pitch: 60,
+              start_tick: 0,
+              duration_ticks: 480,
+              velocity: 90,
+              slide: { to_pitch: 64, duration_ticks: 120, x_slide: true },
+              custom_note: "keep",
+            },
+            { pitch: 72, start_tick: 480, duration_ticks: 480, velocity: 80 },
+          ],
+        },
+        {
+          id: "t_perc",
+          name: "Perc",
+          role: "percussion",
+          instrument_ref: { source_id: "synth_8bit", preset: "noise_perc" },
+          range: { min_pitch: 0, max_pitch: 127 },
+          notes: [
+            { pitch: 127, start_tick: 0, duration_ticks: 120, velocity: 100 },
+            { pitch: 0, start_tick: 120, duration_ticks: 120, velocity: 100 },
+          ],
+        },
+      ],
+    };
+  }
+
+  function setKey(text: string, tonic: string, mode = "major"): string | null {
+    return applyProjectToJson(text, { kind: "set_key", key: { tonic, mode } });
+  }
+
+  it("transposes pitched tracks, slides and ranges but leaves percussion alone", () => {
+    const text = JSON.stringify(keyProject(), null, 2);
+    const output = setKey(text, "G"); // C -> G is -5
+    expect(output).not.toBeNull();
+    const after = JSON.parse(output!);
+    expect(after.key).toEqual({ tonic: "G", mode: "major" });
+    expect(after.tracks[0].range).toEqual({ min_pitch: 55, max_pitch: 79, x_range: "keep" });
+    expect(after.tracks[0].notes[0]).toEqual({
+      id: "n_1",
+      pitch: 55,
+      start_tick: 0,
+      duration_ticks: 480,
+      velocity: 90,
+      slide: { to_pitch: 59, duration_ticks: 120, x_slide: true },
+      custom_note: "keep",
+    });
+    expect(after.tracks[0].notes[1].pitch).toBe(67);
+    expect(after.tracks[0].mixer).toEqual({ gain_db: -2 });
+    expect(after.tracks[0].custom_track).toBe(7);
+    expect(after.tracks[1]).toEqual(keyProject().tracks[1]);
+    expect(after.custom_top).toEqual({ keep: true });
+  });
+
+  it("uses the nearest interval in -5..+6", () => {
+    const text = JSON.stringify(keyProject(), null, 2);
+    const pitchFor = (tonic: string) =>
+      JSON.parse(setKey(text, tonic)!).tracks[0].notes[1].pitch as number;
+    expect(pitchFor("G")).toBe(67); // -5
+    expect(pitchFor("F")).toBe(77); // +5
+    expect(pitchFor("B")).toBe(71); // -1
+    expect(pitchFor("F#")).toBe(78); // +6
+  });
+
+  it("only changes the key label for mode-only, enharmonic and same-key patches", () => {
+    const text = JSON.stringify(keyProject(), null, 2);
+    const modeOnly = JSON.parse(setKey(text, "C", "minor")!);
+    expect(modeOnly.key).toEqual({ tonic: "C", mode: "minor" });
+    expect(modeOnly.tracks).toEqual(keyProject().tracks);
+
+    const sharp = keyProject();
+    sharp.key = { tonic: "C#", mode: "major" };
+    const flat = JSON.parse(setKey(JSON.stringify(sharp, null, 2), "Db")!);
+    expect(flat.key).toEqual({ tonic: "Db", mode: "major" });
+    expect(flat.tracks).toEqual(sharp.tracks);
+
+    expect(setKey(text, "C")).toBe(text);
+  });
+
+  it("rejects a transpose that would push pitches, slides or ranges out of 0..127", () => {
+    const mutated = (change: (raw: Record<string, any>) => void) => {
+      const raw = keyProject();
+      change(raw);
+      return JSON.stringify(raw, null, 2);
+    };
+    // C -> G is -5; C -> F# is +6.
+    const lowPitch = mutated((raw) => {
+      raw.tracks[0].notes[1].pitch = 4;
+    });
+    expect(setKey(lowPitch, "G")).toBeNull();
+    expect(setKey(lowPitch, "G", "minor")).toBeNull();
+    expect(JSON.parse(lowPitch).key).toEqual({ tonic: "C", mode: "major" });
+
+    const highPitch = mutated((raw) => {
+      raw.tracks[0].notes[1].pitch = 122;
+    });
+    expect(setKey(highPitch, "F#")).toBeNull();
+
+    const lowSlide = mutated((raw) => {
+      raw.tracks[0].notes[0].slide.to_pitch = 3;
+    });
+    expect(setKey(lowSlide, "G")).toBeNull();
+
+    const highRange = mutated((raw) => {
+      raw.tracks[0].range.max_pitch = 123;
+    });
+    expect(setKey(highRange, "F#")).toBeNull();
+
+    const lowRange = mutated((raw) => {
+      raw.tracks[0].range.min_pitch = 4;
+    });
+    expect(setKey(lowRange, "G")).toBeNull();
+
+    const fractional = mutated((raw) => {
+      raw.tracks[0].notes[1].pitch = 60.5;
+    });
+    expect(setKey(fractional, "G")).toBeNull();
+
+    const malformedNotes = mutated((raw) => {
+      raw.tracks[0].notes = "bad";
+    });
+    expect(setKey(malformedNotes, "G")).toBeNull();
+
+    // Original values outside 0..127 are rejected even when the shift brings them back.
+    const rawHighPitch = mutated((raw) => {
+      raw.tracks[0].notes[1].pitch = 128;
+    });
+    expect(setKey(rawHighPitch, "B")).toBeNull(); // C -> B is -1
+    const rawLowPitch = mutated((raw) => {
+      raw.tracks[0].notes[1].pitch = -2;
+    });
+    expect(setKey(rawLowPitch, "F#")).toBeNull(); // +6 would bring it to 4
+    const rawHighSlide = mutated((raw) => {
+      raw.tracks[0].notes[0].slide.to_pitch = 128;
+    });
+    expect(setKey(rawHighSlide, "B")).toBeNull();
+    const rawHighRange = mutated((raw) => {
+      raw.tracks[0].range.max_pitch = 128;
+    });
+    expect(setKey(rawHighRange, "B")).toBeNull();
+    const rawLowRange = mutated((raw) => {
+      raw.tracks[0].range.min_pitch = -1;
+    });
+    expect(setKey(rawLowRange, "F#")).toBeNull();
+    expect(JSON.parse(rawHighPitch).key).toEqual({ tonic: "C", mode: "major" });
+
+    // Percussion is neither checked nor transposed, even at the MIDI bounds.
+    const output = setKey(JSON.stringify(keyProject(), null, 2), "F#");
+    expect(JSON.parse(output!).tracks[1]).toEqual(keyProject().tracks[1]);
+  });
+
+  it("maps all 17 KEY_TONICS spellings and their enharmonic equivalents", () => {
+    const fromC: Record<string, number> = {
+      C: 0,
+      "C#": 1,
+      Db: 1,
+      D: 2,
+      "D#": 3,
+      Eb: 3,
+      E: 4,
+      F: 5,
+      "F#": 6,
+      Gb: 6,
+      G: -5,
+      "G#": -4,
+      Ab: -4,
+      A: -3,
+      "A#": -2,
+      Bb: -2,
+      B: -1,
+    };
+    expect([...KEY_TONICS].sort()).toEqual(Object.keys(fromC).sort());
+    for (const tonic of KEY_TONICS) {
+      expect(tonicDelta("C", tonic), tonic).toBe(fromC[tonic]);
+      expect(tonicDelta(tonic, tonic), tonic).toBe(0);
+    }
+    for (const [sharp, flat] of [
+      ["C#", "Db"],
+      ["D#", "Eb"],
+      ["F#", "Gb"],
+      ["G#", "Ab"],
+      ["A#", "Bb"],
+    ] as const) {
+      expect(tonicDelta(sharp, flat), sharp).toBe(0);
+      expect(tonicDelta(flat, sharp), flat).toBe(0);
+    }
+    expect(tonicDelta("H", "C")).toBeNull();
+    expect(tonicDelta("C", "H")).toBeNull();
+  });
+
+  it("only updates the key label when the old tonic is invalid or missing", () => {
+    const raw = keyProject();
+    raw.key = { tonic: "H", mode: "major" };
+    const invalidOld = JSON.stringify(raw, null, 2);
+    const after = JSON.parse(setKey(invalidOld, "G")!);
+    expect(after.key).toEqual({ tonic: "G", mode: "major" });
+    expect(after.tracks).toEqual(raw.tracks);
+
+    const missing = keyProject();
+    missing.key = { mode: "major" };
+    const missingAfter = JSON.parse(setKey(JSON.stringify(missing, null, 2), "G")!);
+    expect(missingAfter.key).toEqual({ tonic: "G", mode: "major" });
+    expect(missingAfter.tracks).toEqual(missing.tracks);
   });
 });

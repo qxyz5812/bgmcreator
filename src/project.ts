@@ -653,6 +653,86 @@ function addBarToJson(value: Record<string, unknown>, patch: AddBarPatch): strin
   return JSON.stringify(value, null, 2);
 }
 
+const TONIC_PITCH_CLASSES: Record<string, number> = {
+  C: 0,
+  "C#": 1,
+  Db: 1,
+  D: 2,
+  "D#": 3,
+  Eb: 3,
+  E: 4,
+  F: 5,
+  "F#": 6,
+  Gb: 6,
+  G: 7,
+  "G#": 8,
+  Ab: 8,
+  A: 9,
+  "A#": 10,
+  Bb: 10,
+  B: 11,
+};
+
+/** Nearest semitone shift between two legal tonics, in -5..+6. */
+export function tonicDelta(from: string, to: string): number | null {
+  const fromPc = TONIC_PITCH_CLASSES[from];
+  const toPc = TONIC_PITCH_CLASSES[to];
+  if (fromPc === undefined || toPc === undefined) return null;
+  const diff = (toPc - fromPc + 12) % 12;
+  return diff > 6 ? diff - 12 : diff;
+}
+
+/** Shift every note, slide target and track range on pitched tracks by `delta`. */
+function transposePitchedTracks(value: Record<string, unknown>, delta: number): boolean {
+  const tracks = value["tracks"];
+  if (!Array.isArray(tracks)) return false;
+  for (const rawTrack of tracks) {
+    if (!isRecord(rawTrack)) return false;
+    if (rawTrack["role"] === "percussion") continue;
+    const notes = rawTrack["notes"];
+    if (!Array.isArray(notes)) return false;
+    for (const rawNote of notes) {
+      if (!isRecord(rawNote)) return false;
+      const pitch = integerField(rawNote, "pitch");
+      if (pitch === null || pitch < 0 || pitch > 127) return false;
+      const nextPitch = pitch + delta;
+      if (nextPitch < 0 || nextPitch > 127) return false;
+      rawNote["pitch"] = nextPitch;
+      const slide = rawNote["slide"];
+      if (slide !== undefined) {
+        if (!isRecord(slide)) return false;
+        const toPitch = integerField(slide, "to_pitch");
+        if (toPitch === null || toPitch < 0 || toPitch > 127) return false;
+        const nextToPitch = toPitch + delta;
+        if (nextToPitch < 0 || nextToPitch > 127) return false;
+        slide["to_pitch"] = nextToPitch;
+      }
+    }
+    const range = rawTrack["range"];
+    if (range !== undefined) {
+      if (!isRecord(range)) return false;
+      const min = integerField(range, "min_pitch");
+      const max = integerField(range, "max_pitch");
+      if (
+        min === null ||
+        max === null ||
+        min < 0 ||
+        min > 127 ||
+        max < 0 ||
+        max > 127
+      ) {
+        return false;
+      }
+      const nextMin = min + delta;
+      const nextMax = max + delta;
+      if (nextMin < 0 || nextMin > 127 || nextMax < 0 || nextMax > 127) return false;
+      range["min_pitch"] = nextMin;
+      range["max_pitch"] = nextMax;
+    }
+  }
+  return true;
+}
+
 function setKeyInJson(
   text: string,
   value: Record<string, unknown>,
@@ -673,6 +753,12 @@ function setKeyInJson(
   const rawKey = value["key"];
   if (!isRecord(rawKey)) return null;
   if (rawKey["tonic"] === tonic && rawKey["mode"] === mode) return text;
+  const oldTonic = rawKey["tonic"];
+  const delta =
+    typeof oldTonic === "string" && (KEY_TONICS as readonly string[]).includes(oldTonic)
+      ? tonicDelta(oldTonic, tonic)
+      : null;
+  if (delta !== null && delta !== 0 && !transposePitchedTracks(value, delta)) return null;
   rawKey["tonic"] = tonic;
   rawKey["mode"] = mode;
   return JSON.stringify(value, null, 2);

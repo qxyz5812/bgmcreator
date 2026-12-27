@@ -652,21 +652,28 @@ describe("applyProjectToJson track/instrument/bar patches", () => {
 
 describe("applyProjectToJson set_key", () => {
   const rawText = JSON.stringify(demo, null, 2);
+  const pitches = (track: { notes: Array<{ pitch: number }> }) =>
+    track.notes.map((note) => note.pitch);
 
-  it("changes only key tonic/mode and keeps schema-valid project shape", () => {
+  it("transposes pitched tracks (C -> Bb = -2) and keeps schema-valid shape", () => {
     const patch = setKeyPatch(project, { tonic: "Bb", mode: "dorian" })!;
     const output = applyProjectToJson(rawText, patch);
     expect(output).not.toBeNull();
     const after = JSON.parse(output!);
     expect(after.key).toEqual({ tonic: "Bb", mode: "dorian" });
-    expect(after.tracks).toEqual(demo.tracks);
+    expect(after.tracks[0].range).toEqual({ min_pitch: 58, max_pitch: 82 });
+    expect(pitches(after.tracks[0])).toEqual([70, 72, 74, 70, 67]);
+    expect(after.tracks[0].notes[0]).toEqual({ ...demo.tracks[0].notes[0], pitch: 70 });
+    expect(pitches(after.tracks[1])).toEqual([58, 55, 51, 53]);
+    expect(after.tracks[2].range).toEqual({ min_pitch: 26, max_pitch: 46 });
+    expect(pitches(after.tracks[2])).toEqual([34, 34, 31, 27, 29]);
     expect(after.metadata).toEqual(demo.metadata);
     expect(after.length_ticks).toBe(LENGTH);
     expect(output).toBe(JSON.stringify(after, null, 2));
     expectSchemaValid(after);
   });
 
-  it("merges into the raw key object and keeps unknown key/top fields", () => {
+  it("merges into the raw key object, transposes (C -> F# = +6) and keeps unknown fields", () => {
     const raw = JSON.parse(rawText);
     raw.key = { tonic: "C", mode: "major", x_key: "keep" };
     raw.x_top = { keep: true };
@@ -678,6 +685,17 @@ describe("applyProjectToJson set_key", () => {
     const after = JSON.parse(output);
     expect(after.key).toEqual({ tonic: "F#", mode: "lydian", x_key: "keep" });
     expect(after.x_top).toEqual({ keep: true });
+    expect(after.tracks[0].range).toEqual({ min_pitch: 66, max_pitch: 90 });
+    expect(pitches(after.tracks[0])).toEqual([78, 80, 82, 78, 75]);
+    expect(pitches(after.tracks[1])).toEqual([66, 63, 59, 61]);
+    expect(after.tracks[2].range).toEqual({ min_pitch: 34, max_pitch: 54 });
+    expect(pitches(after.tracks[2])).toEqual([42, 42, 39, 35, 37]);
+  });
+
+  it("changes only the mode label without moving notes", () => {
+    const patch = setKeyPatch(project, { tonic: "C", mode: "minor" })!;
+    const after = JSON.parse(applyProjectToJson(rawText, patch)!);
+    expect(after.key).toEqual({ tonic: "C", mode: "minor" });
     expect(after.tracks).toEqual(demo.tracks);
   });
 

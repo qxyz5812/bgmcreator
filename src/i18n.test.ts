@@ -1075,11 +1075,16 @@ describe("edit page key, remove-bar, tooltip and triplet snap copy", () => {
   });
 
   it("explains key editing, remove-last-bar and the field tooltips", () => {
-    expect(translate("en", "keyTitle")).toContain("key metadata");
-    expect(translate("en", "keyTitle")).toContain("keep their pitches");
-    expect(translate("zh-Hans", "keyTitle")).toBe("只修改调性元数据，不改变音符音高。");
-    expect(translate("zh-Hant", "keyTitle")).toBe("只修改調性中繼資料，不改變音符音高。");
-    expect(translate("ja", "keyTitle")).toContain("音高");
+    expect(translate("en", "keyTitle")).toContain("transposes pitched tracks");
+    expect(translate("en", "keyTitle")).toContain("mode only updates");
+    expect(translate("zh-Hans", "keyTitle")).toBe(
+      "修改主音会把有音高的轨道整体移调到新调（含滑音；打击乐轨不移调），修改调式只改调性标记。",
+    );
+    expect(translate("zh-Hant", "keyTitle")).toBe(
+      "修改主音會將有音高的軌道整體移調到新調（含滑音；打擊樂軌不移調），修改調式只改調性標記。",
+    );
+    expect(translate("ja", "keyTitle")).toContain("移調");
+    expect(translate("ja", "keyTitle")).toContain("打楽器");
 
     for (const language of LANGUAGES) {
       expect(translate(language, "removeLastBarTitle"), `${language}:removeLastBarTitle`)
