@@ -41,6 +41,7 @@ export type SfxErrorCode =
   | "E_SFX_INVARIANT"
   | "E_SFX_RENDER_UNAVAILABLE"
   | "E_SFX_RENDER_FAILED"
+  | "E_SFX_PREVIEW_UNAVAILABLE"
   | "E_SFX_EXPORT_FAILED";
 
 const SAMPLE_RATE = 44100;
@@ -427,5 +428,51 @@ export function encodeSfxWav(render: SfxRender): SfxWavExport {
     return { wav: encodeWav(render.buffer), mime_type: "audio/wav" };
   } catch {
     throw new SfxError("E_SFX_EXPORT_FAILED", "WAV encoding failed.");
+  }
+}
+
+let previewContext: AudioContext | null = null;
+let previewSource: AudioBufferSourceNode | null = null;
+let previewRequest = 0;
+
+function stopCurrentPreview(): void {
+  const source = previewSource;
+  previewSource = null;
+  if (!source) return;
+  try {
+    source.stop();
+  } catch {
+    // The source may have ended between the user's click and stop().
+  }
+}
+
+export function stopSfxPreview(): void {
+  previewRequest += 1;
+  stopCurrentPreview();
+}
+
+export async function playSfxPreview(render: SfxRender): Promise<boolean> {
+  const request = ++previewRequest;
+  stopCurrentPreview();
+  try {
+    if (typeof AudioContext === "undefined") throw new Error("AudioContext is unavailable.");
+    if (!previewContext || previewContext.state === "closed") previewContext = new AudioContext();
+    if (previewContext.state !== "running") await previewContext.resume();
+    if (request !== previewRequest) return false;
+
+    const source = previewContext.createBufferSource();
+    source.buffer = render.buffer;
+    source.loop = false;
+    source.connect(previewContext.destination);
+    source.onended = () => {
+      if (previewSource === source) previewSource = null;
+    };
+    previewSource = source;
+    source.start();
+    return true;
+  } catch {
+    if (request !== previewRequest) return false;
+    stopCurrentPreview();
+    throw new SfxError("E_SFX_PREVIEW_UNAVAILABLE", "Audio preview is unavailable.");
   }
 }

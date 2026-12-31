@@ -12,6 +12,8 @@ import {
 import demo from "../crates/music-core/tests/fixtures/demo.json";
 import { AiCreatePanel } from "./ai/AiCreatePanel";
 import { AiModifyPanel } from "./ai/AiModifyPanel";
+import { SfxPanel } from "./SfxPanel";
+import { showProjectChrome } from "./sfxUi";
 import type { SelectedNotesContext } from "./ai/selectionContext";
 import {
   applyHydratedProviderSettings,
@@ -87,11 +89,12 @@ function providerConfigOf(settings: AiProviderSettings): AiProviderConfig {
   return { format: settings.format, baseUrl: settings.baseUrl, model: settings.model };
 }
 
-type Tab = "edit" | "ai-create" | "ai-modify" | "sounds" | "versions" | "settings" | "project";
+type Tab = "edit" | "ai-create" | "sfx" | "ai-modify" | "sounds" | "versions" | "settings" | "project";
 
 const TABS: Array<{ id: Tab; label: TranslationKey }> = [
   { id: "edit", label: "tabEdit" },
   { id: "ai-create", label: "tabAiCreate" },
+  { id: "sfx", label: "tabSfx" },
   { id: "ai-modify", label: "tabAiModify" },
   { id: "sounds", label: "tabSounds" },
   { id: "versions", label: "tabVersions" },
@@ -119,6 +122,11 @@ const TAB_ICONS: Record<Tab, ReactNode> = {
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
       <path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z" />
+    </svg>
+  ),
+  sfx: (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 13h3l2-7 4 12 2-7h5" />
     </svg>
   ),
   "ai-modify": (
@@ -836,6 +844,7 @@ export function App() {
       </aside>
 
       <div className="workspace">
+        {showProjectChrome(activeTab) && (
         <header className="workspace-header">
           <div className="project-bar">
             <h2 className="project-title">{projectTitle}</h2>
@@ -913,9 +922,10 @@ export function App() {
             />
           </div>
         </header>
+        )}
 
         <div className="content">
-          {hasFeedback && (
+          {hasFeedback && showProjectChrome(activeTab) && (
             <div className="feedback">
               {credentialNotices.length > 0 && (
                 <div role="status" aria-live="polite">
@@ -1051,6 +1061,21 @@ export function App() {
           onLoad={loadAiProject}
           disabled={exporting || busy}
           active={activeTab === "ai-create"}
+        />
+      </div>
+
+      <div
+        className="tab-panel"
+        role="tabpanel"
+        id="panel-sfx"
+        aria-labelledby="tab-sfx"
+        hidden={activeTab !== "sfx"}
+      >
+        <SfxPanel
+          provider={provider}
+          onOpenSettings={() => setActiveTab("settings")}
+          disabled={exporting || busy}
+          active={activeTab === "sfx"}
         />
       </div>
 

@@ -1,7 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const dialog = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }));
-const fs = vi.hoisted(() => ({ writeFile: vi.fn() }));
+const fs = vi.hoisted(() => ({
+  writeFile: vi.fn(),
+  open: vi.fn(),
+  lstat: vi.fn(),
+  exists: vi.fn(),
+  remove: vi.fn(),
+}));
 const pathApi = vi.hoisted(() => ({
   join: vi.fn(async (...parts: string[]) => parts.join("/")),
 }));
@@ -28,6 +34,7 @@ import {
   renderProjectTracks,
   saveProviderApiKey,
   saveProjectFile,
+  saveSfxWav,
   updateSoundSourceLicense,
   updateSoundSourcePresetTags,
   updateSoundSourceTags,
@@ -41,6 +48,8 @@ const PROJECT_FILTER = { name: "Project", extensions: ["json"] };
 beforeEach(() => {
   vi.clearAllMocks();
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("loadProviderApiKey", () => {
   it("invokes the load command without parameters and returns the payload", async () => {
@@ -1227,6 +1236,231 @@ describe("pickExportDirectory", () => {
     dialog.open.mockResolvedValue(null);
 
     await expect(pickExportDirectory()).resolves.toBeNull();
+  });
+});
+
+describe("saveSfxWav", () => {
+  const wav = new Uint8Array([82, 73, 70, 70]);
+  const target = "/picked/ui-sfx.wav";
+
+  function enableTauri() {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  }
+
+  function preflightMissing() {
+    fs.lstat.mockRejectedValue(new Error("not found"));
+    fs.exists.mockResolvedValue(false);
+  }
+
+  function saveSfx(wavBytes: Uint8Array) {
+    return saveSfxWav(wavBytes, "Localized WAV");
+  }
+
+  it("disables browser save without opening a dialog or using writeFile", async () => {
+    vi.stubGlobal("window", {});
+    await expect(saveSfx(wav)).resolves.toEqual({
+      status: "error",
+      code: "E_SFX_EXPORT_UNAVAILABLE",
+    });
+    expect(dialog.save).not.toHaveBeenCalled();
+    expect(fs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("returns canceled without touching a file and rejects missing or non-WAV extensions", async () => {
+    enableTauri();
+    dialog.save
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("/picked/effect.mp3")
+      .mockResolvedValueOnce("/picked/no-extension");
+    await expect(saveSfx(wav)).resolves.toEqual({ status: "cancelled" });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(saveSfx(wav)).resolves.toEqual({
+        status: "error",
+        code: "E_SFX_EXPORT_EXTENSION",
+      });
+    }
+    expect(fs.lstat).not.toHaveBeenCalled();
+    expect(fs.open).not.toHaveBeenCalled();
+    expect(fs.writeFile).not.toHaveBeenCalled();
+    expect(fs.remove).not.toHaveBeenCalled();
+  });
+
+  it("maps save dialog failures to unavailable without a writer fallback", async () => {
+    enableTauri();
+    dialog.save.mockRejectedValue(new Error("dialog scope failure"));
+    await expect(saveSfx(wav)).resolves.toMatchObject({
+      status: "error",
+      code: "E_SFX_EXPORT_UNAVAILABLE",
+    });
+    expect(fs.open).not.toHaveBeenCalled();
+    expect(fs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("classifies existing entries with lstat first and exists only after lstat rejects", async () => {
+    enableTauri();
+    dialog.save.mockResolvedValue(target);
+    fs.lstat.mockResolvedValue({ isFile: true });
+    await expect(saveSfx(wav)).resolves.toMatchObject({
+      status: "error",
+      code: "E_SFX_EXPORT_EXISTS",
+    });
+    expect(fs.exists).not.toHaveBeenCalled();
+    expect(fs.open).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    enableTauri();
+    dialog.save.mockResolvedValue(target);
+    fs.lstat.mockResolvedValue({ isSymbolicLink: true });
+    await expect(saveSfx(wav)).resolves.toMatchObject({
+      status: "error",
+      code: "E_SFX_EXPORT_EXISTS",
+    });
+    expect(fs.open).not.toHaveBeenCalled();
+    expect(fs.remove).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    enableTauri();
+    dialog.save.mockResolvedValue(target);
+    fs.lstat.mockRejectedValue(new Error("dangling symlink or inaccessible"));
+    fs.exists.mockResolvedValue(true);
+    await expect(saveSfx(wav)).resolves.toMatchObject({
+      status: "error",
+      code: "E_SFX_EXPORT_EXISTS",
+    });
+    expect(fs.exists).toHaveBeenCalledWith(target);
+    expect(fs.open).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the preflight cannot classify the target", async () => {
+    enableTauri();
+    dialog.save.mockResolvedValue(target);
+    fs.lstat.mockRejectedValue(new Error("scope denied"));
+    fs.exists.mockRejectedValue(new Error("scope denied"));
+
+    await expect(saveSfx(wav)).resolves.toMatchObject({
+      status: "error",
+      code: "E_SFX_EXPORT_UNAVAILABLE",
+    });
+    expect(fs.open).not.toHaveBeenCalled();
+    expect(fs.writeFile).not.toHaveBeenCalled();
+    expect(fs.remove).not.toHaveBeenCalled();
+  });
+
+  it("creates a new WAV exclusively, writes all bytes and closes the handle", async () => {
+    enableTauri();
+    dialog.save.mockResolvedValue("/picked/ui-sfx.WAV");
+    preflightMissing();
+    const handle = { write: vi.fn(async (bytes: Uint8Array) => bytes.byteLength), close: vi.fn() };
+    fs.open.mockResolvedValue(handle);
+
+    await expect(saveSfx(wav)).resolves.toEqual({ status: "saved", filename: "ui-sfx.WAV" });
+    expect(dialog.save).toHaveBeenCalledWith({
+      defaultPath: "ui-sfx.wav",
+      filters: [{ name: "Localized WAV", extensions: ["wav"] }],
+    });
+    expect(fs.open).toHaveBeenCalledWith("/picked/ui-sfx.WAV", { write: true, createNew: true });
+    expect(handle.write).toHaveBeenCalledWith(wav);
+    expect(handle.close).toHaveBeenCalledTimes(1);
+    expect(fs.remove).not.toHaveBeenCalled();
+    expect(fs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("classifies a concurrent createNew conflict without inspecting platform error text", async () => {
+    enableTauri();
+    dialog.save.mockResolvedValue(target);
+    fs.lstat
+      .mockRejectedValueOnce(new Error("missing"))
+      .mockResolvedValueOnce({ isSymbolicLink: true });
+    fs.exists.mockResolvedValueOnce(false);
+    fs.open.mockRejectedValue(new Error("opaque platform error"));
+
+    await expect(saveSfx(wav)).resolves.toMatchObject({
+      status: "error",
+      code: "E_SFX_EXPORT_EXISTS",
+    });
+    expect(fs.lstat).toHaveBeenCalledTimes(2);
+    expect(fs.open).toHaveBeenCalledWith(target, { write: true, createNew: true });
+    expect(fs.remove).not.toHaveBeenCalled();
+  });
+
+  it("returns a writer failure when createNew fails and both checks find no entry", async () => {
+    enableTauri();
+    dialog.save.mockResolvedValue(target);
+    fs.lstat.mockRejectedValue(new Error("not found"));
+    fs.exists.mockResolvedValue(false);
+    fs.open.mockRejectedValue(new Error("permission denied"));
+
+    await expect(saveSfx(wav)).resolves.toMatchObject({
+      status: "error",
+      code: "E_SFX_EXPORT_FAILED",
+    });
+    expect(fs.lstat).toHaveBeenCalledTimes(2);
+    expect(fs.exists).toHaveBeenCalledTimes(2);
+    expect(fs.remove).not.toHaveBeenCalled();
+    expect(fs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("returns a writer failure when the post-create checks are themselves unavailable", async () => {
+    enableTauri();
+    dialog.save.mockResolvedValue(target);
+    fs.lstat.mockRejectedValue(new Error("unclassified"));
+    fs.exists.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("scope denied"));
+    fs.open.mockRejectedValue(new Error("opaque createNew failure"));
+
+    await expect(saveSfx(wav)).resolves.toMatchObject({
+      status: "error",
+      code: "E_SFX_EXPORT_FAILED",
+    });
+    expect(fs.open).toHaveBeenCalledTimes(1);
+    expect(fs.remove).not.toHaveBeenCalled();
+  });
+
+  it.each(["write", "short write", "close"] as const)(
+    "closes and removes only its own new file after a %s failure",
+    async (failure) => {
+      enableTauri();
+      dialog.save.mockResolvedValue(target);
+      preflightMissing();
+      const handle = {
+        write:
+          failure === "write"
+            ? vi.fn().mockRejectedValue(new Error("disk full"))
+            : failure === "short write"
+              ? vi.fn().mockResolvedValue(wav.byteLength - 1)
+              : vi.fn().mockResolvedValue(wav.byteLength),
+        close:
+          failure === "close"
+            ? vi.fn().mockRejectedValueOnce(new Error("close failed")).mockResolvedValue(undefined)
+            : vi.fn().mockResolvedValue(undefined),
+      };
+      fs.open.mockResolvedValue(handle);
+      fs.remove.mockResolvedValue(undefined);
+
+      await expect(saveSfx(wav)).resolves.toMatchObject({
+        status: "error",
+        code: "E_SFX_EXPORT_FAILED",
+      });
+      expect(handle.close).toHaveBeenCalledTimes(failure === "close" ? 2 : 1);
+      expect(fs.remove).toHaveBeenCalledWith(target);
+      expect(fs.writeFile).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports cleanup failure with the path and never reports success", async () => {
+    enableTauri();
+    dialog.save.mockResolvedValue(target);
+    preflightMissing();
+    fs.open.mockResolvedValue({
+      write: vi.fn().mockRejectedValue(new Error("disk full")),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+    fs.remove.mockRejectedValue(new Error("scope denied"));
+
+    await expect(saveSfx(wav)).resolves.toEqual({
+      status: "error",
+      code: "E_SFX_EXPORT_CLEANUP_FAILED",
+      path: target,
+    });
   });
 });
 

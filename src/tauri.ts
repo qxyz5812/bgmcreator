@@ -1,7 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { writeFile } from "@tauri-apps/plugin-fs";
+import {
+  exists,
+  lstat,
+  open as openFile,
+  remove,
+  writeFile,
+} from "@tauri-apps/plugin-fs";
 
 export type ValidationIssue = {
   code: string;
@@ -637,6 +643,89 @@ export async function saveProjectFile(
 export function withJsonExtension(path: string): string {
   const name = fileName(path);
   return name === "" || name.includes(".") ? path : `${path}.json`;
+}
+
+export type SfxSaveResult =
+  | { status: "saved"; filename: string }
+  | { status: "cancelled" }
+  | {
+      status: "error";
+      code:
+        | "E_SFX_EXPORT_UNAVAILABLE"
+        | "E_SFX_EXPORT_EXTENSION"
+        | "E_SFX_EXPORT_EXISTS"
+        | "E_SFX_EXPORT_FAILED"
+        | "E_SFX_EXPORT_CLEANUP_FAILED";
+      path?: string;
+    };
+
+type SfxPathProbe = "exists" | "missing" | "unknown";
+
+async function probeSfxPath(path: string): Promise<SfxPathProbe> {
+  try {
+    await lstat(path);
+    return "exists";
+  } catch {
+    try {
+      return (await exists(path)) ? "exists" : "missing";
+    } catch {
+      return "unknown";
+    }
+  }
+}
+
+/** Save one WAV using the dialog-scoped path and createNew as the no-clobber guarantee. */
+export async function saveSfxWav(wav: Uint8Array, filterLabel: string): Promise<SfxSaveResult> {
+  if (!isTauri()) return { status: "error", code: "E_SFX_EXPORT_UNAVAILABLE" };
+
+  let path: string | null;
+  try {
+    path = await save({
+      defaultPath: "ui-sfx.wav",
+      filters: [{ name: filterLabel, extensions: ["wav"] }],
+    });
+  } catch {
+    return { status: "error", code: "E_SFX_EXPORT_UNAVAILABLE" };
+  }
+  if (path === null) return { status: "cancelled" };
+  const filename = fileName(path);
+  if (!filename.toLowerCase().endsWith(".wav")) {
+    return { status: "error", code: "E_SFX_EXPORT_EXTENSION" };
+  }
+
+  const before = await probeSfxPath(path);
+  if (before === "exists") return { status: "error", code: "E_SFX_EXPORT_EXISTS" };
+  if (before === "unknown") return { status: "error", code: "E_SFX_EXPORT_UNAVAILABLE" };
+
+  let handle: Awaited<ReturnType<typeof openFile>>;
+  try {
+    handle = await openFile(path, { write: true, createNew: true });
+  } catch {
+    const after = await probeSfxPath(path);
+    return {
+      status: "error",
+      code: after === "exists" ? "E_SFX_EXPORT_EXISTS" : "E_SFX_EXPORT_FAILED",
+    };
+  }
+
+  try {
+    const written = await handle.write(wav);
+    if (written !== wav.byteLength) throw new Error("Incomplete write.");
+    await handle.close();
+    return { status: "saved", filename };
+  } catch {
+    try {
+      await handle.close();
+    } catch {
+      // Best-effort close before removing this invocation's createNew target.
+    }
+    try {
+      await remove(path);
+      return { status: "error", code: "E_SFX_EXPORT_FAILED" };
+    } catch {
+      return { status: "error", code: "E_SFX_EXPORT_CLEANUP_FAILED", path };
+    }
+  }
 }
 
 export type ExportFile = { name: string; data: Uint8Array };

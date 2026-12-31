@@ -9,6 +9,9 @@
     "core:default",
     "dialog:default",
     "fs:allow-write-file",
+    "fs:allow-lstat",
+    "fs:allow-exists",
+    "fs:allow-remove",
     {
       "identifier": "http:default",
       "allow": [

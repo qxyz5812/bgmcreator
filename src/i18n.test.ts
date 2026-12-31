@@ -196,6 +196,100 @@ describe("translate", () => {
     expect(translate("ja", "credentialInvalid")).toContain("再入力");
   });
 
+  it("defines the Sound Effects flow and every stable error shell in all four languages", () => {
+    const keys: TranslationKey[] = [
+      "tabSfx",
+      "sfxHeading",
+      "sfxDescriptionNote",
+      "sfxDescription",
+      "sfxDescriptionPlaceholder",
+      "sfxDescriptionCount",
+      "sfxCopyPrompt",
+      "sfxPromptCopied",
+      "sfxCopyFailed",
+      "sfxGenerate",
+      "sfxGenerating",
+      "sfxManualNote",
+      "sfxRecipe",
+      "sfxRecipePlaceholder",
+      "sfxValidateRender",
+      "sfxRendering",
+      "sfxRecipeReady",
+      "sfxRecipeSummary",
+      "sfxPreview",
+      "sfxStopPreview",
+      "sfxPreviewStarted",
+      "sfxPreviewStopped",
+      "sfxExportWav",
+      "sfxSaving",
+      "sfxSaveCancelled",
+      "sfxSaved",
+      "sfxPromptPreview",
+      "sfxErrorInput",
+      "sfxErrorProvider",
+      "sfxErrorParse",
+      "sfxErrorVersion",
+      "sfxErrorShape",
+      "sfxErrorRange",
+      "sfxErrorInvariant",
+      "sfxErrorRenderUnavailable",
+      "sfxErrorRenderFailed",
+      "sfxErrorPreviewUnavailable",
+      "sfxErrorExportUnavailable",
+      "sfxErrorExportExtension",
+      "sfxErrorExportExists",
+      "sfxErrorExportFailed",
+      "sfxErrorExportCleanupFailed",
+      "sfxErrorGeneric",
+      "sfxPreviousResult",
+      "sfxSaveDialogFilter",
+      "sfxIssuePath",
+      "sfxIssueRootPath",
+      "sfxIssueUnknownField",
+      "sfxIssueRequired",
+      "sfxIssueExpectedNumber",
+      "sfxIssueInteger",
+      "sfxIssueFiniteNumber",
+      "sfxIssueNumberRange",
+      "sfxIssueGainRange",
+      "sfxIssueExpectedLayer",
+      "sfxIssueExpectedKind",
+      "sfxIssueUnknownWaveform",
+      "sfxIssueVersion",
+      "sfxIssueExpectedArray",
+      "sfxIssueExpectedObject",
+      "sfxIssueEnvelope",
+      "sfxIssueLayerEnd",
+      "sfxIssueResponseObject",
+      "sfxIssueLayerCount",
+      "sfxIssueStartAtZero",
+      "sfxIssueTotalDuration",
+      "sfxIssueHintLabel",
+      "sfxIssueDetailUnavailable",
+    ];
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key, { count: 1, path: "/picked/ui-sfx.wav" });
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+      }
+      expect(translate(language, "sfxErrorExportUnavailable")).toContain("E_SFX_EXPORT_UNAVAILABLE");
+    }
+    expect(translate("en", "tabSfx")).toBe("Sound Effects");
+    expect(translate("zh-Hans", "tabSfx")).toBe("音效");
+    expect(translate("zh-Hant", "tabSfx")).toBe("音效");
+    expect(translate("ja", "tabSfx")).toBe("効果音");
+    expect(LANGUAGES.map((language) => translate(language, "sfxSaveDialogFilter"))).toEqual([
+      "WAV audio",
+      "WAV 音频",
+      "WAV 音訊",
+      "WAV オーディオ",
+    ]);
+    expect(translate("en", "sfxErrorExportCleanupFailed", { path: "/picked/ui-sfx.wav" })).toContain(
+      "/picked/ui-sfx.wav",
+    );
+  });
+
   it("keeps the fixed music terms in English for Chinese", () => {
     expect(translate("zh-Hans", "factsLoop")).toBe("Loop");
     expect(translate("zh-Hant", "factsLoop")).toBe("Loop");

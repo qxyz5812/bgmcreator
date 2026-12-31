@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   encodeSfxWav,
   parseAndValidateSfxRecipe,
+  playSfxPreview,
   renderSfxRecipe,
+  stopSfxPreview,
   validateSfxRecipe,
   type SfxRecipe,
 } from "./sfx";
@@ -458,6 +460,102 @@ describe("renderSfxRecipe", () => {
     FakeOfflineAudioContext.constructorFails = false;
     FakeOfflineAudioContext.renderingFails = true;
     await expect(renderSfxRecipe(baseTone())).rejects.toMatchObject({ code: "E_SFX_RENDER_FAILED" });
+  });
+});
+
+class FakeRealtimeBufferSource {
+  buffer: AudioBuffer | null = null;
+  loop = true;
+  onended: (() => void) | null = null;
+  starts = 0;
+  stops = 0;
+  connect(): void {}
+  start(): void {
+    this.starts += 1;
+  }
+  stop(): void {
+    this.stops += 1;
+  }
+}
+
+class FakeRealtimeAudioContext {
+  static instances: FakeRealtimeAudioContext[] = [];
+  static resumeFails = false;
+  static resumeGate: (() => Promise<void>) | null = null;
+  state: AudioContextState = "suspended";
+  readonly destination = {} as AudioDestinationNode;
+  readonly sources: FakeRealtimeBufferSource[] = [];
+
+  constructor() {
+    FakeRealtimeAudioContext.instances.push(this);
+  }
+  async resume(): Promise<void> {
+    if (FakeRealtimeAudioContext.resumeFails) throw new Error("resume failed");
+    await FakeRealtimeAudioContext.resumeGate?.();
+    this.state = "running";
+  }
+  createBufferSource(): AudioBufferSourceNode {
+    const source = new FakeRealtimeBufferSource();
+    this.sources.push(source);
+    return source as unknown as AudioBufferSourceNode;
+  }
+}
+
+describe("playSfxPreview and stopSfxPreview", () => {
+  it("maps unavailable audio to a stable error, replays once after stopping, and stops on demand", async () => {
+    const render = await renderSfxRecipe(baseTone());
+    vi.stubGlobal("AudioContext", undefined);
+    await expect(playSfxPreview(render)).rejects.toMatchObject({
+      code: "E_SFX_PREVIEW_UNAVAILABLE",
+    });
+
+    FakeRealtimeAudioContext.instances = [];
+    FakeRealtimeAudioContext.resumeFails = true;
+    FakeRealtimeAudioContext.resumeGate = null;
+    vi.stubGlobal("AudioContext", FakeRealtimeAudioContext);
+    await expect(playSfxPreview(render)).rejects.toMatchObject({
+      code: "E_SFX_PREVIEW_UNAVAILABLE",
+    });
+    FakeRealtimeAudioContext.resumeFails = false;
+    let releaseResume!: () => void;
+    FakeRealtimeAudioContext.resumeGate = () =>
+      new Promise<void>((resolve) => {
+        releaseResume = resolve;
+      });
+    const pending = playSfxPreview(render);
+    stopSfxPreview();
+    releaseResume();
+    await expect(pending).resolves.toBe(false);
+    expect(FakeRealtimeAudioContext.instances[0]!.sources).toHaveLength(0);
+
+    FakeRealtimeAudioContext.instances[0]!.state = "suspended";
+    let rejectResume!: (reason?: unknown) => void;
+    FakeRealtimeAudioContext.resumeGate = () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectResume = reject;
+      });
+    const canceledBeforeResumeFailed = playSfxPreview(render);
+    stopSfxPreview();
+    rejectResume(new Error("resume failed after cancellation"));
+    await expect(canceledBeforeResumeFailed).resolves.toBe(false);
+    expect(FakeRealtimeAudioContext.instances[0]!.sources).toHaveLength(0);
+    FakeRealtimeAudioContext.resumeGate = null;
+
+    await expect(playSfxPreview(render)).resolves.toBe(true);
+    const context = FakeRealtimeAudioContext.instances[0]!;
+    const first = context.sources[0]!;
+    expect(first.buffer).toBe(render.buffer);
+    expect(first.loop).toBe(false);
+    expect(first.starts).toBe(1);
+
+    await expect(playSfxPreview(render)).resolves.toBe(true);
+    const second = context.sources[1]!;
+    expect(first.stops).toBe(1);
+    expect(second.buffer).toBe(render.buffer);
+    expect(second.starts).toBe(1);
+    stopSfxPreview();
+    stopSfxPreview();
+    expect(second.stops).toBe(1);
   });
 });
 

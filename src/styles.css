@@ -1587,6 +1587,35 @@ button.ai-primary:disabled:hover {
   color: var(--ok);
 }
 
+.sfx-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.sfx-field {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sfx-field textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.sfx-count {
+  margin: 0;
+  text-align: right;
+}
+
+.sfx-ready {
+  margin: 0;
+  color: var(--ok);
+}
+
 /* ---------- Versions ---------- */
 
 .version-list {
