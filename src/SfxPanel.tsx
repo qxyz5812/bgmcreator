@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   encodeSfxWav,
@@ -9,6 +9,7 @@ import {
   type SfxRecipe,
   type SfxWaveform as SfxWaveformKind,
 } from "./audio/sfx";
+import { uiChime } from "./audio/uiChime";
 import { useI18n, type Translate, type TranslationKey } from "./i18n";
 import { isTauri, saveSfxWav } from "./tauri";
 import type { AiProviderSettings } from "./ai/provider";
@@ -29,6 +30,13 @@ import {
   type SfxRenderAttempt,
   type SuccessfulSfxResult,
 } from "./sfxUi";
+import {
+  reportSfxOutcome,
+  runSfxExplicitGenerate,
+  runSfxExplicitValidateAndRender,
+  sfxAttemptOutcome,
+} from "./sfxFeedback";
+import type { AppFeedback, AppToast } from "./uiFeedback";
 import {
   normalizeSfxQuickPreferences,
   toggleSfxPreference,
@@ -88,6 +96,8 @@ const SFX_WAVEFORM_LABEL_KEYS: Record<SfxWaveformKind, TranslationKey> = {
 type Props = {
   provider: AiProviderSettings;
   onOpenSettings: () => void;
+  /** App-level toast notification; chime playback is handled beside it. */
+  onNotify?: (toast: AppToast) => void;
   disabled?: boolean;
   active?: boolean;
 };
@@ -113,7 +123,13 @@ export function presentSfxIssues(issues: SfxIssue[], t: Translate) {
   }));
 }
 
-export function SfxPanel({ provider, onOpenSettings, disabled = false, active = true }: Props) {
+export function SfxPanel({
+  provider,
+  onOpenSettings,
+  onNotify,
+  disabled = false,
+  active = true,
+}: Props) {
   const { t } = useI18n();
   const desktop = isTauri();
   const [description, setDescription] = useState("");
@@ -141,6 +157,15 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
   const tokensRef = useRef<SfxAttemptTokens | null>(null);
   if (!tokensRef.current) tokensRef.current = createSfxAttemptTokens();
   const tokens = tokensRef.current;
+  const feedback = useMemo<AppFeedback>(
+    () => ({
+      onToast: onNotify,
+      onChime: (kind) => void uiChime.play(kind),
+    }),
+    [onNotify],
+  );
+  const feedbackRef = useRef(feedback);
+  feedbackRef.current = feedback;
 
   function applyAttempt(attempt: SfxRenderAttempt) {
     setResult((current) => commitSfxRender(current, attempt));
@@ -171,7 +196,10 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
       tokens,
       getCurrentSnapshot: () => currentInputRef.current,
       onPhase: setAutoPhase,
-      onOutcome: applyAttempt,
+      onOutcome: (attempt) => {
+        applyAttempt(attempt);
+        reportSfxOutcome(feedbackRef.current, "render", "auto", sfxAttemptOutcome(attempt));
+      },
     });
   }
   const controller = controllerRef.current;
@@ -315,8 +343,15 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
     const snapshot = sfxInputSnapshot(description, recipeText);
     const token = tokens.begin();
     try {
-      const attempt = await renderSfxRecipeText(snapshot);
-      if (!tokens.isCurrent(token) || !sfxSnapshotMatches(snapshot, currentInputRef.current)) return;
+      const attempt = await runSfxExplicitValidateAndRender({
+        feedback,
+        prepareChime: () => uiChime.prepare(),
+        snapshot,
+        render: renderSfxRecipeText,
+        isTokenCurrent: () => tokens.isCurrent(token),
+        isSnapshotCurrent: (candidate) => sfxSnapshotMatches(candidate, currentInputRef.current),
+      });
+      if (!attempt) return;
       applyAttempt(attempt);
       if (attempt.status === "rendered") {
         setFormRecipe(attempt.result.recipe);
@@ -334,31 +369,37 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
     beginOperation();
     const token = tokens.begin();
     try {
-      const generated = await requestSfxRecipe(
-        descriptionSnapshot,
-        true,
-        provider,
-        undefined,
-        preferencesSnapshot,
-      );
-      if (!tokens.isCurrent(token)) return;
-      if (generated.mode === "generated") {
-        const generatedInput = sfxInputSnapshot(descriptionSnapshot, generated.response);
-        setRecipeText(generatedInput.recipeText);
-        currentInputRef.current = generatedInput;
-        const attempt = await renderSfxRecipeText(generatedInput);
-        if (!tokens.isCurrent(token) || !sfxSnapshotMatches(generatedInput, currentInputRef.current)) {
-          return;
-        }
-        applyAttempt(attempt);
-        if (attempt.status === "rendered") {
-          setFormRecipe(attempt.result.recipe);
-          setFormSourceText(generatedInput.recipeText);
-        }
+      const outcome = await runSfxExplicitGenerate({
+        feedback,
+        prepareChime: () => uiChime.prepare(),
+        request: () =>
+          requestSfxRecipe(
+            descriptionSnapshot,
+            true,
+            provider,
+            undefined,
+            preferencesSnapshot,
+          ),
+        render: renderSfxRecipeText,
+        isTokenCurrent: () => tokens.isCurrent(token),
+        isSnapshotCurrent: (candidate) => sfxSnapshotMatches(candidate, currentInputRef.current),
+        onResponse: (response) => {
+          const generatedInput = sfxInputSnapshot(descriptionSnapshot, response);
+          setRecipeText(generatedInput.recipeText);
+          currentInputRef.current = generatedInput;
+          return generatedInput;
+        },
+      });
+      if (outcome.status === "requestFailed") {
+        setError({ key: SFX_ERROR_KEYS[errorCode(outcome.error)] ?? "sfxErrorProvider" });
+        return;
       }
-    } catch (failure) {
-      if (!tokens.isCurrent(token)) return;
-      setError({ key: SFX_ERROR_KEYS[errorCode(failure)] ?? "sfxErrorProvider" });
+      if (outcome.status !== "generated") return;
+      applyAttempt(outcome.attempt);
+      if (outcome.attempt.status === "rendered") {
+        setFormRecipe(outcome.attempt.result.recipe);
+        setFormSourceText(outcome.snapshot.recipeText);
+      }
     } finally {
       setBusy(false);
     }
@@ -514,11 +555,8 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
           })}
         </div>
       </section>
-      <div className="ai-actions">
-        <button type="button" onClick={() => void copyPrompt()} disabled={busy || disabled}>
-          {t("sfxCopyPrompt")}
-        </button>
-        {desktop && (
+      {desktop && (
+        <div className="ai-actions">
           <button
             type="button"
             className="ai-primary"
@@ -527,8 +565,8 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
           >
             {busy ? t("sfxGenerating") : t("sfxGenerate")}
           </button>
-        )}
-      </div>
+        </div>
+      )}
       {desktop && !providerReady && (
         <div className="ai-actions ai-callout">
           <p className="ai-provider-note">{t("configureProvider")}</p>
@@ -538,6 +576,65 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
         </div>
       )}
       {!desktop && <p className="notice">{t("sfxManualNote")}</p>}
+      <div className="sfx-result">
+        {result && !resultCurrent && (
+          <p className="notice" role="status">{t("sfxPreviousResult")}</p>
+        )}
+        {result && (
+          <p className={resultCurrent ? "sfx-ready" : "status"}>
+            {t("sfxRecipeSummary", {
+              layers: result.recipe.layers.length,
+              duration: result.render.duration_ms,
+            })}
+          </p>
+        )}
+        <SfxWaveform render={result?.render ?? null} stale={result !== null && !resultCurrent} />
+        <div className="ai-actions">
+          <button
+            type="button"
+            className="ai-primary"
+            onClick={() => void preview()}
+            disabled={!resultCurrent || busy}
+          >
+            {t("sfxPreview")}
+          </button>
+          <button type="button" onClick={stopPreview} disabled={!resultCurrent || busy}>
+            {t("sfxStopPreview")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportWav()}
+            disabled={!resultCurrent || !desktop || busy || disabled}
+            title={!desktop ? t("sfxErrorExportUnavailable") : undefined}
+          >
+            {t("sfxExportWav")}
+          </button>
+        </div>
+        {!desktop && <p className="error" role="status">{t("sfxErrorExportUnavailable")}</p>}
+        {autoPhase !== "idle" && (
+          <p className="status" role="status">
+            {t("sfxAutoValidating")}
+          </p>
+        )}
+        {status && <p className="status" role="status">{t(status)}</p>}
+        {error && <p className="error" role="alert">{onErrorText(error)}</p>}
+        {validationIssues && (
+          <ul className="issues" role="alert" aria-live="assertive">
+            {presentSfxIssues(validationIssues, t).map(({ issue, code, path, detail, hint }, index) => (
+              <li key={`${issue.path}:${issue.code}:${index}`}>
+                <strong>{code}</strong>
+                <p className="path">
+                  {t("sfxIssuePath")}: {path}
+                </p>
+                <p className="hint">
+                  {t("sfxIssueHintLabel")} {detail}
+                </p>
+                {hint && <p className="hint">{hint}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <label className="sfx-field">
         {t("sfxRecipe")}
         <textarea
@@ -717,66 +814,19 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
           </>
         )}
       </section>
-      {copyFailed && (
-        <p className="notice" role="status">
-          {t("sfxCopyFailed")}
-        </p>
-      )}
-      {error && <p className="error" role="alert">{onErrorText(error)}</p>}
-      {validationIssues && (
-        <ul className="issues" role="alert" aria-live="assertive">
-          {presentSfxIssues(validationIssues, t).map(({ issue, code, path, detail, hint }, index) => (
-            <li key={`${issue.path}:${issue.code}:${index}`}>
-              <strong>{code}</strong>
-              <p className="path">
-                {t("sfxIssuePath")}: {path}
-              </p>
-              <p className="hint">
-                {t("sfxIssueHintLabel")} {detail}
-              </p>
-              {hint && <p className="hint">{hint}</p>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {autoPhase !== "idle" && (
-        <p className="status" role="status">
-          {t("sfxAutoValidating")}
-        </p>
-      )}
-      {status && <p className="status" role="status">{t(status)}</p>}
-      {result && !resultCurrent && (
-        <p className="notice" role="status">{t("sfxPreviousResult")}</p>
-      )}
-      {result && (
-        <p className={resultCurrent ? "sfx-ready" : "status"}>
-          {t("sfxRecipeSummary", {
-            layers: result.recipe.layers.length,
-            duration: result.render.duration_ms,
-          })}
-        </p>
-      )}
-      <SfxWaveform render={result?.render ?? null} stale={result !== null && !resultCurrent} />
-      <div className="ai-actions">
-        <button type="button" onClick={() => void preview()} disabled={!resultCurrent || busy}>
-          {t("sfxPreview")}
-        </button>
-        <button type="button" onClick={stopPreview} disabled={!resultCurrent || busy}>
-          {t("sfxStopPreview")}
-        </button>
-        <button
-          type="button"
-          onClick={() => void exportWav()}
-          disabled={!resultCurrent || !desktop || busy || disabled}
-          title={!desktop ? t("sfxErrorExportUnavailable") : undefined}
-        >
-          {t("sfxExportWav")}
-        </button>
-      </div>
-      {!desktop && <p className="error" role="status">{t("sfxErrorExportUnavailable")}</p>}
       <details className="ai-preview-details" open={copyFailed}>
         <summary>{t("sfxPromptPreview")}</summary>
         <pre className="ai-preview">{prompt}</pre>
+        <div className="ai-actions">
+          <button type="button" onClick={() => void copyPrompt()} disabled={busy || disabled}>
+            {t("sfxCopyPrompt")}
+          </button>
+        </div>
+        {copyFailed && (
+          <p className="notice" role="status">
+            {t("sfxCopyFailed")}
+          </p>
+        )}
       </details>
     </section>
   );

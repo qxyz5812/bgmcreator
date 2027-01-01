@@ -1599,6 +1599,11 @@ button.ai-primary:disabled:hover {
   font-size: 13px;
 }
 
+.sfx-result {
+  display: grid;
+  gap: 8px;
+}
+
 .sfx-field textarea {
   width: 100%;
   min-width: 0;

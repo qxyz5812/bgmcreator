@@ -1094,6 +1094,7 @@ export function App() {
         <SfxPanel
           provider={provider}
           onOpenSettings={() => setActiveTab("settings")}
+          onNotify={notifyToast}
           disabled={exporting || busy}
           active={activeTab === "sfx"}
         />

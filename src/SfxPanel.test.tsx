@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import sfxPanelSource from "./SfxPanel.tsx?raw";
+
 import {
   LANGUAGES,
   LanguageProvider,
@@ -131,5 +133,90 @@ describe("SfxPanel browser mode", () => {
     expect(html).not.toContain("<a ");
     expect(html).not.toContain("autofocus");
     expect(html).not.toContain("window.location");
+  });
+
+  it("orders generation, result/preview, recipe editing and prompt preview with Copy prompt inside the preview", () => {
+    vi.stubGlobal("window", {});
+    const t = (key: TranslationKey, params?: TranslationParams) =>
+      translate("en", key, params);
+    const html = renderToStaticMarkup(
+      <LanguageProvider initialLanguage="en">
+        <SfxPanel provider={provider} onOpenSettings={() => {}} active />
+      </LanguageProvider>,
+    );
+
+    const descriptionInput = html.indexOf(`placeholder="${t("sfxDescriptionPlaceholder")}"`);
+    const waveform = html.indexOf(t("sfxWaveformHeading"));
+    const previewButton = html.indexOf(`>${t("sfxPreview")}</button>`);
+    const recipeInput = html.indexOf(`placeholder="${t("sfxRecipePlaceholder")}"`);
+    const validateButton = html.indexOf(`>${t("sfxValidateRender")}</button>`);
+    const promptPreview = html.indexOf("<details class=\"ai-preview-details\"");
+    const copyPrompt = html.indexOf(`>${t("sfxCopyPrompt")}</button>`);
+
+    for (const index of [descriptionInput, waveform, previewButton, recipeInput, validateButton, promptPreview, copyPrompt]) {
+      expect(index).toBeGreaterThanOrEqual(0);
+    }
+    expect(descriptionInput).toBeLessThan(waveform);
+    expect(waveform).toBeLessThan(previewButton);
+    expect(previewButton).toBeLessThan(recipeInput);
+    expect(recipeInput).toBeLessThan(validateButton);
+    expect(validateButton).toBeLessThan(promptPreview);
+    expect(promptPreview).toBeLessThan(copyPrompt);
+    expect(html.split(`>${t("sfxCopyPrompt")}</button>`)).toHaveLength(2);
+  });
+
+  it("highlights Preview and Generate as primary buttons while keeping preview actions secondary", () => {
+    vi.stubGlobal("window", {});
+    const browserHtml = renderToStaticMarkup(
+      <LanguageProvider initialLanguage="en">
+        <SfxPanel provider={provider} onOpenSettings={() => {}} active />
+      </LanguageProvider>,
+    );
+    expect(browserHtml).toMatch(/class="ai-primary"[^>]*>Preview<\/button>/);
+    expect(browserHtml).not.toMatch(/class="ai-primary"[^>]*>Stop preview<\/button>/);
+    expect(browserHtml).not.toMatch(/class="ai-primary"[^>]*>Save WAV<\/button>/);
+
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    const readyProvider = {
+      format: "openai" as const,
+      baseUrl: "https://example.invalid/v1",
+      model: "test-model",
+      apiKey: "test-key",
+    };
+    const desktopHtml = renderToStaticMarkup(
+      <LanguageProvider initialLanguage="en">
+        <SfxPanel provider={readyProvider} onOpenSettings={() => {}} active />
+      </LanguageProvider>,
+    );
+    expect(desktopHtml).toMatch(/class="ai-primary"[^>]*>Generate recipe<\/button>/);
+    expect(desktopHtml).toMatch(/class="ai-primary"[^>]*>Preview<\/button>/);
+    expect(desktopHtml).not.toMatch(/class="ai-primary"[^>]*>Validate and render<\/button>/);
+    expect(desktopHtml.match(/ai-primary/g)).toHaveLength(2);
+  });
+
+  it("wires app feedback only into explicit Generate and Validate and Render actions", () => {
+    function slice(source: string, start: string, end: string): string {
+      const from = source.indexOf(start);
+      const to = source.indexOf(end, from + start.length);
+      expect(from).toBeGreaterThanOrEqual(0);
+      expect(to).toBeGreaterThan(from);
+      return source.slice(from, to);
+    }
+
+    const copyPromptBody = slice(sfxPanelSource, "async function copyPrompt", "async function validateAndRender");
+    const validateBody = slice(sfxPanelSource, "async function validateAndRender", "async function generate");
+    const generateBody = slice(sfxPanelSource, "async function generate", "async function preview");
+    const previewAndExportBody = slice(sfxPanelSource, "async function preview", "function onErrorText");
+
+    for (const body of [copyPromptBody, previewAndExportBody]) {
+      expect(body).not.toMatch(/reportSfxOutcome|emitSuccess|emitFailure|uiChime|prepareChime|feedback/);
+    }
+    expect(validateBody).toContain("runSfxExplicitValidateAndRender");
+    expect(validateBody).toContain("prepareChime: () => uiChime.prepare()");
+    expect(generateBody).toContain("runSfxExplicitGenerate");
+    expect(generateBody).toContain("prepareChime: () => uiChime.prepare()");
+    expect(sfxPanelSource).toMatch(
+      /onOutcome: \(attempt\) => \{[\s\S]*reportSfxOutcome\(feedbackRef\.current, "render", "auto"/,
+    );
   });
 });
