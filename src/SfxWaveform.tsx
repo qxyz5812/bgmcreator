@@ -1,6 +1,6 @@
 import type { SfxRender } from "./audio/sfx";
 import { useI18n } from "./i18n";
-import { deriveSfxWaveform } from "./sfxWaveform";
+import { deriveSfxWaveform } from "./sfxWaveformData";
 
 export function SfxWaveform({ render, stale }: { render: SfxRender | null; stale: boolean }) {
   const { t } = useI18n();

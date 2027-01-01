@@ -8,7 +8,7 @@ import {
   SFX_WAVEFORM_HEIGHT,
   SFX_WAVEFORM_WIDTH,
   deriveSfxWaveform,
-} from "./sfxWaveform";
+} from "./sfxWaveformData";
 
 function fakeRender(samples: number[], durationMs?: number): SfxRender {
   const frames = samples.length;
