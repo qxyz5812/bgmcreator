@@ -11,7 +11,7 @@ import {
 } from "./sfx";
 
 const contractRecipe = {
-  recipe_version: "1.0",
+  recipe_version: "1.1",
   seed: 42,
   layers: [
     {
@@ -35,6 +35,7 @@ const contractRecipe = {
       gain: 0.14,
       attack_ms: 2,
       release_ms: 70,
+      lowpass_hz: 4000,
     },
     {
       kind: "noise",
@@ -49,7 +50,7 @@ const contractRecipe = {
 
 function baseTone(overrides: Partial<SfxRecipe["layers"][number]> = {}): SfxRecipe {
   return {
-    recipe_version: "1.0",
+    recipe_version: "1.1",
     seed: 42,
     layers: [
       {
@@ -122,6 +123,25 @@ describe("parseAndValidateSfxRecipe", () => {
     version.recipe_version = "2.0";
     expect(issueCodes(parseAndValidateSfxRecipe(asJson(version)))).toContain("E_SFX_VERSION");
 
+    const oldVersion = structuredClone(contractRecipe) as Record<string, unknown>;
+    oldVersion.recipe_version = "1.0";
+    expect(parseAndValidateSfxRecipe(asJson(oldVersion))).toMatchObject({
+      ok: false,
+      issues: expect.arrayContaining([
+        expect.objectContaining({ code: "E_SFX_VERSION", path: "/recipe_version" }),
+      ]),
+    });
+
+    const missingVersion = structuredClone(contractRecipe) as Record<string, unknown>;
+    delete missingVersion.recipe_version;
+    expect(issueCodes(parseAndValidateSfxRecipe(asJson(missingVersion)))).toContain("E_SFX_VERSION");
+
+    const wrongVersionShape = structuredClone(contractRecipe) as Record<string, unknown>;
+    wrongVersionShape.recipe_version = 1.1;
+    expect(issueCodes(parseAndValidateSfxRecipe(asJson(wrongVersionShape)))).toContain(
+      "E_SFX_VERSION",
+    );
+
     const missing = structuredClone(contractRecipe) as Record<string, unknown>;
     delete missing.seed;
     expect(parseAndValidateSfxRecipe(asJson(missing))).toMatchObject({
@@ -190,6 +210,60 @@ describe("parseAndValidateSfxRecipe", () => {
     ).toContain("E_SFX_RANGE");
   });
 
+  it("validates optional lowpass_hz for tone and noise layers without clamping", () => {
+    const withToneLowpass = structuredClone(contractRecipe);
+    withToneLowpass.layers[0]!.lowpass_hz = 20;
+    expect(parseAndValidateSfxRecipe(asJson(withToneLowpass)).ok).toBe(true);
+
+    const withNoiseLowpass = {
+      ...contractRecipe,
+      layers: [{ ...contractRecipe.layers[2], lowpass_hz: 16000 }],
+    };
+    expect(parseAndValidateSfxRecipe(asJson(withNoiseLowpass))).toEqual({
+      ok: true,
+      recipe: withNoiseLowpass,
+    });
+
+    const withoutLowpass = structuredClone(contractRecipe);
+    delete (withoutLowpass.layers[1] as { lowpass_hz?: number }).lowpass_hz;
+    const accepted = parseAndValidateSfxRecipe(asJson(withoutLowpass));
+    expect(accepted.ok).toBe(true);
+    if (accepted.ok) {
+      expect(Object.hasOwn(accepted.recipe.layers[1]!, "lowpass_hz")).toBe(false);
+    }
+
+    for (const invalidType of ["4000", null, {}, [4000], true]) {
+      const bad = structuredClone(contractRecipe) as unknown as {
+        layers: Array<Record<string, unknown>>;
+      };
+      bad.layers[0]!.lowpass_hz = invalidType;
+      const result = parseAndValidateSfxRecipe(asJson(bad));
+      expect(result.ok).toBe(false);
+      expect(issueCodes(result)).toContain("E_SFX_SHAPE");
+      expect(issuePaths(result)).toContain("/layers/0/lowpass_hz");
+    }
+
+    for (const invalidRange of [19, 16001, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const bad = structuredClone(contractRecipe) as unknown as {
+        layers: Array<Record<string, unknown>>;
+      };
+      bad.layers[0]!.lowpass_hz = invalidRange;
+      const result = validateSfxRecipe(bad);
+      expect(result.ok).toBe(false);
+      expect(issueCodes(result)).toContain("E_SFX_RANGE");
+      expect(issuePaths(result)).toContain("/layers/0/lowpass_hz");
+    }
+
+    const otherFilter = structuredClone(contractRecipe) as unknown as {
+      layers: Array<Record<string, unknown>>;
+    };
+    otherFilter.layers[0]!.highpass_hz = 100;
+    const unknown = parseAndValidateSfxRecipe(asJson(otherFilter));
+    expect(unknown.ok).toBe(false);
+    expect(issueCodes(unknown)).toContain("E_SFX_SHAPE");
+    expect(issuePaths(unknown)).toContain("/layers/0/highpass_hz");
+  });
+
   it("rejects layer-count, start, duration, end and envelope invariants", () => {
     expect(issueCodes(parseAndValidateSfxRecipe(asJson({ ...contractRecipe, layers: [] })))).toContain(
       "E_SFX_INVARIANT",
@@ -243,7 +317,20 @@ class FakeAudioParam {
 
 class FakeGainNode {
   readonly gain = new FakeAudioParam();
-  connect(): void {}
+  readonly connectedTo: unknown[] = [];
+  connect(destination: unknown): void {
+    this.connectedTo.push(destination);
+  }
+}
+
+class FakeBiquadFilterNode {
+  type = "";
+  readonly frequency = new FakeAudioParam();
+  readonly Q = new FakeAudioParam();
+  readonly connectedTo: unknown[] = [];
+  connect(destination: unknown): void {
+    this.connectedTo.push(destination);
+  }
 }
 
 class FakeOscillatorNode {
@@ -251,7 +338,10 @@ class FakeOscillatorNode {
   readonly frequency = new FakeAudioParam();
   startedAt: number | undefined;
   stoppedAt: number | undefined;
-  connect(): void {}
+  readonly connectedTo: unknown[] = [];
+  connect(destination: unknown): void {
+    this.connectedTo.push(destination);
+  }
   start(time: number): void {
     this.startedAt = time;
   }
@@ -264,7 +354,10 @@ class FakeBufferSourceNode {
   buffer: FakeAudioBuffer | null = null;
   startedAt: number | undefined;
   stoppedAt: number | undefined;
-  connect(): void {}
+  readonly connectedTo: unknown[] = [];
+  connect(destination: unknown): void {
+    this.connectedTo.push(destination);
+  }
   start(time: number): void {
     this.startedAt = time;
   }
@@ -292,6 +385,7 @@ class FakeOfflineAudioContext {
   static constructorFails = false;
   static renderingFails = false;
   readonly gains: FakeGainNode[] = [];
+  readonly filters: FakeBiquadFilterNode[] = [];
   readonly oscillators: FakeOscillatorNode[] = [];
   readonly sources: FakeBufferSourceNode[] = [];
   readonly buffers: FakeAudioBuffer[] = [];
@@ -308,6 +402,11 @@ class FakeOfflineAudioContext {
   createGain(): FakeGainNode {
     const node = new FakeGainNode();
     this.gains.push(node);
+    return node;
+  }
+  createBiquadFilter(): FakeBiquadFilterNode {
+    const node = new FakeBiquadFilterNode();
+    this.filters.push(node);
     return node;
   }
   createOscillator(): FakeOscillatorNode {
@@ -379,6 +478,76 @@ describe("renderSfxRecipe", () => {
       { method: "ramp", value: 0, time: 882 / 44100 },
     ]);
     expect(context.gains[0]!.gain.value).toBe(1);
+    expect(context.filters).toHaveLength(0);
+    expect(oscillator.connectedTo).toEqual([context.gains[1]]);
+    expect(context.gains[1]!.connectedTo).toEqual([context.gains[0]]);
+  });
+
+  it("inserts a fixed-Q lowpass filter between a tone source and its gain envelope", async () => {
+    await renderSfxRecipe(baseTone({ lowpass_hz: 1200 }));
+    const context = FakeOfflineAudioContext.instances[0]!;
+    const filter = context.filters[0]!;
+    const oscillator = context.oscillators[0]!;
+    const layerGain = context.gains[1]!;
+
+    expect(context.filters).toHaveLength(1);
+    expect(filter.type).toBe("lowpass");
+    expect(filter.frequency.value).toBe(1200);
+    expect(filter.Q.value).toBe(0.7071067811865476);
+    expect(oscillator.connectedTo).toEqual([filter]);
+    expect(filter.connectedTo).toEqual([layerGain]);
+    expect(layerGain.connectedTo).toEqual([context.gains[0]]);
+    // The tone sweep stays on the oscillator before filtering.
+    expect(oscillator.frequency.events).toEqual([
+      { method: "set", value: 440, time: 0 },
+      { method: "ramp", value: 880, time: 882 / 44100 },
+    ]);
+    // The gain envelope is unchanged and applied after the filter.
+    expect(layerGain.gain.events).toEqual([
+      { method: "set", value: 0, time: 0 },
+      { method: "ramp", value: 0.2, time: 132 / 44100 },
+      { method: "set", value: 0.2, time: 706 / 44100 },
+      { method: "ramp", value: 0, time: 882 / 44100 },
+    ]);
+  });
+
+  it("filters a noise source when lowpass_hz is set and leaves unfiltered layers direct", async () => {
+    const recipe: SfxRecipe = {
+      recipe_version: "1.1",
+      seed: 42,
+      layers: [
+        {
+          kind: "tone",
+          waveform: "sine",
+          start_ms: 0,
+          duration_ms: 20,
+          frequency_start_hz: 440,
+          frequency_end_hz: 440,
+          gain: 0.1,
+          attack_ms: 0,
+          release_ms: 0,
+        },
+        {
+          kind: "noise",
+          start_ms: 0,
+          duration_ms: 20,
+          gain: 0.1,
+          attack_ms: 0,
+          release_ms: 0,
+          lowpass_hz: 6000,
+        },
+      ],
+    };
+    await renderSfxRecipe(recipe);
+    const context = FakeOfflineAudioContext.instances[0]!;
+    expect(context.filters).toHaveLength(1);
+    const filter = context.filters[0]!;
+    expect(filter.type).toBe("lowpass");
+    expect(filter.frequency.value).toBe(6000);
+    expect(filter.Q.value).toBe(0.7071067811865476);
+    expect(context.oscillators[0]!.connectedTo).toEqual([context.gains[1]]);
+    expect(context.sources[0]!.connectedTo).toEqual([filter]);
+    expect(filter.connectedTo).toEqual([context.gains[2]]);
   });
 
   it("caps the 2000 ms render at 88200 frames", async () => {
@@ -390,7 +559,7 @@ describe("renderSfxRecipe", () => {
 
   it("renders seeded noise deterministically and changes the sequence with the seed", async () => {
     const noiseRecipe: SfxRecipe = {
-      recipe_version: "1.0",
+      recipe_version: "1.1",
       seed: 42,
       layers: [{ kind: "noise", start_ms: 0, duration_ms: 20, gain: 0.2, attack_ms: 0, release_ms: 0 }],
     };
@@ -426,7 +595,7 @@ describe("renderSfxRecipe", () => {
     const seed = 0x3c6ef372;
     expect((seed ^ Math.imul(2, 0x9e3779b9)) >>> 0).toBe(0);
     const recipe: SfxRecipe = {
-      recipe_version: "1.0",
+      recipe_version: "1.1",
       seed,
       layers: [
         { kind: "noise", start_ms: 0, duration_ms: 20, gain: 0.1, attack_ms: 0, release_ms: 0 },

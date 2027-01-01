@@ -362,6 +362,9 @@ describe("translate", () => {
       "sfxFieldGain",
       "sfxFieldAttackMs",
       "sfxFieldReleaseMs",
+      "sfxFieldLowpassHz",
+      "sfxFieldLowpassEnable",
+      "sfxFieldLowpassClear",
       "sfxFieldFrequencyStartHz",
       "sfxFieldFrequencyEndHz",
       "sfxAddToneLayer",
@@ -371,7 +374,6 @@ describe("translate", () => {
       "sfxMoveLayerDown",
       "sfxFieldInvalidNumber",
       "sfxAutoValidating",
-      "sfxWaveformHeading",
       "sfxWaveformEmpty",
       "sfxWaveformStale",
       "sfxWaveformLabel",
@@ -395,6 +397,30 @@ describe("translate", () => {
     expect(translate("en", "sfxWaveformLabel", { duration: 20 })).toContain("20 ms");
     expect(translate("en", "sfxWaveformLabelStale", { duration: 20 })).toContain("Previous result");
     expect(translate("ja", "sfxWaveformLabelStale", { duration: 20 })).toContain("前回の結果");
+    expect(translate("en", "sfxWaveformLabel", { duration: 20 })).not.toContain("Read-only");
+    expect(translate("en", "sfxWaveformEmpty")).not.toMatch(/read-only/i);
+    expect(translate("zh-Hans", "sfxWaveformEmpty")).not.toContain("只读");
+    expect(translate("zh-Hant", "sfxWaveformEmpty")).not.toContain("唯讀");
+    expect(translate("ja", "sfxWaveformEmpty")).not.toContain("読み取り専用");
+
+    expect(LANGUAGES.map((language) => translate(language, "sfxRecipeSummary", { duration: 210 }))).toEqual([
+      "Ready · 210 ms",
+      "就绪 · 210 毫秒",
+      "就緒 · 210 毫秒",
+      "準備完了 · 210 ms",
+    ]);
+    for (const language of LANGUAGES) {
+      const summary = translate(language, "sfxRecipeSummary", { duration: 210 });
+      expect(summary, language).not.toMatch(/layer|层|層|レイヤー/i);
+    }
+    for (const language of LANGUAGES) {
+      expect(translate(language, "sfxIssueVersion"), language).toContain('"1.1"');
+      expect(translate(language, "sfxIssueVersion"), language).not.toContain('"1.0"');
+    }
+    expect(translate("en", "sfxErrorInput")).toContain("valid preference");
+    expect(translate("en", "sfxFieldLowpassHz")).toBe("Low-pass (Hz)");
+    expect(translate("en", "sfxFieldLowpassEnable")).toBe("Enable low-pass");
+    expect(translate("en", "sfxFieldLowpassClear")).toBe("Clear low-pass");
   });
 
   it("defines the SFX free-text preference labels, placeholders and accessible names in all four languages", () => {

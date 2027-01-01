@@ -8,14 +8,17 @@ import {
 } from "./audio/sfx";
 import {
   SFX_AUTO_RENDER_DEBOUNCE_MS,
+  SFX_DEFAULT_LOWPASS_HZ,
   SFX_DEFAULT_NOISE_LAYER,
   SFX_DEFAULT_TONE_LAYER,
   addSfxLayer,
   canEditSfxForm,
+  clearSfxLayerLowpass,
   createSfxAttemptTokens,
   createSfxAutoRenderController,
   createSfxAutoRenderSession,
   editSfxNumberField,
+  enableSfxLayerLowpass,
   formatSfxRecipeJson,
   moveSfxLayer,
   parseSfxNumberInput,
@@ -31,7 +34,7 @@ import { isSfxResultCurrent, sfxInputSnapshot, type SfxRenderAttempt } from "./s
 
 function baseRecipe(): SfxRecipe {
   return {
-    recipe_version: "1.0",
+    recipe_version: "1.1",
     seed: 42,
     layers: [
       {
@@ -63,12 +66,14 @@ function valid(recipe: SfxRecipe): boolean {
 
 describe("SFX recipe parameter editing", () => {
   it("uses valid default layers for tone and noise", () => {
-    expect(valid({ recipe_version: "1.0", seed: 0, layers: [{ ...SFX_DEFAULT_TONE_LAYER }] })).toBe(
+    expect(valid({ recipe_version: "1.1", seed: 0, layers: [{ ...SFX_DEFAULT_TONE_LAYER }] })).toBe(
       true,
     );
     expect(
-      valid({ recipe_version: "1.0", seed: 0, layers: [{ ...SFX_DEFAULT_NOISE_LAYER }] }),
+      valid({ recipe_version: "1.1", seed: 0, layers: [{ ...SFX_DEFAULT_NOISE_LAYER }] }),
     ).toBe(true);
+    expect(Object.hasOwn(SFX_DEFAULT_TONE_LAYER, "lowpass_hz")).toBe(false);
+    expect(Object.hasOwn(SFX_DEFAULT_NOISE_LAYER, "lowpass_hz")).toBe(false);
     expect(SFX_DEFAULT_TONE_LAYER).toEqual({
       kind: "tone",
       waveform: "sine",
@@ -196,6 +201,74 @@ describe("SFX recipe parameter editing", () => {
       10,
     ).layers[1] as SfxNoiseLayer;
     expect(noise.duration_ms).toBe(10);
+  });
+
+  it("enables, edits and clears optional lowpass_hz on tone and noise layers", () => {
+    const recipe = baseRecipe();
+    expect(SFX_DEFAULT_LOWPASS_HZ).toBe(4000);
+
+    const enabledTone = enableSfxLayerLowpass(recipe, 0);
+    expect(enabledTone.layers[0]!.lowpass_hz).toBe(4000);
+    expect(enabledTone.layers[1]!.lowpass_hz).toBeUndefined();
+    expect(valid(enabledTone)).toBe(true);
+    expect(enableSfxLayerLowpass(enabledTone, 0)).toBe(enabledTone);
+
+    const editedTone = setSfxLayerNumberField(enabledTone, 0, "lowpass_hz", 20);
+    expect(editedTone.layers[0]!.lowpass_hz).toBe(20);
+    expect(valid(editedTone)).toBe(true);
+    const endpoint = setSfxLayerNumberField(enabledTone, 0, "lowpass_hz", 16000);
+    expect(valid(endpoint)).toBe(true);
+    const invalid = setSfxLayerNumberField(enabledTone, 0, "lowpass_hz", 19);
+    expect(invalid.layers[0]!.lowpass_hz).toBe(19);
+    expect(valid(invalid)).toBe(false);
+    const otherInvalid = setSfxLayerNumberField(enabledTone, 0, "lowpass_hz", 0);
+    expect(otherInvalid.layers[0]!.lowpass_hz).toBe(0);
+    expect(valid(otherInvalid)).toBe(false);
+
+    const clearedTone = clearSfxLayerLowpass(editedTone, 0);
+    expect(Object.hasOwn(clearedTone.layers[0]!, "lowpass_hz")).toBe(false);
+    expect(JSON.stringify(clearedTone)).not.toContain("lowpass_hz");
+    expect(valid(clearedTone)).toBe(true);
+    expect(clearSfxLayerLowpass(clearedTone, 0)).toBe(clearedTone);
+
+    const enabledNoise = enableSfxLayerLowpass(recipe, 1);
+    expect(enabledNoise.layers[1]!.lowpass_hz).toBe(4000);
+    expect(valid(enabledNoise)).toBe(true);
+    expect(enableSfxLayerLowpass(recipe, 9)).toBe(recipe);
+    expect(clearSfxLayerLowpass(recipe, 9)).toBe(recipe);
+  });
+
+  it("keeps lowpass_hz across kind switches and adds no lowpass to new layers", () => {
+    const recipe = baseRecipe();
+    const filtered = enableSfxLayerLowpass(recipe, 0);
+    const asNoise = setSfxLayerKind(filtered, 0, "noise");
+    expect(asNoise.layers[0]).toMatchObject({ kind: "noise", lowpass_hz: 4000 });
+    expect(valid(asNoise)).toBe(true);
+    const asTone = setSfxLayerKind(asNoise, 0, "tone");
+    expect(asTone.layers[0]).toMatchObject({ kind: "tone", lowpass_hz: 4000 });
+    expect(valid(asTone)).toBe(true);
+
+    const addedTone = addSfxLayer(recipe, "tone");
+    expect(Object.hasOwn(addedTone.layers.at(-1)!, "lowpass_hz")).toBe(false);
+    const addedNoise = addSfxLayer(recipe, "noise");
+    expect(Object.hasOwn(addedNoise.layers.at(-1)!, "lowpass_hz")).toBe(false);
+  });
+
+  it("reports temporary lowpass number text as invalid input without writing or clamping", () => {
+    const recipe = enableSfxLayerLowpass(baseRecipe(), 0);
+    const text = formatSfxRecipeJson(recipe);
+    const apply = (current: SfxRecipe, value: number) =>
+      setSfxLayerNumberField(current, 0, "lowpass_hz", value);
+    const changed = editSfxNumberField(recipe, text, apply, "1200");
+    expect(changed.status).toBe("changed");
+    if (changed.status === "changed") {
+      expect(changed.recipe.layers[0]!.lowpass_hz).toBe(1200);
+    }
+    for (const raw of ["", "  ", "abc", "1e400", "NaN"]) {
+      expect(editSfxNumberField(recipe, text, apply, raw), raw).toEqual({
+        status: "invalid-input",
+      });
+    }
   });
 
   it("formats deterministic JSON text", () => {

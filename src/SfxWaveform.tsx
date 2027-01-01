@@ -9,7 +9,6 @@ export function SfxWaveform({ render, stale }: { render: SfxRender | null; stale
   if (!waveform.available) {
     return (
       <figure className="sfx-waveform sfx-waveform-empty">
-        <figcaption>{t("sfxWaveformHeading")}</figcaption>
         <p className="muted" role="status">
           {t("sfxWaveformEmpty")}
         </p>
@@ -21,7 +20,6 @@ export function SfxWaveform({ render, stale }: { render: SfxRender | null; stale
   const label = t(stale ? "sfxWaveformLabelStale" : "sfxWaveformLabel", { duration });
   return (
     <figure className={stale ? "sfx-waveform sfx-waveform-stale" : "sfx-waveform"}>
-      <figcaption>{t("sfxWaveformHeading")}</figcaption>
       <svg
         className="sfx-waveform-graphic"
         role="img"

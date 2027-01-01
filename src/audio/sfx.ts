@@ -6,6 +6,7 @@ export type SfxLayerCommon = {
   gain: number;
   attack_ms: number;
   release_ms: number;
+  lowpass_hz?: number;
 };
 
 export type SfxWaveform = "sine" | "triangle" | "square" | "sawtooth";
@@ -19,7 +20,7 @@ export type SfxToneLayer = SfxLayerCommon & {
 
 export type SfxNoiseLayer = SfxLayerCommon & { kind: "noise" };
 export type SfxLayer = SfxToneLayer | SfxNoiseLayer;
-export type SfxRecipe = { recipe_version: "1.0"; seed: number; layers: SfxLayer[] };
+export type SfxRecipe = { recipe_version: "1.1"; seed: number; layers: SfxLayer[] };
 
 export type SfxIssue = { code: string; path: string; message: string; hint?: string };
 export type SfxRecipeResult =
@@ -46,8 +47,17 @@ export type SfxErrorCode =
 
 const SAMPLE_RATE = 44100;
 const MAX_DURATION_MS = 2000;
+export const SFX_LOWPASS_Q = 0.7071067811865476;
 const ROOT_FIELDS = ["recipe_version", "seed", "layers"];
-const COMMON_FIELDS = ["kind", "start_ms", "duration_ms", "gain", "attack_ms", "release_ms"];
+const COMMON_FIELDS = [
+  "kind",
+  "start_ms",
+  "duration_ms",
+  "gain",
+  "attack_ms",
+  "release_ms",
+  "lowpass_hz",
+];
 const TONE_FIELDS = ["waveform", "frequency_start_hz", "frequency_end_hz"];
 const WAVEFORMS = ["sine", "triangle", "square", "sawtooth"];
 
@@ -146,6 +156,26 @@ function readLayer(value: unknown, index: number, issues: SfxIssue[]): SfxLayer 
   const attack = readNumber(value, "attack_ms", path, { min: 0, max: 2000, integer: true }, issues);
   const release = readNumber(value, "release_ms", path, { min: 0, max: 2000, integer: true }, issues);
 
+  let lowpass: number | undefined;
+  let lowpassValid = true;
+  if (Object.hasOwn(value, "lowpass_hz")) {
+    const fieldPath = pointer(path, "lowpass_hz");
+    const raw = value.lowpass_hz;
+    if (typeof raw !== "number") {
+      issues.push({ code: "E_SFX_SHAPE", path: fieldPath, message: "Expected a number." });
+      lowpassValid = false;
+    } else if (!Number.isFinite(raw) || raw < 20 || raw > 16000) {
+      issues.push({
+        code: "E_SFX_RANGE",
+        path: fieldPath,
+        message: "Expected a finite number in the range 20..16000.",
+      });
+      lowpassValid = false;
+    } else {
+      lowpass = raw;
+    }
+  }
+
   let waveform: string | undefined;
   let frequencyStart: number | undefined;
   let frequencyEnd: number | undefined;
@@ -198,6 +228,8 @@ function readLayer(value: unknown, index: number, issues: SfxIssue[]): SfxLayer 
     });
   }
 
+  if (!lowpassValid) return undefined;
+  const lowpassField = lowpass !== undefined ? { lowpass_hz: lowpass } : {};
   if (
     kind === "tone" &&
     waveform !== undefined &&
@@ -219,6 +251,7 @@ function readLayer(value: unknown, index: number, issues: SfxIssue[]): SfxLayer 
       gain,
       attack_ms: attack,
       release_ms: release,
+      ...lowpassField,
     };
   }
   if (
@@ -236,6 +269,7 @@ function readLayer(value: unknown, index: number, issues: SfxIssue[]): SfxLayer 
       gain,
       attack_ms: attack,
       release_ms: release,
+      ...lowpassField,
     };
   }
   return undefined;
@@ -264,11 +298,11 @@ export function validateSfxRecipe(value: unknown): SfxRecipeResult {
 
   const issues: SfxIssue[] = [];
   addUnknownFieldIssues(value, ROOT_FIELDS, "", issues);
-  if (value.recipe_version !== "1.0") {
+  if (value.recipe_version !== "1.1") {
     issues.push({
       code: "E_SFX_VERSION",
       path: "/recipe_version",
-      message: 'Expected recipe_version "1.0".',
+      message: 'Expected recipe_version "1.1".',
     });
   }
   const seed = readNumber(value, "seed", "", { min: 0, max: 0xffffffff, integer: true }, issues);
@@ -326,7 +360,7 @@ export function validateSfxRecipe(value: unknown): SfxRecipeResult {
   }
 
   if (issues.length > 0) return { ok: false, issues: sortIssues(issues) };
-  return { ok: true, recipe: { recipe_version: "1.0", seed: seed!, layers } };
+  return { ok: true, recipe: { recipe_version: "1.1", seed: seed!, layers } };
 }
 
 function frameAt(milliseconds: number): number {
@@ -393,12 +427,22 @@ export async function renderSfxRecipe(recipe: SfxRecipe): Promise<SfxRender> {
       else gain.gain.setValueAtTime(0, endTime);
       gain.connect(master);
 
+      let layerInput: AudioNode = gain;
+      if (layer.lowpass_hz !== undefined) {
+        const filter = context.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.value = layer.lowpass_hz;
+        filter.Q.value = SFX_LOWPASS_Q;
+        filter.connect(gain);
+        layerInput = filter;
+      }
+
       if (layer.kind === "tone") {
         const oscillator = context.createOscillator();
         oscillator.type = layer.waveform;
         oscillator.frequency.setValueAtTime(layer.frequency_start_hz, startTime);
         oscillator.frequency.linearRampToValueAtTime(layer.frequency_end_hz, endTime);
-        oscillator.connect(gain);
+        oscillator.connect(layerInput);
         oscillator.start(startTime);
         oscillator.stop(endTime);
       } else {
@@ -407,7 +451,7 @@ export async function renderSfxRecipe(recipe: SfxRecipe): Promise<SfxRender> {
         noiseBuffer.getChannelData(0).set(xorshift32Noise(validatedRecipe.seed, index, noiseFrames));
         const source = context.createBufferSource();
         source.buffer = noiseBuffer;
-        source.connect(gain);
+        source.connect(layerInput);
         source.start(startTime);
         source.stop(endTime);
       }

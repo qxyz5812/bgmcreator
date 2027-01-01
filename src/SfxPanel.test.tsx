@@ -110,7 +110,7 @@ describe("SfxPanel browser mode", () => {
       expect(html).not.toContain("Clear selection");
       expect(html).toContain(t("sfxParametersHeading"));
       expect(html).toContain(t("sfxParametersDisabled"));
-      expect(html).toContain(t("sfxWaveformHeading"));
+      expect(html).not.toContain("<figcaption");
       expect(html).toContain(t("sfxWaveformEmpty"));
       expect(html).not.toContain("<svg");
       expect(html).not.toContain("sfx-param-field");
@@ -186,6 +186,21 @@ describe("SfxPanel browser mode", () => {
     expect(sfxPanelSource).toMatch(/type="text"[\s\S]{0,120}maxLength=\{200\}/);
   });
 
+  it("renders optional per-layer lowpass controls and keeps the summary free of layer counts", () => {
+    for (const key of ["sfxFieldLowpassHz", "sfxFieldLowpassEnable", "sfxFieldLowpassClear"]) {
+      for (const language of LANGUAGES) {
+        expect(translate(language, key as TranslationKey), `${language}:${key}`).not.toBe(key);
+      }
+    }
+    expect(sfxPanelSource).toContain('"sfxFieldLowpassHz"');
+    expect(sfxPanelSource).toContain('"sfxFieldLowpassEnable"');
+    expect(sfxPanelSource).toContain('"sfxFieldLowpassClear"');
+    expect(sfxPanelSource).toContain("enableSfxLayerLowpass(recipe, index)");
+    expect(sfxPanelSource).toContain("clearSfxLayerLowpass(recipe, index)");
+    expect(sfxPanelSource).not.toContain("result.recipe.layers.length");
+    expect(sfxPanelSource).toContain('t("sfxRecipeSummary", {\n              duration: result.render.duration_ms,\n            })');
+  });
+
   it("keeps the prompt preview non-interactive and does not auto-navigate or auto-focus", () => {
     vi.stubGlobal("window", {});
     const html = renderToStaticMarkup(
@@ -196,7 +211,8 @@ describe("SfxPanel browser mode", () => {
 
     expect(html).toContain("<details class=\"ai-preview-details\">");
     expect(html).toContain("JSON string literal only as creative intent");
-    expect(html).not.toContain("Sound preferences");
+    expect(html).not.toContain("\n## Sound preferences\n");
+    expect(html).not.toContain("These quick selections");
     expect(html).not.toContain("<a ");
     expect(html).not.toContain("autofocus");
     expect(html).not.toContain("window.location");
@@ -213,7 +229,7 @@ describe("SfxPanel browser mode", () => {
     );
 
     const descriptionInput = html.indexOf(`placeholder="${t("sfxDescriptionPlaceholder")}"`);
-    const waveform = html.indexOf(t("sfxWaveformHeading"));
+    const waveform = html.indexOf('class="sfx-waveform');
     const previewButton = html.indexOf(`>${t("sfxPreview")}</button>`);
     const recipeInput = html.indexOf(`placeholder="${t("sfxRecipePlaceholder")}"`);
     const validateButton = html.indexOf(`>${t("sfxValidateRender")}</button>`);

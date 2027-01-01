@@ -5,6 +5,7 @@ import type { SfxRender } from "./audio/sfx";
 import { LanguageProvider, LANGUAGES, translate } from "./i18n";
 import { SfxWaveform } from "./SfxWaveform";
 import {
+  SFX_WAVEFORM_COLUMN_COUNT,
   SFX_WAVEFORM_HEIGHT,
   SFX_WAVEFORM_WIDTH,
   deriveSfxWaveform,
@@ -94,10 +95,40 @@ describe("read-only waveform derivation", () => {
     expect(data.columns.every((column) => Number.isFinite(column.min) && Number.isFinite(column.max))).toBe(true);
     expect(data.columns.some((column) => column.max > 0.4)).toBe(true);
     expect(data.columns.some((column) => column.min < -0.4)).toBe(true);
-    expect(data.columns.some((column) => column.max > column.min)).toBe(true);
+    expect(new Set(data.columns.map((column) => column.max)).size).toBeGreaterThan(1);
     expect(data.path.length).toBeGreaterThan(10);
     expect(data.width).toBe(SFX_WAVEFORM_WIDTH);
+    expect(data.width).toBeGreaterThanOrEqual(960);
     expect(data.height).toBe(SFX_WAVEFORM_HEIGHT);
+    expect(data.columns).toHaveLength(882);
+  });
+
+  it("defaults to at least 960 columns and gives every frame a column for short renders", () => {
+    expect(SFX_WAVEFORM_COLUMN_COUNT).toBeGreaterThanOrEqual(960);
+    expect(SFX_WAVEFORM_WIDTH).toBeGreaterThanOrEqual(960);
+
+    const longRender = fakeRender(
+      Array.from({ length: 4410 }, (_, index) => Math.sin(index / 5) * 0.25),
+    );
+    const longData = deriveSfxWaveform(longRender);
+    expect(longData.available).toBe(true);
+    if (!longData.available) return;
+    expect(longData.columns).toHaveLength(SFX_WAVEFORM_COLUMN_COUNT);
+    expect(longData.columns).toHaveLength(960);
+    expect(longData.path.split(" L")).toHaveLength(960 * 2 + 2);
+
+    // Amplitudes stay absolute; a 0.25 sample is not stretched to full height.
+    const flatData = deriveSfxWaveform(fakeRender(Array.from({ length: 1000 }, () => 0.25)));
+    expect(flatData.available).toBe(true);
+    if (!flatData.available) return;
+    expect(flatData.columns.every((column) => column.min === 0.25 && column.max === 0.25)).toBe(true);
+    expect(flatData.path.startsWith("M0 24")).toBe(true); // (1 - 0.25) / 2 * 64 = 24
+
+    const shortRender = fakeRender(Array.from({ length: 400 }, () => 0.5));
+    const shortData = deriveSfxWaveform(shortRender);
+    expect(shortData.available).toBe(true);
+    if (!shortData.available) return;
+    expect(shortData.columns).toHaveLength(400);
   });
 
   it("caps columns at the frame count and never modifies the buffer samples", () => {
@@ -133,7 +164,8 @@ describe("SfxWaveform component", () => {
       </LanguageProvider>,
     );
     expect(current).toContain('role="img"');
-    expect(current).toContain("Read-only waveform");
+    expect(current).not.toContain("<figcaption");
+    expect(current).not.toContain("Read-only");
     expect(current).toContain("20 ms");
     expect(current).toContain("not editable");
     expect(current).toContain("sfx-waveform-baseline");
@@ -161,6 +193,11 @@ describe("SfxWaveform component", () => {
         </LanguageProvider>,
       );
       expect(html).toContain(translate(language, "sfxWaveformEmpty"));
+      expect(html).not.toContain("<figcaption");
+      expect(html).not.toContain("Read-only");
+      expect(html).not.toContain("只读波形");
+      expect(html).not.toContain("唯讀波形");
+      expect(html).not.toContain("読み取り専用の波形");
       expect(html).not.toContain("<svg");
       expect(html).not.toContain("sfx-waveform-path");
     }

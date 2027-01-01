@@ -52,9 +52,11 @@ import {
   SFX_MIN_LAYERS,
   addSfxLayer,
   canEditSfxForm,
+  clearSfxLayerLowpass,
   createSfxAttemptTokens,
   createSfxAutoRenderController,
   editSfxNumberField,
+  enableSfxLayerLowpass,
   formatSfxRecipeJson,
   moveSfxLayer,
   removeSfxLayer,
@@ -613,7 +615,6 @@ export function SfxPanel({
         {result && (
           <p className={resultCurrent ? "sfx-ready" : "status"}>
             {t("sfxRecipeSummary", {
-              layers: result.recipe.layers.length,
               duration: result.render.duration_ms,
             })}
           </p>
@@ -720,6 +721,7 @@ export function SfxPanel({
                 const prefix = `layer:${index}:`;
                 const canMoveUp = index > 0;
                 const canMoveDown = index < formRecipe.layers.length - 1;
+                const lowpass = layer.lowpass_hz;
                 return (
                   <fieldset className="sfx-layer" key={index}>
                     <legend>{t("sfxFieldLayer", { n: index + 1 })}</legend>
@@ -797,6 +799,36 @@ export function SfxPanel({
                         (recipe, value) =>
                           setSfxLayerNumberField(recipe, index, "release_ms", value),
                       )}
+                      <label className="sfx-checkbox sfx-lowpass-toggle">
+                        <input
+                          type="checkbox"
+                          checked={lowpass !== undefined}
+                          disabled={!formEditable}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            applyFormEdit(
+                              (recipe) =>
+                                checked
+                                  ? enableSfxLayerLowpass(recipe, index)
+                                  : clearSfxLayerLowpass(recipe, index),
+                              true,
+                            );
+                          }}
+                        />
+                        {t(
+                          lowpass !== undefined
+                            ? "sfxFieldLowpassClear"
+                            : "sfxFieldLowpassEnable",
+                        )}
+                      </label>
+                      {lowpass !== undefined &&
+                        numberField(
+                          "sfxFieldLowpassHz",
+                          `${prefix}lowpass_hz`,
+                          lowpass,
+                          (recipe, value) =>
+                            setSfxLayerNumberField(recipe, index, "lowpass_hz", value),
+                        )}
                       {layer.kind === "tone" &&
                         numberField(
                           "sfxFieldFrequencyStartHz",

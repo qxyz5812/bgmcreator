@@ -27,7 +27,7 @@ function feedbackSpy() {
 }
 
 const recipe: SfxRecipe = {
-  recipe_version: "1.0",
+  recipe_version: "1.1",
   seed: 1,
   layers: [
     { kind: "noise", start_ms: 0, duration_ms: 20, gain: 0.1, attack_ms: 0, release_ms: 0 },

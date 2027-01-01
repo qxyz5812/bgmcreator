@@ -16,6 +16,7 @@ export const SFX_AUTO_RENDER_DEBOUNCE_MS = 250;
 
 export const SFX_MIN_LAYERS = 1;
 export const SFX_MAX_LAYERS = 4;
+export const SFX_DEFAULT_LOWPASS_HZ = 4000;
 
 export const SFX_DEFAULT_TONE_LAYER: SfxToneLayer = {
   kind: "tone",
@@ -44,6 +45,7 @@ export type SfxLayerNumberField =
   | "gain"
   | "attack_ms"
   | "release_ms"
+  | "lowpass_hz"
   | "frequency_start_hz"
   | "frequency_end_hz";
 
@@ -105,6 +107,7 @@ export function setSfxLayerKind(
 ): SfxRecipe {
   const layer = recipe.layers[index];
   if (!layer || layer.kind === kind) return recipe;
+  const lowpass = layer.lowpass_hz !== undefined ? { lowpass_hz: layer.lowpass_hz } : {};
   const updated: SfxLayer =
     kind === "noise"
       ? {
@@ -114,6 +117,7 @@ export function setSfxLayerKind(
           gain: layer.gain,
           attack_ms: layer.attack_ms,
           release_ms: layer.release_ms,
+          ...lowpass,
         }
       : {
           kind: "tone",
@@ -125,7 +129,25 @@ export function setSfxLayerKind(
           gain: layer.gain,
           attack_ms: layer.attack_ms,
           release_ms: layer.release_ms,
+          ...lowpass,
         };
+  return {
+    ...recipe,
+    layers: recipe.layers.map((item, itemIndex) => (itemIndex === index ? updated : item)),
+  };
+}
+
+export function enableSfxLayerLowpass(recipe: SfxRecipe, index: number): SfxRecipe {
+  const layer = recipe.layers[index];
+  if (!layer || layer.lowpass_hz !== undefined) return recipe;
+  return setSfxLayerNumberField(recipe, index, "lowpass_hz", SFX_DEFAULT_LOWPASS_HZ);
+}
+
+export function clearSfxLayerLowpass(recipe: SfxRecipe, index: number): SfxRecipe {
+  const layer = recipe.layers[index];
+  if (!layer || !Object.hasOwn(layer, "lowpass_hz")) return recipe;
+  const updated = { ...layer };
+  delete updated.lowpass_hz;
   return {
     ...recipe,
     layers: recipe.layers.map((item, itemIndex) => (itemIndex === index ? updated : item)),

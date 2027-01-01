@@ -1,7 +1,7 @@
 import type { SfxRender } from "./audio/sfx";
 
-export const SFX_WAVEFORM_COLUMN_COUNT = 240;
-export const SFX_WAVEFORM_WIDTH = 240;
+export const SFX_WAVEFORM_COLUMN_COUNT = 960;
+export const SFX_WAVEFORM_WIDTH = 960;
 export const SFX_WAVEFORM_HEIGHT = 64;
 
 export type SfxWaveformColumn = { min: number; max: number };
