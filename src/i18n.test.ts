@@ -113,7 +113,7 @@ describe("translate", () => {
   it("keeps the original English strings", () => {
     expect(translate("en", "tabEdit")).toBe("Edit");
     expect(translate("en", "statusDemoLoaded")).toBe("Demo project loaded.");
-    expect(translate("en", "subtitle")).toBe("Easily make music & SFX with prompts");
+    expect(translate("en", "subtitle")).toBe("Describe it, get music & SFX");
   });
 
   it("translates key labels per language", () => {
@@ -906,8 +906,8 @@ describe("translate", () => {
   });
 
   it("uses the product subtitle and accurate add-bar copy in all languages", () => {
-    expect(translate("zh-Hans", "subtitle")).toBe("用提示词，轻松做音乐与音效");
-    expect(translate("zh-Hant", "subtitle")).toBe("用提示詞，輕鬆做音樂與音效");
+    expect(translate("zh-Hans", "subtitle")).toBe("说一句，做出音乐与音效");
+    expect(translate("zh-Hant", "subtitle")).toBe("說一句，做出音樂與音效");
     expect(translate("en", "addBarTitle")).toBe(
       "Appends one bar. A Loop that ends at the project end is extended with it.",
     );
@@ -1213,7 +1213,7 @@ describe("translate", () => {
     expect(translate("ja", "theme")).toBe("テーマ");
     expect(translate("ja", "themeDark")).toBe("ダーク");
     expect(translate("ja", "themeLight")).toBe("ライト");
-    expect(translate("ja", "subtitle")).toBe("プロンプトで手軽に音楽・効果音");
+    expect(translate("ja", "subtitle")).toBe("ひとことで、音楽と効果音");
 
     expect(translate("ja", "statusDemoLoaded")).toBe("デモプロジェクトを読み込みました。");
     expect(translate("ja", "statusLoaded", { name: "demo.json" })).toBe("demo.json を読み込みました。");
