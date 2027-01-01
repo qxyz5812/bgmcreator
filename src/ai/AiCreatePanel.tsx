@@ -1,14 +1,15 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { uiChime } from "../audio/uiChime";
 import { formatMessage, useI18n, type TranslationKey, type UiMessage } from "../i18n";
-import { parseProject } from "../project";
 import {
   isTauri,
   listSoundSources,
   validateJson,
 } from "../tauri";
-import { parseAiProject } from "./parse";
+import type { AppFeedback, AppToast } from "../uiFeedback";
+import { startAiCreateGeneration, startAiLoad, type AiLoadDeps } from "./aiCreateFlow";
 import {
   DEFAULT_BRIEF,
   barsFromDuration,
@@ -38,8 +39,10 @@ import {
 type Props = {
   provider: AiProviderSettings;
   onOpenSettings: () => void;
-  /** Called only after the pasted JSON passed the available checks. */
-  onLoad: (json: string) => void;
+  /** Called only after the text passed the available checks; false or a throw means load failed. */
+  onLoad: (json: string) => boolean | void;
+  /** App-level toast notification; chime playback is handled beside it. */
+  onNotify?: (toast: AppToast) => void;
   /** True while WAV export runs; loading would race the export's status/manifest. */
   disabled?: boolean;
   /** True while the AI Create tab is visible; refreshes selectable sources. */
@@ -64,6 +67,7 @@ export function AiCreatePanel({
   provider,
   onOpenSettings,
   onLoad,
+  onNotify,
   disabled = false,
   active = true,
 }: Props) {
@@ -80,7 +84,9 @@ export function AiCreatePanel({
   const [message, setMessage] = useState<UiMessage | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [generationFinished, setGenerationFinished] = useState(false);
+  const [generationStatus, setGenerationStatus] = useState<
+    "idle" | "loaded" | "autoLoadFailed"
+  >("idle");
   const [sourceSnapshot, setSourceSnapshot] = useState<SoundSourceSnapshot>(
     emptySoundSourceSnapshot,
   );
@@ -116,6 +122,23 @@ export function AiCreatePanel({
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
   const loadHighlighted =
     !generating && result.trim() !== "" && result !== lastLoadedContent && !disabled;
+  const feedback = useMemo<AppFeedback>(
+    () => ({
+      onToast: onNotify,
+      onChime: (kind) => void uiChime.play(kind),
+    }),
+    [onNotify],
+  );
+
+  function loadDeps(): AiLoadDeps {
+    return {
+      desktop,
+      validateJson,
+      onLoad,
+      feedback,
+      prepareChime: () => uiChime.prepare(),
+    };
+  }
 
   useEffect(() => {
     const refresh = requestSoundSourceRefresh(desktop, active, listSoundSources);
@@ -218,78 +241,47 @@ export function AiCreatePanel({
   }
 
   async function loadFromText(text: string) {
-    const parsed = parseAiProject(text);
-    if (!parsed.ok) {
-      setError({ raw: parsed.error });
+    const outcome = await startAiLoad(text, "toastAiProjectLoaded", loadDeps());
+    if (outcome.ok) {
+      setError(null);
+      setLastLoadedContent(text);
+      setGenerationStatus("idle");
+      setMessage(outcome.message);
+    } else {
+      setError(outcome.error);
       setMessage(null);
-      return;
     }
-    const json = JSON.stringify(parsed.value, null, 2);
-
-    if (desktop) {
-      try {
-        const report = await validateJson(json);
-        if (report.errors.length > 0) {
-          setError({
-            raw: report.errors
-              .map((issue) => `${issue.code} ${issue.path || "/"} — ${issue.message}`)
-              .join("\n"),
-          });
-          setMessage(null);
-          return;
-        }
-        setError(null);
-        onLoad(json);
-        setLastLoadedContent(text);
-        setGenerationFinished(false);
-        setMessage(
-          report.warnings.length > 0
-            ? { key: "aiProjectLoadedWithWarnings", params: { warnings: report.warnings.length } }
-            : { key: "statusAiProjectLoaded" },
-        );
-      } catch (failure) {
-        setError({ key: "validationFailed", params: { error: String(failure) } });
-        setMessage(null);
-      }
-      return;
-    }
-
-    const view = parseProject(json);
-    if (!view.project) {
-      setError({ key: "couldNotReadProject", params: { error: view.error ?? "" } });
-      setMessage(null);
-      return;
-    }
-    if (view.project.schema_version !== "1.0" || view.project.ppq !== 480) {
-      setError({ key: "unsupportedProject" });
-      setMessage(null);
-      return;
-    }
-    setError(null);
-    onLoad(json);
-    setLastLoadedContent(text);
-    setGenerationFinished(false);
-    setMessage({ key: "aiProjectLoadedBrowser" });
   }
 
   async function generate() {
     setGenerating(true);
-    setGenerationFinished(false);
+    setGenerationStatus("idle");
     setError(null);
     setMessage(null);
     setResult("");
     try {
-      const text = await requestAiProject(
-        provider,
-        prompt,
-        (url, init) => tauriFetch(url, init),
-        (accumulated) => setResult(accumulated),
-      );
-      setResult(text);
-      setGenerationFinished(true);
-    } catch (failure) {
-      setError({ raw: failure instanceof Error ? failure.message : String(failure) });
-      setMessage(null);
+      const outcome = await startAiCreateGeneration({
+        request: (onText) =>
+          requestAiProject(provider, prompt, (url, init) => tauriFetch(url, init), onText),
+        onText: (text) => setResult(text),
+        prepareChime: () => uiChime.prepare(),
+        load: loadDeps(),
+      });
+      setResult(outcome.text);
+      if (outcome.outcome === "loaded") {
+        setError(null);
+        setMessage(outcome.message);
+        setLastLoadedContent(outcome.text);
+        setGenerationStatus("loaded");
+      } else if (outcome.outcome === "autoLoadFailed") {
+        setError(outcome.error);
+        setMessage(null);
+        setGenerationStatus("autoLoadFailed");
+      } else {
+        setError(outcome.error);
+        setMessage(null);
+        setGenerationStatus("idle");
+      }
     } finally {
       setGenerating(false);
     }
@@ -486,6 +478,8 @@ export function AiCreatePanel({
         <div className="ai-actions">
           <button
             type="button"
+            className="ai-primary"
+            data-primary="true"
             onClick={() => void generate()}
             disabled={disabled || generating || !providerReady}
           >
@@ -493,14 +487,24 @@ export function AiCreatePanel({
           </button>
           <span
             className={
-              generationFinished && !generating
-                ? "ai-generation-status ai-generation-finished"
-                : "ai-generation-status"
+              generating
+                ? "ai-generation-status"
+                : generationStatus === "loaded"
+                  ? "ai-generation-status ai-generation-finished"
+                  : generationStatus === "autoLoadFailed"
+                    ? "ai-generation-status ai-generation-failed"
+                    : "ai-generation-status"
             }
             role="status"
             aria-live="polite"
           >
-            {generating ? t("requestingProvider") : generationFinished ? t("generationFinished") : ""}
+            {generating
+              ? t("requestingProvider")
+              : generationStatus === "loaded"
+                ? t("generationLoaded")
+                : generationStatus === "autoLoadFailed"
+                  ? t("generationAutoLoadFailed")
+                  : ""}
           </span>
         </div>
       )}

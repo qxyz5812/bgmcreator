@@ -49,6 +49,13 @@ import { VersionsPanel } from "./VersionsPanel";
 import { SoundSourcesPanel } from "./SoundSourcesPanel";
 import { applyTheme, isTheme, loadTheme, saveTheme, type Theme } from "./theme";
 import {
+  createToastController,
+  toastA11y,
+  type AppToast,
+  type AppToastState,
+  type ToastController,
+} from "./uiFeedback";
+import {
   applyProjectToJson,
   barTicks,
   findUnparsedNoteTracks,
@@ -208,6 +215,11 @@ export function App() {
   const [selectedNotesContext, setSelectedNotesContext] =
     useState<SelectedNotesContext | null>(null);
   const [aiNotice, setAiNotice] = useState<{ summary: string; warnings: number } | null>(null);
+  const [toastState, setToastState] = useState<AppToastState | null>(null);
+  const toastController = useRef<ToastController | null>(null);
+  if (!toastController.current) {
+    toastController.current = createToastController(setToastState);
+  }
   const jsonText = history.present;
   const parsed = useMemo(() => parseProject(jsonText), [jsonText]);
   const invalidNoteTracks = useMemo(
@@ -215,6 +227,12 @@ export function App() {
     [jsonText, parsed],
   );
   const desktop = isTauri();
+
+  useEffect(() => () => toastController.current?.dispose(), []);
+
+  const notifyToast = useCallback((toast: AppToast) => {
+    toastController.current?.show(toast.kind, toast.messageKey);
+  }, []);
 
   function enqueueCredential<T>(task: () => Promise<T>): Promise<T> {
     const run = credentialQueue.current.then(task, task);
@@ -368,8 +386,8 @@ export function App() {
     }
   }
 
-  function loadAiProject(text: string) {
-    loadProjectText(text, { key: "statusAiProjectLoaded" }, true, "record");
+  function loadAiProject(text: string): boolean {
+    return loadProjectText(text, { key: "statusAiProjectLoaded" }, true, "record");
   }
 
   function loadModifiedProject(text: string, summary: string, warnings: number) {
@@ -746,6 +764,7 @@ export function App() {
   const languageName =
     LANGUAGE_OPTIONS.find((option) => option.value === language)?.label ?? "English";
   const themeName = theme === "dark" ? t("themeDark") : t("themeLight");
+  const activeToastA11y = toastState ? toastA11y(toastState.toast.kind) : null;
 
   return (
     <main className="app" onContextMenu={handleContextMenu}>
@@ -1059,6 +1078,7 @@ export function App() {
           provider={provider}
           onOpenSettings={() => setActiveTab("settings")}
           onLoad={loadAiProject}
+          onNotify={notifyToast}
           disabled={exporting || busy}
           active={activeTab === "ai-create"}
         />
@@ -1170,6 +1190,22 @@ export function App() {
           </p>
         </footer>
       </div>
+      {toastState && activeToastA11y && (
+        <div
+          key={toastState.id}
+          className={`app-toast app-toast-${toastState.toast.kind}`}
+          role={activeToastA11y.role}
+          aria-live={activeToastA11y.ariaLive}
+          aria-atomic="true"
+        >
+          <span className="app-toast-prefix">
+            {t(
+              toastState.toast.kind === "failure" ? "toastFailurePrefix" : "toastSuccessPrefix",
+            )}
+          </span>
+          {t(toastState.toast.messageKey)}
+        </div>
+      )}
     </main>
   );
 }

@@ -840,7 +840,9 @@ describe("translate", () => {
       "freeTextLabel",
       "generate",
       "requestingProvider",
-      "generationFinished",
+      "generationLoaded",
+      "generationAutoLoadFailed",
+      "aiLoadFailed",
       "aiResult",
       "aiResultNote",
       "aiResultPlaceholder",
@@ -864,14 +866,18 @@ describe("translate", () => {
     expect(translate("zh-Hans", "requestingProvider")).toBe("正在生成…");
     expect(translate("zh-Hant", "requestingProvider")).toBe("正在生成…");
     expect(translate("ja", "requestingProvider")).toBe("生成中…");
-    expect(translate("en", "generationFinished")).toBe(
-      "Generation finished. Review or edit the result, then load it.",
+    expect(translate("en", "generationLoaded")).toBe(
+      "Generation finished and the project was loaded.",
     );
-    expect(translate("zh-Hans", "generationFinished")).toBe("生成完成。请检查或修改结果后加载。");
-    expect(translate("zh-Hant", "generationFinished")).toBe("生成完成。請檢查或修改結果後載入。");
-    expect(translate("ja", "generationFinished")).toBe(
-      "生成が完了しました。結果を確認または編集してから読み込んでください。",
+    expect(translate("zh-Hans", "generationLoaded")).toBe("生成完成，已载入工程。");
+    expect(translate("zh-Hant", "generationLoaded")).toBe("生成完成，已載入工程。");
+    expect(translate("ja", "generationLoaded")).toBe(
+      "生成が完了し、プロジェクトを読み込みました。",
     );
+    expect(translate("en", "generationAutoLoadFailed")).toContain("could not be loaded automatically");
+    expect(translate("zh-Hans", "generationAutoLoadFailed")).toContain("无法自动载入工程");
+    expect(translate("zh-Hant", "generationAutoLoadFailed")).toContain("無法自動載入工程");
+    expect(translate("ja", "generationAutoLoadFailed")).toContain("自動で読み込めませんでした");
     expect(translate("en", "aiResult")).toBe("AI result");
     expect(translate("zh-Hans", "aiResult")).toBe("AI 结果");
     expect(translate("zh-Hant", "aiResult")).toBe("AI 結果");
@@ -919,6 +925,47 @@ describe("translate", () => {
     expect(translate("en", "generateWithProvider" as TranslationKey)).toBe("generateWithProvider");
     expect(translate("en", "pasteAiJson" as TranslationKey)).toBe("pasteAiJson");
     expect(translate("en", "placeholderPaste" as TranslationKey)).toBe("placeholderPaste");
+  });
+
+  it("defines every ui-feedback toast key and prefix in all four languages", () => {
+    const keys: TranslationKey[] = [
+      "toastSuccessPrefix",
+      "toastFailurePrefix",
+      "toastAiProjectGeneratedAndLoaded",
+      "toastAiProjectLoaded",
+      "toastSfxGenerated",
+      "toastSfxRendered",
+      "toastFailureProvider",
+      "toastFailureParse",
+      "toastFailureRecipeValidation",
+      "toastFailureRecipeRender",
+      "toastFailureProjectValidation",
+      "toastFailureLoad",
+      "toastFailureInput",
+      "toastFailureGeneric",
+    ];
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key);
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+        expect(text).not.toContain("{");
+      }
+    }
+    expect(translate("en", "toastAiProjectGeneratedAndLoaded")).toBe(
+      "AI project generated and loaded.",
+    );
+    expect(translate("zh-Hans", "toastAiProjectLoaded")).toBe("已载入 AI 工程。");
+    expect(translate("zh-Hant", "toastAiProjectGeneratedAndLoaded")).toBe("已產生並載入 AI 工程。");
+    expect(translate("ja", "toastSfxRendered")).toBe(
+      "効果音を検証してレンダリングしました。",
+    );
+    expect(translate("en", "toastFailureProvider")).toContain("AI provider request failed");
+    expect(translate("zh-Hans", "toastFailureProjectValidation")).toContain("工程未通过校验");
+    expect(translate("zh-Hant", "toastFailureLoad")).toContain("無法載入專案");
+    expect(translate("ja", "toastFailureGeneric")).toContain("操作に失敗しました");
+    expect(translate("en", "toastSuccessPrefix")).toBe("Success: ");
+    expect(translate("en", "toastFailurePrefix")).toBe("Failure: ");
   });
 
   it("falls back for unknown keys at runtime", () => {
