@@ -41,7 +41,10 @@ import {
   normalizeSfxQuickPreferences,
   toggleSfxPreference,
   SFX_PREFERENCE_GROUPS,
+  SFX_PREFERENCE_TEXT_FIELDS,
   type NormalizedSfxQuickPreferences,
+  type SfxPreferenceTextKey,
+  type SfxQuickPreferences,
   type SfxQuickPreferenceGroup,
 } from "./sfxPreferences";
 import {
@@ -145,6 +148,13 @@ export function SfxPanel({
   const [preferences, setPreferences] = useState<NormalizedSfxQuickPreferences>(() =>
     normalizeSfxQuickPreferences(),
   );
+  // Raw free-text input stays in memory only; the prompt builder normalizes it.
+  const [preferenceTexts, setPreferenceTexts] = useState<Record<SfxPreferenceTextKey, string>>({
+    styleText: "",
+    moodText: "",
+    timbreText: "",
+    durationText: "",
+  });
   const [formRecipe, setFormRecipe] = useState<SfxRecipe | null>(null);
   const [formSourceText, setFormSourceText] = useState<string | null>(null);
   const [fieldDrafts, setFieldDrafts] = useState<Record<string, string>>({});
@@ -207,7 +217,8 @@ export function SfxPanel({
     return controller.session();
   }
 
-  const prompt = buildSfxPrompt(description, preferences);
+  const quickPreferences: SfxQuickPreferences = { ...preferences, ...preferenceTexts };
+  const prompt = buildSfxPrompt(description, quickPreferences);
   const providerReady =
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
   const formSynced = canEditSfxForm(recipeText, formSourceText, formRecipe);
@@ -316,12 +327,17 @@ export function SfxPanel({
     setPreferences((current) => toggleSfxPreference(current, group, id));
   }
 
+  // Free text never touches selections, description, recipe, result, or rendering.
+  function setPreferenceText(field: SfxPreferenceTextKey, text: string) {
+    setPreferenceTexts((current) => ({ ...current, [field]: text }));
+  }
+
   async function copyPrompt() {
     setError(null);
     setStatus(null);
     let prepared: Awaited<ReturnType<typeof requestSfxRecipe>>;
     try {
-      prepared = await requestSfxRecipe(description, false, provider, undefined, preferences);
+      prepared = await requestSfxRecipe(description, false, provider, undefined, quickPreferences);
     } catch (failure) {
       setError({ key: SFX_ERROR_KEYS[errorCode(failure)] ?? "sfxErrorInput" });
       return;
@@ -365,7 +381,7 @@ export function SfxPanel({
   async function generate() {
     if (!desktop || disabled || busy) return;
     const descriptionSnapshot = description;
-    const preferencesSnapshot = preferences;
+    const preferencesSnapshot = quickPreferences;
     beginOperation();
     const token = tokens.begin();
     try {
@@ -514,6 +530,7 @@ export function SfxPanel({
           {SFX_PREFERENCE_GROUPS.map((group) => {
             const selected = preferences[group.id];
             const selectedSingle = typeof selected === "string" ? selected : "";
+            const textField = SFX_PREFERENCE_TEXT_FIELDS[group.id];
             return (
               <fieldset key={group.id}>
                 <legend>{t(group.labelKey)}</legend>
@@ -549,6 +566,19 @@ export function SfxPanel({
                   >
                     {t("sfxPreferenceClear")}
                   </button>
+                )}
+                {textField && (
+                  <label className="sfx-preference-text">
+                    {t(textField.labelKey)}
+                    <input
+                      type="text"
+                      maxLength={200}
+                      value={preferenceTexts[textField.field]}
+                      placeholder={t(textField.placeholderKey)}
+                      aria-label={t(textField.ariaLabelKey)}
+                      onChange={(event) => setPreferenceText(textField.field, event.target.value)}
+                    />
+                  </label>
                 )}
               </fieldset>
             );

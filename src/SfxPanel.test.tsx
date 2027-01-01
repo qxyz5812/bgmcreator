@@ -11,7 +11,7 @@ import {
   type TranslationKey,
   type TranslationParams,
 } from "./i18n";
-import { SFX_PREFERENCE_GROUPS } from "./sfxPreferences";
+import { SFX_PREFERENCE_GROUPS, SFX_PREFERENCE_TEXT_FIELDS } from "./sfxPreferences";
 import { presentSfxIssues, SfxPanel } from "./SfxPanel";
 
 const provider = { format: "openai" as const, baseUrl: "", model: "", apiKey: "" };
@@ -117,6 +117,73 @@ describe("SfxPanel browser mode", () => {
     }
     expect(storageGet).not.toHaveBeenCalled();
     expect(storageSet).not.toHaveBeenCalled();
+  });
+
+  it("renders one single-line free-text input for style, mood, timbre and duration only", () => {
+    vi.stubGlobal("window", {});
+    const textGroups = Object.keys(SFX_PREFERENCE_TEXT_FIELDS);
+    expect(textGroups).toEqual(["styles", "moods", "timbres", "duration"]);
+
+    for (const language of LANGUAGES as readonly Language[]) {
+      const html = renderToStaticMarkup(
+        <LanguageProvider initialLanguage={language}>
+          <SfxPanel provider={provider} onOpenSettings={() => {}} active />
+        </LanguageProvider>,
+      );
+      const t = (key: TranslationKey, params?: TranslationParams) =>
+        translate(language, key, params);
+      const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+      const textInputs = html.match(/<input type="text"/g) ?? [];
+      expect(textInputs).toHaveLength(4);
+      expect((html.match(/maxLength="200"/g) ?? []).length).toBe(4);
+      expect((html.match(/<textarea/g) ?? []).length).toBe(2);
+
+      const fieldsets = html.split("<fieldset").slice(1);
+      for (const group of SFX_PREFERENCE_GROUPS) {
+        const fieldset = fieldsets.find((part) =>
+          part.includes(`<legend>${escaped(t(group.labelKey))}</legend>`),
+        );
+        expect(fieldset, `${language}:${group.id}`).toBeDefined();
+        const textField = SFX_PREFERENCE_TEXT_FIELDS[group.id];
+        if (!textField) {
+          expect(fieldset).not.toContain('type="text"');
+          expect(fieldset).not.toContain("maxLength");
+          continue;
+        }
+        expect(fieldset).toContain('type="text"');
+        expect(fieldset).toContain('maxLength="200"');
+        expect(fieldset).toContain(escaped(t(textField.labelKey)));
+        expect(fieldset).toContain(`placeholder="${escaped(t(textField.placeholderKey))}"`);
+        expect(fieldset).toContain(`aria-label="${escaped(t(textField.ariaLabelKey))}"`);
+        expect((fieldset!.match(/<input type="text"/g) ?? []).length).toBe(1);
+      }
+    }
+  });
+
+  it("keeps free-text preferences in panel memory and away from recipe, render and storage", () => {
+    function slice(source: string, start: string, end: string): string {
+      const from = source.indexOf(start);
+      const to = source.indexOf(end, from + start.length);
+      expect(from).toBeGreaterThanOrEqual(0);
+      expect(to).toBeGreaterThan(from);
+      return source.slice(from, to);
+    }
+
+    const setTextBody = slice(sfxPanelSource, "function setPreferenceText", "async function copyPrompt");
+    expect(setTextBody).toContain("setPreferenceTexts");
+    expect(setTextBody).not.toMatch(/recipeText|description|setBusy|setResult|session\(|schedule|render|localStorage/);
+
+    expect(sfxPanelSource).not.toContain("localStorage");
+    expect(sfxPanelSource).not.toContain("sessionStorage");
+    expect(sfxPanelSource).toContain("const quickPreferences: SfxQuickPreferences = { ...preferences, ...preferenceTexts };");
+    expect(sfxPanelSource).toContain("buildSfxPrompt(description, quickPreferences)");
+    expect(sfxPanelSource).toContain(
+      "requestSfxRecipe(description, false, provider, undefined, quickPreferences)",
+    );
+    expect(sfxPanelSource).toContain("const preferencesSnapshot = quickPreferences;");
+    expect(sfxPanelSource).toContain("maxLength={200}");
+    expect(sfxPanelSource).toMatch(/type="text"[\s\S]{0,120}maxLength=\{200\}/);
   });
 
   it("keeps the prompt preview non-interactive and does not auto-navigate or auto-focus", () => {

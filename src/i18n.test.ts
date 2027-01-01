@@ -397,6 +397,94 @@ describe("translate", () => {
     expect(translate("ja", "sfxWaveformLabelStale", { duration: 20 })).toContain("前回の結果");
   });
 
+  it("defines the SFX free-text preference labels, placeholders and accessible names in all four languages", () => {
+    const fields = ["Style", "Mood", "Timbre", "Duration"] as const;
+    const keys = fields.flatMap((field) => [
+      `sfxPref${field}TextLabel`,
+      `sfxPref${field}TextPlaceholder`,
+      `sfxPref${field}TextAriaLabel`,
+    ]) as TranslationKey[];
+    expect(keys).toHaveLength(12);
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key);
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+      }
+    }
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefStyleTextLabel"))).toEqual([
+      "Style details",
+      "风格补充",
+      "風格補充",
+      "スタイルの補足",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefStyleTextPlaceholder"))).toEqual([
+      "e.g. warm but slightly mischievous",
+      "例如：温暖但略带俏皮",
+      "例如：溫暖但略帶俏皮",
+      "例：温かみがあり、少し茶目っ気がある",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefStyleTextAriaLabel"))).toEqual([
+      "Style free-text details",
+      "风格自由文本补充",
+      "風格自由文本補充",
+      "スタイルの自由入力補足",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefMoodTextLabel"))).toEqual([
+      "Mood details",
+      "情绪补充",
+      "情緒補充",
+      "ムードの補足",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefMoodTextPlaceholder"))).toEqual([
+      "e.g. gently reassuring",
+      "例如：温柔地令人安心",
+      "例如：溫柔地令人安心",
+      "例：やさしく安心させる感じ",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefMoodTextAriaLabel"))).toEqual([
+      "Mood free-text details",
+      "情绪自由文本补充",
+      "情緒自由文本補充",
+      "ムードの自由入力補足",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefTimbreTextLabel"))).toEqual([
+      "Timbre details",
+      "音色补充",
+      "音色補充",
+      "音色の補足",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefTimbreTextPlaceholder"))).toEqual(
+      [
+        "e.g. glassy with a soft attack",
+        "例如：清脆透明、起音柔和",
+        "例如：清脆透明、起音柔和",
+        "例：ガラスのように澄んでいて、アタックがやわらかい",
+      ],
+    );
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefTimbreTextAriaLabel"))).toEqual([
+      "Timbre free-text details",
+      "音色自由文本补充",
+      "音色自由文本補充",
+      "音色の自由入力補足",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefDurationTextLabel"))).toEqual([
+      "Duration details",
+      "时长补充",
+      "時長補充",
+      "長さの補足",
+    ]);
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefDurationTextPlaceholder"))).toEqual(
+      ["e.g. about half a second", "例如：大约半秒", "例如：大約半秒", "例：0.5 秒くらい"],
+    );
+    expect(LANGUAGES.map((language) => translate(language, "sfxPrefDurationTextAriaLabel"))).toEqual([
+      "Duration free-text details",
+      "时长自由文本补充",
+      "時長自由文本補充",
+      "長さの自由入力補足",
+    ]);
+  });
+
   it("keeps the fixed music terms in English for Chinese", () => {
     expect(translate("zh-Hans", "factsLoop")).toBe("Loop");
     expect(translate("zh-Hant", "factsLoop")).toBe("Loop");
