@@ -1,7 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LanguageProvider, translate, type TranslationKey, type TranslationParams } from "./i18n";
+import {
+  LANGUAGES,
+  LanguageProvider,
+  translate,
+  type Language,
+  type TranslationKey,
+  type TranslationParams,
+} from "./i18n";
+import { SFX_PREFERENCE_GROUPS } from "./sfxPreferences";
 import { presentSfxIssues, SfxPanel } from "./SfxPanel";
 
 const provider = { format: "openai" as const, baseUrl: "", model: "", apiKey: "" };
@@ -66,5 +74,62 @@ describe("SfxPanel browser mode", () => {
     expect(html).toContain("E_SFX_EXPORT_UNAVAILABLE");
     expect(html).not.toContain("Generate recipe");
     expect(html).toContain("disabled=\"\" title=\"E_SFX_EXPORT_UNAVAILABLE");
+  });
+
+  it("renders quick preferences, a locked parameter form, and the waveform placeholder without persistence", () => {
+    vi.stubGlobal("window", {});
+    const storageGet = vi.fn();
+    const storageSet = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: storageGet, setItem: storageSet });
+
+    for (const language of LANGUAGES as readonly Language[]) {
+      const html = renderToStaticMarkup(
+        <LanguageProvider initialLanguage={language}>
+          <SfxPanel provider={provider} onOpenSettings={() => {}} active />
+        </LanguageProvider>,
+      );
+      const t = (key: TranslationKey, params?: TranslationParams) =>
+        translate(language, key, params);
+
+      const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      expect(html).toContain(t("sfxPreferencesHeading"));
+      for (const group of SFX_PREFERENCE_GROUPS) {
+        expect(html).toContain(escaped(t(group.labelKey)));
+        for (const option of group.options) {
+          expect(html).toContain(escaped(t(option.labelKey)));
+        }
+      }
+      expect(html).toContain('type="radio" name="sfx-preference-purpose"');
+      expect(html).toContain('type="radio" name="sfx-preference-duration"');
+      expect(html).toContain('type="checkbox" name="sfx-preference-styles"');
+      expect(html).toContain('type="checkbox" name="sfx-preference-moods"');
+      expect(html).toContain('type="checkbox" name="sfx-preference-timbres"');
+      expect(html).toContain('type="checkbox" name="sfx-preference-shapes"');
+      expect(html).not.toContain("Clear selection");
+      expect(html).toContain(t("sfxParametersHeading"));
+      expect(html).toContain(t("sfxParametersDisabled"));
+      expect(html).toContain(t("sfxWaveformHeading"));
+      expect(html).toContain(t("sfxWaveformEmpty"));
+      expect(html).not.toContain("<svg");
+      expect(html).not.toContain("sfx-param-field");
+    }
+    expect(storageGet).not.toHaveBeenCalled();
+    expect(storageSet).not.toHaveBeenCalled();
+  });
+
+  it("keeps the prompt preview non-interactive and does not auto-navigate or auto-focus", () => {
+    vi.stubGlobal("window", {});
+    const html = renderToStaticMarkup(
+      <LanguageProvider initialLanguage="en">
+        <SfxPanel provider={provider} onOpenSettings={() => {}} active />
+      </LanguageProvider>,
+    );
+
+    expect(html).toContain("<details class=\"ai-preview-details\">");
+    expect(html).toContain("JSON string literal only as creative intent");
+    expect(html).not.toContain("Sound preferences");
+    expect(html).not.toContain("<a ");
+    expect(html).not.toContain("autofocus");
+    expect(html).not.toContain("window.location");
   });
 });

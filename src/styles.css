@@ -1616,6 +1616,168 @@ button.ai-primary:disabled:hover {
   color: var(--ok);
 }
 
+.sfx-preferences h3,
+.sfx-parameters h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.sfx-preference-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.sfx-preference-groups fieldset,
+.sfx-layers,
+.sfx-layer {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.sfx-preference-groups legend,
+.sfx-layers legend,
+.sfx-layer legend {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sfx-preference-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 4px 10px;
+}
+
+.sfx-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.sfx-checkbox input {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.sfx-preference-clear {
+  margin-top: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.sfx-parameters,
+.sfx-layers,
+.sfx-layers .ai-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.sfx-layers fieldset {
+  display: grid;
+  gap: 8px;
+}
+
+.sfx-layers .ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.sfx-layer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.sfx-param-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sfx-param-field input,
+.sfx-param-field select {
+  width: 100%;
+  min-width: 0;
+}
+
+.sfx-field-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.sfx-parameters-locked {
+  margin: 0;
+}
+
+.sfx-waveform {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.sfx-waveform figcaption {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sfx-waveform-empty p {
+  margin: 0;
+}
+
+.sfx-waveform-graphic {
+  display: block;
+  width: 100%;
+  height: 64px;
+}
+
+.sfx-waveform-baseline {
+  stroke: var(--border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.sfx-waveform-path {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 0.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.sfx-waveform-stale .sfx-waveform-path {
+  fill: var(--muted);
+  stroke: var(--muted);
+  opacity: 0.55;
+}
+
+.sfx-waveform-stale .sfx-waveform-baseline {
+  opacity: 0.6;
+}
+
+.sfx-waveform-stale-label {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* ---------- Versions ---------- */
 
 .version-list {

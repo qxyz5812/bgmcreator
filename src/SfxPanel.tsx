@@ -1,6 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { encodeSfxWav, playSfxPreview, stopSfxPreview, type SfxIssue } from "./audio/sfx";
+import {
+  encodeSfxWav,
+  playSfxPreview,
+  stopSfxPreview,
+  type SfxIssue,
+  type SfxLayer,
+  type SfxRecipe,
+  type SfxWaveform as SfxWaveformKind,
+} from "./audio/sfx";
 import { useI18n, type Translate, type TranslationKey } from "./i18n";
 import { isTauri, saveSfxWav } from "./tauri";
 import type { AiProviderSettings } from "./ai/provider";
@@ -18,8 +26,37 @@ import {
   SfxUiError,
   commitSfxRender,
   type SfxInputSnapshot,
+  type SfxRenderAttempt,
   type SuccessfulSfxResult,
 } from "./sfxUi";
+import {
+  normalizeSfxQuickPreferences,
+  toggleSfxPreference,
+  SFX_PREFERENCE_GROUPS,
+  type NormalizedSfxQuickPreferences,
+  type SfxQuickPreferenceGroup,
+} from "./sfxPreferences";
+import {
+  SFX_MAX_LAYERS,
+  SFX_MIN_LAYERS,
+  addSfxLayer,
+  canEditSfxForm,
+  createSfxAttemptTokens,
+  createSfxAutoRenderController,
+  editSfxNumberField,
+  formatSfxRecipeJson,
+  moveSfxLayer,
+  removeSfxLayer,
+  setSfxLayerKind,
+  setSfxLayerNumberField,
+  setSfxLayerWaveform,
+  setSfxSeed,
+  sfxSnapshotMatches,
+  type SfxAttemptTokens,
+  type SfxAutoPhase,
+  type SfxAutoRenderController,
+} from "./sfxEditor";
+import { SfxWaveform } from "./SfxWaveform";
 
 const SFX_ERROR_KEYS: Record<string, TranslationKey> = {
   E_SFX_INPUT: "sfxErrorInput",
@@ -37,6 +74,15 @@ const SFX_ERROR_KEYS: Record<string, TranslationKey> = {
   E_SFX_EXPORT_EXISTS: "sfxErrorExportExists",
   E_SFX_EXPORT_FAILED: "sfxErrorExportFailed",
   E_SFX_EXPORT_CLEANUP_FAILED: "sfxErrorExportCleanupFailed",
+};
+
+const SFX_WAVEFORMS: readonly SfxWaveformKind[] = ["sine", "triangle", "square", "sawtooth"];
+
+const SFX_WAVEFORM_LABEL_KEYS: Record<SfxWaveformKind, TranslationKey> = {
+  sine: "sfxWaveformSine",
+  triangle: "sfxWaveformTriangle",
+  square: "sfxWaveformSquare",
+  sawtooth: "sfxWaveformSawtooth",
 };
 
 type Props = {
@@ -80,29 +126,94 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
   const [error, setError] = useState<PanelError | null>(null);
   const [status, setStatus] = useState<TranslationKey | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
-  const prompt = buildSfxPrompt(description);
+  const [preferences, setPreferences] = useState<NormalizedSfxQuickPreferences>(() =>
+    normalizeSfxQuickPreferences(),
+  );
+  const [formRecipe, setFormRecipe] = useState<SfxRecipe | null>(null);
+  const [formSourceText, setFormSourceText] = useState<string | null>(null);
+  const [fieldDrafts, setFieldDrafts] = useState<Record<string, string>>({});
+  const [autoPhase, setAutoPhase] = useState<SfxAutoPhase>("idle");
+
+  const currentInput = sfxInputSnapshot(description, recipeText);
+  const currentInputRef = useRef(currentInput);
+  currentInputRef.current = currentInput;
+
+  const tokensRef = useRef<SfxAttemptTokens | null>(null);
+  if (!tokensRef.current) tokensRef.current = createSfxAttemptTokens();
+  const tokens = tokensRef.current;
+
+  function applyAttempt(attempt: SfxRenderAttempt) {
+    setResult((current) => commitSfxRender(current, attempt));
+    if (attempt.status === "rendered") {
+      setResultBlocked(false);
+      setInputChangedSinceBlocked(false);
+      setValidationIssues(null);
+      setError(null);
+      setStatus("sfxRecipeReady");
+    } else if (attempt.status === "invalid") {
+      setResultBlocked(true);
+      setInputChangedSinceBlocked(false);
+      setValidationIssues(attempt.issues);
+      setError(null);
+      setStatus(null);
+    } else {
+      setResultBlocked(true);
+      setInputChangedSinceBlocked(false);
+      setValidationIssues(null);
+      setError({ key: SFX_ERROR_KEYS[errorCode(attempt.error)] ?? "sfxErrorRenderFailed" });
+      setStatus(null);
+    }
+  }
+
+  const controllerRef = useRef<SfxAutoRenderController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = createSfxAutoRenderController({
+      tokens,
+      getCurrentSnapshot: () => currentInputRef.current,
+      onPhase: setAutoPhase,
+      onOutcome: applyAttempt,
+    });
+  }
+  const controller = controllerRef.current;
+  function session() {
+    return controller.session();
+  }
+
+  const prompt = buildSfxPrompt(description, preferences);
   const providerReady =
     provider.baseUrl.trim() !== "" && provider.model.trim() !== "" && provider.apiKey.trim() !== "";
+  const formSynced = canEditSfxForm(recipeText, formSourceText, formRecipe);
+  const formEditable = formSynced && !busy && !disabled;
+  const hasFieldDrafts = Object.keys(fieldDrafts).length > 0;
   const resultCurrent =
     result !== null &&
     isSfxResultCurrent(
       result.snapshot,
-      sfxInputSnapshot(description, recipeText),
-      busy,
+      currentInput,
+      busy || autoPhase !== "idle" || hasFieldDrafts,
       resultBlocked,
       inputChangedSinceBlocked,
     );
 
   useEffect(() => {
+    const disconnect = controller.connect();
+    return () => {
+      disconnect();
+      stopSfxPreview();
+    };
+  }, []);
+  useEffect(() => {
     if (!active) {
       stopSfxPreview();
       setStatus((current) => sfxStatusAfterTabChange(current, active));
+      session().cancel();
     }
   }, [active]);
-  useEffect(() => () => stopSfxPreview(), []);
 
   function beginOperation() {
+    session().cancel();
     stopSfxPreview();
+    setFieldDrafts({});
     setResultBlocked(true);
     setInputChangedSinceBlocked(false);
     setValidationIssues(null);
@@ -111,12 +222,78 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
     setBusy(true);
   }
 
+  function markInputChanged() {
+    if (resultBlocked) setInputChangedSinceBlocked(true);
+  }
+
+  function scheduleAutoRender(snapshot: SfxInputSnapshot) {
+    setError(null);
+    setValidationIssues(null);
+    setStatus(null);
+    session().schedule(snapshot);
+  }
+
+  function commitFormRecipe(next: SfxRecipe, clearDrafts: boolean) {
+    const text = formatSfxRecipeJson(next);
+    setFormRecipe(next);
+    if (text === recipeText) {
+      if (clearDrafts) setFieldDrafts({});
+      return;
+    }
+    if (clearDrafts) setFieldDrafts({});
+    setFormSourceText(text);
+    setRecipeText(text);
+    markInputChanged();
+    scheduleAutoRender(sfxInputSnapshot(description, text));
+  }
+
+  function applyFormEdit(edit: (recipe: SfxRecipe) => SfxRecipe, clearDrafts: boolean) {
+    if (!formRecipe || !formEditable) return;
+    const next = edit(formRecipe);
+    if (next === formRecipe) return;
+    commitFormRecipe(next, clearDrafts);
+  }
+
+  function onNumberFieldChange(
+    key: string,
+    apply: (recipe: SfxRecipe, value: number) => SfxRecipe,
+    raw: string,
+  ) {
+    if (!formRecipe || !formEditable) return;
+    markInputChanged();
+    const edit = editSfxNumberField(formRecipe, recipeText, apply, raw);
+    if (edit.status === "invalid-input") {
+      session().cancel();
+      setFieldDrafts((current) => ({ ...current, [key]: raw }));
+      setStatus(null);
+      return;
+    }
+    setFieldDrafts((current) => {
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    if (edit.status === "unchanged") {
+      // A corrected or re-entered legal value still resumes validation/rendering.
+      setFormRecipe(edit.recipe);
+      setFormSourceText(edit.text);
+      scheduleAutoRender(sfxInputSnapshot(description, edit.text));
+      return;
+    }
+    commitFormRecipe(edit.recipe, false);
+  }
+
+  function togglePreference(group: SfxQuickPreferenceGroup, id: string) {
+    setPreferences((current) => toggleSfxPreference(current, group, id));
+  }
+
   async function copyPrompt() {
     setError(null);
     setStatus(null);
     let prepared: Awaited<ReturnType<typeof requestSfxRecipe>>;
     try {
-      prepared = await requestSfxRecipe(description, false, provider);
+      prepared = await requestSfxRecipe(description, false, provider, undefined, preferences);
     } catch (failure) {
       setError({ key: SFX_ERROR_KEYS[errorCode(failure)] ?? "sfxErrorInput" });
       return;
@@ -132,27 +309,19 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
     }
   }
 
-  async function renderRecipeText(snapshot: SfxInputSnapshot) {
-    const attempt = await renderSfxRecipeText(snapshot);
-    setResult((current) => commitSfxRender(current, attempt));
-    if (attempt.status === "invalid") {
-      setValidationIssues(attempt.issues);
-      return;
-    }
-    if (attempt.status === "failed") throw attempt.error;
-    setResultBlocked(false);
-    setInputChangedSinceBlocked(false);
-    setValidationIssues(null);
-    setStatus("sfxRecipeReady");
-  }
-
   async function validateAndRender() {
     if (busy || disabled) return;
     beginOperation();
+    const snapshot = sfxInputSnapshot(description, recipeText);
+    const token = tokens.begin();
     try {
-      await renderRecipeText(sfxInputSnapshot(description, recipeText));
-    } catch (failure) {
-      setError({ key: SFX_ERROR_KEYS[errorCode(failure)] ?? "sfxErrorRenderFailed" });
+      const attempt = await renderSfxRecipeText(snapshot);
+      if (!tokens.isCurrent(token) || !sfxSnapshotMatches(snapshot, currentInputRef.current)) return;
+      applyAttempt(attempt);
+      if (attempt.status === "rendered") {
+        setFormRecipe(attempt.result.recipe);
+        setFormSourceText(snapshot.recipeText);
+      }
     } finally {
       setBusy(false);
     }
@@ -161,15 +330,34 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
   async function generate() {
     if (!desktop || disabled || busy) return;
     const descriptionSnapshot = description;
+    const preferencesSnapshot = preferences;
     beginOperation();
+    const token = tokens.begin();
     try {
-      const generated = await requestSfxRecipe(descriptionSnapshot, true, provider);
+      const generated = await requestSfxRecipe(
+        descriptionSnapshot,
+        true,
+        provider,
+        undefined,
+        preferencesSnapshot,
+      );
+      if (!tokens.isCurrent(token)) return;
       if (generated.mode === "generated") {
         const generatedInput = sfxInputSnapshot(descriptionSnapshot, generated.response);
         setRecipeText(generatedInput.recipeText);
-        await renderRecipeText(generatedInput);
+        currentInputRef.current = generatedInput;
+        const attempt = await renderSfxRecipeText(generatedInput);
+        if (!tokens.isCurrent(token) || !sfxSnapshotMatches(generatedInput, currentInputRef.current)) {
+          return;
+        }
+        applyAttempt(attempt);
+        if (attempt.status === "rendered") {
+          setFormRecipe(attempt.result.recipe);
+          setFormSourceText(generatedInput.recipeText);
+        }
       }
     } catch (failure) {
+      if (!tokens.isCurrent(token)) return;
       setError({ key: SFX_ERROR_KEYS[errorCode(failure)] ?? "sfxErrorProvider" });
     } finally {
       setBusy(false);
@@ -224,6 +412,34 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
       : t(value.key);
   }
 
+  function numberField(
+    labelKey: TranslationKey,
+    key: string,
+    committed: number,
+    apply: (recipe: SfxRecipe, value: number) => SfxRecipe,
+  ) {
+    const invalid = Object.hasOwn(fieldDrafts, key);
+    const value = invalid ? fieldDrafts[key]! : String(committed);
+    return (
+      <label className="sfx-param-field" key={key}>
+        {t(labelKey)}
+        <input
+          type="text"
+          inputMode="decimal"
+          value={value}
+          disabled={!formEditable}
+          aria-invalid={invalid || undefined}
+          onChange={(event) => onNumberFieldChange(key, apply, event.target.value)}
+        />
+        {invalid && (
+          <span className="sfx-field-error" role="alert">
+            {t("sfxFieldInvalidNumber")}
+          </span>
+        )}
+      </label>
+    );
+  }
+
   return (
     <section className="panel sfx-panel">
       <h2>{t("sfxHeading")}</h2>
@@ -236,6 +452,7 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
           readOnly={busy}
           onChange={(event) => {
             stopSfxPreview();
+            session().cancel();
             if (resultBlocked) setInputChangedSinceBlocked(true);
             setDescription(event.target.value);
             setError(null);
@@ -249,6 +466,54 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
       <p className="muted sfx-count">
         {t("sfxDescriptionCount", { count: description.trim().length })}
       </p>
+      <section className="sfx-preferences" aria-labelledby="sfx-preferences-heading">
+        <h3 id="sfx-preferences-heading">{t("sfxPreferencesHeading")}</h3>
+        <p className="ai-provider-note">{t("sfxPreferencesNote")}</p>
+        <div className="sfx-preference-groups">
+          {SFX_PREFERENCE_GROUPS.map((group) => {
+            const selected = preferences[group.id];
+            const selectedSingle = typeof selected === "string" ? selected : "";
+            return (
+              <fieldset key={group.id}>
+                <legend>{t(group.labelKey)}</legend>
+                <div className="sfx-preference-options">
+                  {group.options.map((option) => {
+                    const checked = Array.isArray(selected)
+                      ? selected.includes(option.id)
+                      : selected === option.id;
+                    return (
+                      <label key={option.id} className="sfx-checkbox">
+                        <input
+                          type={group.multiple ? "checkbox" : "radio"}
+                          name={`sfx-preference-${group.id}`}
+                          value={option.id}
+                          checked={checked}
+                          onChange={() => togglePreference(group.id, option.id)}
+                          onClick={() => {
+                            if (!group.multiple && checked) {
+                              togglePreference(group.id, option.id);
+                            }
+                          }}
+                        />
+                        {t(option.labelKey)}
+                      </label>
+                    );
+                  })}
+                </div>
+                {!group.multiple && selectedSingle !== "" && (
+                  <button
+                    type="button"
+                    className="sfx-preference-clear"
+                    onClick={() => togglePreference(group.id, selectedSingle)}
+                  >
+                    {t("sfxPreferenceClear")}
+                  </button>
+                )}
+              </fieldset>
+            );
+          })}
+        </div>
+      </section>
       <div className="ai-actions">
         <button type="button" onClick={() => void copyPrompt()} disabled={busy || disabled}>
           {t("sfxCopyPrompt")}
@@ -281,6 +546,8 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
           readOnly={busy}
           onChange={(event) => {
             stopSfxPreview();
+            session().cancel();
+            setFieldDrafts({});
             if (resultBlocked) setInputChangedSinceBlocked(true);
             setRecipeText(event.target.value);
             setError(null);
@@ -296,6 +563,160 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
           {busy ? t("sfxRendering") : t("sfxValidateRender")}
         </button>
       </div>
+      <section className="sfx-parameters" aria-labelledby="sfx-parameters-heading">
+        <h3 id="sfx-parameters-heading">{t("sfxParametersHeading")}</h3>
+        {!formSynced && <p className="muted sfx-parameters-locked">{t("sfxParametersDisabled")}</p>}
+        {formRecipe && (
+          <>
+            {numberField("sfxFieldSeed", "seed", formRecipe.seed, (recipe, value) =>
+              setSfxSeed(recipe, value),
+            )}
+            <fieldset className="sfx-layers">
+              <legend>{t("sfxFieldLayers")}</legend>
+              <div className="ai-actions">
+                <button
+                  type="button"
+                  onClick={() => applyFormEdit((recipe) => addSfxLayer(recipe, "tone"), true)}
+                  disabled={!formEditable || formRecipe.layers.length >= SFX_MAX_LAYERS}
+                >
+                  {t("sfxAddToneLayer")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyFormEdit((recipe) => addSfxLayer(recipe, "noise"), true)}
+                  disabled={!formEditable || formRecipe.layers.length >= SFX_MAX_LAYERS}
+                >
+                  {t("sfxAddNoiseLayer")}
+                </button>
+              </div>
+              {formRecipe.layers.map((layer, index) => {
+                const prefix = `layer:${index}:`;
+                const canMoveUp = index > 0;
+                const canMoveDown = index < formRecipe.layers.length - 1;
+                return (
+                  <fieldset className="sfx-layer" key={index}>
+                    <legend>{t("sfxFieldLayer", { n: index + 1 })}</legend>
+                    <div className="sfx-layer-grid">
+                      <label className="sfx-param-field">
+                        {t("sfxFieldKind")}
+                        <select
+                          value={layer.kind}
+                          disabled={!formEditable}
+                          onChange={(event) =>
+                            applyFormEdit(
+                              (recipe) =>
+                                setSfxLayerKind(recipe, index, event.target.value as SfxLayer["kind"]),
+                              true,
+                            )
+                          }
+                        >
+                          <option value="tone">{t("sfxKindTone")}</option>
+                          <option value="noise">{t("sfxKindNoise")}</option>
+                        </select>
+                      </label>
+                      {layer.kind === "tone" && (
+                        <label className="sfx-param-field">
+                          {t("sfxFieldWaveform")}
+                          <select
+                            value={layer.waveform}
+                            disabled={!formEditable}
+                            onChange={(event) =>
+                              applyFormEdit(
+                                (recipe) =>
+                                  setSfxLayerWaveform(
+                                    recipe,
+                                    index,
+                                    event.target.value as SfxWaveformKind,
+                                  ),
+                                false,
+                              )
+                            }
+                          >
+                            {SFX_WAVEFORMS.map((waveform) => (
+                              <option key={waveform} value={waveform}>
+                                {t(SFX_WAVEFORM_LABEL_KEYS[waveform])}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {numberField(
+                        "sfxFieldStartMs",
+                        `${prefix}start_ms`,
+                        layer.start_ms,
+                        (recipe, value) => setSfxLayerNumberField(recipe, index, "start_ms", value),
+                      )}
+                      {numberField(
+                        "sfxFieldDurationMs",
+                        `${prefix}duration_ms`,
+                        layer.duration_ms,
+                        (recipe, value) =>
+                          setSfxLayerNumberField(recipe, index, "duration_ms", value),
+                      )}
+                      {numberField("sfxFieldGain", `${prefix}gain`, layer.gain, (recipe, value) =>
+                        setSfxLayerNumberField(recipe, index, "gain", value),
+                      )}
+                      {numberField(
+                        "sfxFieldAttackMs",
+                        `${prefix}attack_ms`,
+                        layer.attack_ms,
+                        (recipe, value) =>
+                          setSfxLayerNumberField(recipe, index, "attack_ms", value),
+                      )}
+                      {numberField(
+                        "sfxFieldReleaseMs",
+                        `${prefix}release_ms`,
+                        layer.release_ms,
+                        (recipe, value) =>
+                          setSfxLayerNumberField(recipe, index, "release_ms", value),
+                      )}
+                      {layer.kind === "tone" &&
+                        numberField(
+                          "sfxFieldFrequencyStartHz",
+                          `${prefix}frequency_start_hz`,
+                          layer.frequency_start_hz,
+                          (recipe, value) =>
+                            setSfxLayerNumberField(recipe, index, "frequency_start_hz", value),
+                        )}
+                      {layer.kind === "tone" &&
+                        numberField(
+                          "sfxFieldFrequencyEndHz",
+                          `${prefix}frequency_end_hz`,
+                          layer.frequency_end_hz,
+                          (recipe, value) =>
+                            setSfxLayerNumberField(recipe, index, "frequency_end_hz", value),
+                        )}
+                    </div>
+                    <div className="ai-actions">
+                      <button
+                        type="button"
+                        onClick={() => applyFormEdit((recipe) => moveSfxLayer(recipe, index, -1), true)}
+                        disabled={!formEditable || !canMoveUp}
+                      >
+                        {t("sfxMoveLayerUp")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyFormEdit((recipe) => moveSfxLayer(recipe, index, 1), true)}
+                        disabled={!formEditable || !canMoveDown}
+                      >
+                        {t("sfxMoveLayerDown")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyFormEdit((recipe) => removeSfxLayer(recipe, index), true)}
+                        disabled={!formEditable || formRecipe.layers.length <= SFX_MIN_LAYERS}
+                      >
+                        {t("sfxRemoveLayer")}
+                      </button>
+                    </div>
+                  </fieldset>
+                );
+              })}
+            </fieldset>
+          </>
+        )}
+      </section>
       {copyFailed && (
         <p className="notice" role="status">
           {t("sfxCopyFailed")}
@@ -318,6 +739,11 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
           ))}
         </ul>
       )}
+      {autoPhase !== "idle" && (
+        <p className="status" role="status">
+          {t("sfxAutoValidating")}
+        </p>
+      )}
       {status && <p className="status" role="status">{t(status)}</p>}
       {result && !resultCurrent && (
         <p className="notice" role="status">{t("sfxPreviousResult")}</p>
@@ -330,6 +756,7 @@ export function SfxPanel({ provider, onOpenSettings, disabled = false, active = 
           })}
         </p>
       )}
+      <SfxWaveform render={result?.render ?? null} stale={result !== null && !resultCurrent} />
       <div className="ai-actions">
         <button type="button" onClick={() => void preview()} disabled={!resultCurrent || busy}>
           {t("sfxPreview")}

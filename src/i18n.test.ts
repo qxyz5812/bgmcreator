@@ -290,6 +290,113 @@ describe("translate", () => {
     );
   });
 
+  it("defines the SFX quick preference, parameter editor, and waveform copy in all four languages", () => {
+    const keys: TranslationKey[] = [
+      "sfxPreferencesHeading",
+      "sfxPreferencesNote",
+      "sfxPreferenceClear",
+      "sfxPreferenceGroupPurpose",
+      "sfxPreferenceGroupStyles",
+      "sfxPreferenceGroupMoods",
+      "sfxPreferenceGroupTimbres",
+      "sfxPreferenceGroupDuration",
+      "sfxPreferenceGroupShapes",
+      "sfxPrefPurposeHover",
+      "sfxPrefPurposeClick",
+      "sfxPrefPurposeConfirm",
+      "sfxPrefPurposeCancel",
+      "sfxPrefPurposeError",
+      "sfxPrefPurposeNotification",
+      "sfxPrefPurposeToggle",
+      "sfxPrefPurposeSuccess",
+      "sfxPrefPurposeFailure",
+      "sfxPrefPurposeReward",
+      "sfxPrefStyleChiptune",
+      "sfxPrefStyleRetroElectronic",
+      "sfxPrefStyleModernClean",
+      "sfxPrefStyleSciFi",
+      "sfxPrefStyleFantasy",
+      "sfxPrefStyleCartoon",
+      "sfxPrefStyleMinimal",
+      "sfxPrefMoodFriendly",
+      "sfxPrefMoodCheerful",
+      "sfxPrefMoodGentle",
+      "sfxPrefMoodCalm",
+      "sfxPrefMoodTense",
+      "sfxPrefMoodMysterious",
+      "sfxPrefMoodVictory",
+      "sfxPrefMoodPlayful",
+      "sfxPrefTimbreWarm",
+      "sfxPrefTimbreBright",
+      "sfxPrefTimbreSoft",
+      "sfxPrefTimbreDark",
+      "sfxPrefTimbreCrisp",
+      "sfxPrefTimbreAiry",
+      "sfxPrefTimbreMetallic",
+      "sfxPrefTimbreNoisy",
+      "sfxPrefDurationTiny",
+      "sfxPrefDurationShort",
+      "sfxPrefDurationMedium",
+      "sfxPrefDurationLong",
+      "sfxPrefShapeRising",
+      "sfxPrefShapeFalling",
+      "sfxPrefShapeSteady",
+      "sfxPrefShapePunchy",
+      "sfxPrefShapeSoftFade",
+      "sfxPrefShapeTail",
+      "sfxParametersHeading",
+      "sfxParametersDisabled",
+      "sfxFieldSeed",
+      "sfxFieldLayers",
+      "sfxFieldLayer",
+      "sfxFieldKind",
+      "sfxKindTone",
+      "sfxKindNoise",
+      "sfxFieldWaveform",
+      "sfxWaveformSine",
+      "sfxWaveformTriangle",
+      "sfxWaveformSquare",
+      "sfxWaveformSawtooth",
+      "sfxFieldStartMs",
+      "sfxFieldDurationMs",
+      "sfxFieldGain",
+      "sfxFieldAttackMs",
+      "sfxFieldReleaseMs",
+      "sfxFieldFrequencyStartHz",
+      "sfxFieldFrequencyEndHz",
+      "sfxAddToneLayer",
+      "sfxAddNoiseLayer",
+      "sfxRemoveLayer",
+      "sfxMoveLayerUp",
+      "sfxMoveLayerDown",
+      "sfxFieldInvalidNumber",
+      "sfxAutoValidating",
+      "sfxWaveformHeading",
+      "sfxWaveformEmpty",
+      "sfxWaveformStale",
+      "sfxWaveformLabel",
+      "sfxWaveformLabelStale",
+    ];
+    for (const language of LANGUAGES) {
+      for (const key of keys) {
+        const text = translate(language, key, { duration: 20, n: 1 });
+        expect(text, `${language}:${key}`).not.toBe(key);
+        expect(text, `${language}:${key}`).not.toBe("");
+      }
+    }
+    expect(translate("en", "sfxParametersDisabled")).toBe(
+      "Validate the Recipe JSON before editing parameters.",
+    );
+    expect(translate("zh-Hans", "sfxParametersDisabled")).toBe("请先校验配方 JSON，再编辑参数。");
+    expect(translate("zh-Hant", "sfxParametersDisabled")).toBe("請先驗證配方 JSON，再編輯參數。");
+    expect(translate("ja", "sfxParametersDisabled")).toBe(
+      "パラメータを編集する前にレシピ JSON を検証してください。",
+    );
+    expect(translate("en", "sfxWaveformLabel", { duration: 20 })).toContain("20 ms");
+    expect(translate("en", "sfxWaveformLabelStale", { duration: 20 })).toContain("Previous result");
+    expect(translate("ja", "sfxWaveformLabelStale", { duration: 20 })).toContain("前回の結果");
+  });
+
   it("keeps the fixed music terms in English for Chinese", () => {
     expect(translate("zh-Hans", "factsLoop")).toBe("Loop");
     expect(translate("zh-Hant", "factsLoop")).toBe("Loop");

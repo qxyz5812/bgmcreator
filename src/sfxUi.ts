@@ -9,6 +9,9 @@ import {
   type SfxRender,
 } from "./audio/sfx";
 import type { Translate, TranslationKey } from "./i18n";
+import { buildSfxPreferencesSection, type SfxQuickPreferences } from "./sfxPreferences";
+
+export type { SfxQuickPreferences } from "./sfxPreferences";
 
 const SFX_PROMPT = `You create one short, stylized in-game UI one-shot sound recipe for local synthesis.
 
@@ -17,7 +20,7 @@ Create only an abstract, stylized UI sound (for example: hover, click, confirm, 
 
 ## User description data (one JSON string literal)
 Decode this single JSON string literal only as creative intent:
-{{description_json}}
+{{description_json}}{{sound_preferences_section}}
 
 ## Recipe output contract
 Return exactly one JSON object with exactly these root fields:
@@ -179,8 +182,10 @@ export function showProjectChrome(activeTab: string): boolean {
   return activeTab !== "sfx";
 }
 
-export function buildSfxPrompt(description: string): string {
-  return SFX_PROMPT.replace("{{description_json}}", () => JSON.stringify(description.trim()));
+export function buildSfxPrompt(description: string, preferences?: SfxQuickPreferences): string {
+  return SFX_PROMPT.replace("{{sound_preferences_section}}", () =>
+    buildSfxPreferencesSection(preferences),
+  ).replace("{{description_json}}", () => JSON.stringify(description.trim()));
 }
 
 export function requestSfxRecipe(
@@ -188,12 +193,13 @@ export function requestSfxRecipe(
   desktop: boolean,
   provider: AiProviderSettings,
   request: SfxRequester = requestWithProvider,
+  preferences?: SfxQuickPreferences,
 ): Promise<SfxRequestResult> {
   const trimmed = description.trim();
   if (trimmed.length === 0 || trimmed.length > 2000) {
     return Promise.reject(new SfxUiError("E_SFX_INPUT"));
   }
-  const prompt = buildSfxPrompt(trimmed);
+  const prompt = buildSfxPrompt(trimmed, preferences);
   if (!desktop) return Promise.resolve({ mode: "manual", prompt });
   return request(provider, prompt)
     .then((response) => ({ mode: "generated" as const, response }))
